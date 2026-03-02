@@ -1,0 +1,120 @@
+diff --git a/node_modules/@openai/agents-core/dist/runState.js b/node_modules/@openai/agents-core/dist/runState.js
+index 0e31cb0..7a99603 100644
+--- a/node_modules/@openai/agents-core/dist/runState.js
++++ b/node_modules/@openai/agents-core/dist/runState.js
+@@ -100,8 +100,8 @@ const requestUsageSchema = zod_1.z.object({
+     inputTokens: zod_1.z.number(),
+     outputTokens: zod_1.z.number(),
+     totalTokens: zod_1.z.number(),
+-    inputTokensDetails: zod_1.z.record(zod_1.z.string(), zod_1.z.number()).optional(),
+-    outputTokensDetails: zod_1.z.record(zod_1.z.string(), zod_1.z.number()).optional(),
++    inputTokensDetails: zod_1.z.record(zod_1.z.string(), zod_1.z.number().nullable()).optional(),
++    outputTokensDetails: zod_1.z.record(zod_1.z.string(), zod_1.z.number().nullable()).optional(),
+     endpoint: zod_1.z.string().optional(),
+ });
+ const usageSchema = zod_1.z.object({
+@@ -109,8 +109,8 @@ const usageSchema = zod_1.z.object({
+     inputTokens: zod_1.z.number(),
+     outputTokens: zod_1.z.number(),
+     totalTokens: zod_1.z.number(),
+-    inputTokensDetails: zod_1.z.array(zod_1.z.record(zod_1.z.string(), zod_1.z.number())).optional(),
+-    outputTokensDetails: zod_1.z.array(zod_1.z.record(zod_1.z.string(), zod_1.z.number())).optional(),
++    inputTokensDetails: zod_1.z.array(zod_1.z.record(zod_1.z.string(), zod_1.z.number().nullable())).optional(),
++    outputTokensDetails: zod_1.z.array(zod_1.z.record(zod_1.z.string(), zod_1.z.number().nullable())).optional(),
+     requestUsageEntries: zod_1.z.array(requestUsageSchema).optional(),
+ });
+ const modelResponseSchema = zod_1.z.object({
+diff --git a/node_modules/@openai/agents-core/dist/runState.mjs b/node_modules/@openai/agents-core/dist/runState.mjs
+index 76baed1..959527c 100644
+--- a/node_modules/@openai/agents-core/dist/runState.mjs
++++ b/node_modules/@openai/agents-core/dist/runState.mjs
+@@ -57,8 +57,8 @@ const requestUsageSchema = z.object({
+     inputTokens: z.number(),
+     outputTokens: z.number(),
+     totalTokens: z.number(),
+-    inputTokensDetails: z.record(z.string(), z.number()).optional(),
+-    outputTokensDetails: z.record(z.string(), z.number()).optional(),
++    inputTokensDetails: z.record(z.string(), z.number().nullable()).optional(),
++    outputTokensDetails: z.record(z.string(), z.number().nullable()).optional(),
+     endpoint: z.string().optional(),
+ });
+ const usageSchema = z.object({
+@@ -66,8 +66,8 @@ const usageSchema = z.object({
+     inputTokens: z.number(),
+     outputTokens: z.number(),
+     totalTokens: z.number(),
+-    inputTokensDetails: z.array(z.record(z.string(), z.number())).optional(),
+-    outputTokensDetails: z.array(z.record(z.string(), z.number())).optional(),
++    inputTokensDetails: z.array(z.record(z.string(), z.number().nullable())).optional(),
++    outputTokensDetails: z.array(z.record(z.string(), z.number().nullable())).optional(),
+     requestUsageEntries: z.array(requestUsageSchema).optional(),
+ });
+ const modelResponseSchema = z.object({
+diff --git a/node_modules/@openai/agents-core/dist/types/protocol.js b/node_modules/@openai/agents-core/dist/types/protocol.js
+index 33d4902..991dfba 100644
+--- a/node_modules/@openai/agents-core/dist/types/protocol.js
++++ b/node_modules/@openai/agents-core/dist/types/protocol.js
+@@ -563,8 +563,8 @@ exports.RequestUsageData = zod_1.z.object({
+     inputTokens: zod_1.z.number(),
+     outputTokens: zod_1.z.number(),
+     totalTokens: zod_1.z.number(),
+-    inputTokensDetails: zod_1.z.record(zod_1.z.string(), zod_1.z.number()).optional(),
+-    outputTokensDetails: zod_1.z.record(zod_1.z.string(), zod_1.z.number()).optional(),
++    inputTokensDetails: zod_1.z.record(zod_1.z.string(), zod_1.z.number().nullable()).optional(),
++    outputTokensDetails: zod_1.z.record(zod_1.z.string(), zod_1.z.number().nullable()).optional(),
+     endpoint: zod_1.z.string().optional(),
+ });
+ exports.UsageData = zod_1.z.object({
+@@ -574,14 +574,14 @@ exports.UsageData = zod_1.z.object({
+     totalTokens: zod_1.z.number(),
+     inputTokensDetails: zod_1.z
+         .union([
+-        zod_1.z.record(zod_1.z.string(), zod_1.z.number()),
+-        zod_1.z.array(zod_1.z.record(zod_1.z.string(), zod_1.z.number())),
++        zod_1.z.record(zod_1.z.string(), zod_1.z.number().nullable()),
++        zod_1.z.array(zod_1.z.record(zod_1.z.string(), zod_1.z.number().nullable())),
+     ])
+         .optional(),
+     outputTokensDetails: zod_1.z
+         .union([
+-        zod_1.z.record(zod_1.z.string(), zod_1.z.number()),
+-        zod_1.z.array(zod_1.z.record(zod_1.z.string(), zod_1.z.number())),
++        zod_1.z.record(zod_1.z.string(), zod_1.z.number().nullable()),
++        zod_1.z.array(zod_1.z.record(zod_1.z.string(), zod_1.z.number().nullable())),
+     ])
+         .optional(),
+     requestUsageEntries: zod_1.z.array(exports.RequestUsageData).optional(),
+diff --git a/node_modules/@openai/agents-core/dist/types/protocol.mjs b/node_modules/@openai/agents-core/dist/types/protocol.mjs
+index 3696021..39a13eb 100644
+--- a/node_modules/@openai/agents-core/dist/types/protocol.mjs
++++ b/node_modules/@openai/agents-core/dist/types/protocol.mjs
+@@ -559,8 +559,8 @@ export const RequestUsageData = z.object({
+     inputTokens: z.number(),
+     outputTokens: z.number(),
+     totalTokens: z.number(),
+-    inputTokensDetails: z.record(z.string(), z.number()).optional(),
+-    outputTokensDetails: z.record(z.string(), z.number()).optional(),
++    inputTokensDetails: z.record(z.string(), z.number().nullable()).optional(),
++    outputTokensDetails: z.record(z.string(), z.number().nullable()).optional(),
+     endpoint: z.string().optional(),
+ });
+ export const UsageData = z.object({
+@@ -570,14 +570,14 @@ export const UsageData = z.object({
+     totalTokens: z.number(),
+     inputTokensDetails: z
+         .union([
+-        z.record(z.string(), z.number()),
+-        z.array(z.record(z.string(), z.number())),
++        z.record(z.string(), z.number().nullable()),
++        z.array(z.record(z.string(), z.number().nullable())),
+     ])
+         .optional(),
+     outputTokensDetails: z
+         .union([
+-        z.record(z.string(), z.number()),
+-        z.array(z.record(z.string(), z.number())),
++        z.record(z.string(), z.number().nullable()),
++        z.array(z.record(z.string(), z.number().nullable())),
+     ])
+         .optional(),
+     requestUsageEntries: z.array(RequestUsageData).optional(),

@@ -1,0 +1,100 @@
+diff --git a/node_modules/@openai/agents-openai/dist/openaiResponsesModel.js b/node_modules/@openai/agents-openai/dist/openaiResponsesModel.js
+index 7f8c872..63d4923 100644
+--- a/node_modules/@openai/agents-openai/dist/openaiResponsesModel.js
++++ b/node_modules/@openai/agents-openai/dist/openaiResponsesModel.js
+@@ -1007,6 +1007,10 @@ function convertToMessageContentItem(item) {
+     throw new Error(`Unsupported message content type: ${JSON.stringify(item)}`);
+ }
+ function convertToOutputItem(items) {
++    // TIMI API fix: Handle undefined or null items
++    if (!items) {
++        return [];
++    }
+     return items.map((item) => {
+         if (item.type === 'message') {
+             const { id, type, role, content, status, ...providerData } = item;
+@@ -1364,8 +1368,8 @@ class OpenAIResponsesModel {
+                 inputTokens: response.usage?.input_tokens ?? 0,
+                 outputTokens: response.usage?.output_tokens ?? 0,
+                 totalTokens: response.usage?.total_tokens ?? 0,
+-                inputTokensDetails: { ...response.usage?.input_tokens_details },
+-                outputTokensDetails: { ...response.usage?.output_tokens_details },
++                inputTokensDetails: { ...(response.usage?.input_tokens_details || {}) },
++                outputTokensDetails: { ...(response.usage?.output_tokens_details || {}) },
+                 requestUsageEntries: [
+                     toRequestUsageEntry(response.usage, 'responses.create'),
+                 ],
+@@ -1416,10 +1420,10 @@ class OpenAIResponsesModel {
+                                 outputTokens: usage?.output_tokens ?? 0,
+                                 totalTokens: usage?.total_tokens ?? 0,
+                                 inputTokensDetails: {
+-                                    ...usage?.input_tokens_details,
++                                    ...(usage?.input_tokens_details || {}),
+                                 },
+                                 outputTokensDetails: {
+-                                    ...usage?.output_tokens_details,
++                                    ...(usage?.output_tokens_details || {}),
+                                 },
+                                 requestUsageEntries: [
+                                     toRequestUsageEntry(usage, 'responses.create'),
+@@ -1496,8 +1500,8 @@ function toRequestUsageEntry(usage, endpoint) {
+         inputTokens: usage?.input_tokens ?? 0,
+         outputTokens: usage?.output_tokens ?? 0,
+         totalTokens: usage?.total_tokens ?? 0,
+-        inputTokensDetails: { ...usage?.input_tokens_details },
+-        outputTokensDetails: { ...usage?.output_tokens_details },
++        inputTokensDetails: { ...(usage?.input_tokens_details || {}) },
++        outputTokensDetails: { ...(usage?.output_tokens_details || {}) },
+         endpoint,
+     });
+ }
+diff --git a/node_modules/@openai/agents-openai/dist/openaiResponsesModel.mjs b/node_modules/@openai/agents-openai/dist/openaiResponsesModel.mjs
+index 758e6dc..40dd390 100644
+--- a/node_modules/@openai/agents-openai/dist/openaiResponsesModel.mjs
++++ b/node_modules/@openai/agents-openai/dist/openaiResponsesModel.mjs
+@@ -997,6 +997,10 @@ function convertToMessageContentItem(item) {
+     throw new Error(`Unsupported message content type: ${JSON.stringify(item)}`);
+ }
+ function convertToOutputItem(items) {
++    // TIMI API fix: Handle undefined or null items
++    if (!items) {
++        return [];
++    }
+     return items.map((item) => {
+         if (item.type === 'message') {
+             const { id, type, role, content, status, ...providerData } = item;
+@@ -1355,8 +1359,8 @@ export class OpenAIResponsesModel {
+                 inputTokens: response.usage?.input_tokens ?? 0,
+                 outputTokens: response.usage?.output_tokens ?? 0,
+                 totalTokens: response.usage?.total_tokens ?? 0,
+-                inputTokensDetails: { ...response.usage?.input_tokens_details },
+-                outputTokensDetails: { ...response.usage?.output_tokens_details },
++                inputTokensDetails: { ...(response.usage?.input_tokens_details || {}) },
++                outputTokensDetails: { ...(response.usage?.output_tokens_details || {}) },
+                 requestUsageEntries: [
+                     toRequestUsageEntry(response.usage, 'responses.create'),
+                 ],
+@@ -1407,10 +1411,10 @@ export class OpenAIResponsesModel {
+                                 outputTokens: usage?.output_tokens ?? 0,
+                                 totalTokens: usage?.total_tokens ?? 0,
+                                 inputTokensDetails: {
+-                                    ...usage?.input_tokens_details,
++                                    ...(usage?.input_tokens_details || {}),
+                                 },
+                                 outputTokensDetails: {
+-                                    ...usage?.output_tokens_details,
++                                    ...(usage?.output_tokens_details || {}),
+                                 },
+                                 requestUsageEntries: [
+                                     toRequestUsageEntry(usage, 'responses.create'),
+@@ -1486,8 +1490,8 @@ function toRequestUsageEntry(usage, endpoint) {
+         inputTokens: usage?.input_tokens ?? 0,
+         outputTokens: usage?.output_tokens ?? 0,
+         totalTokens: usage?.total_tokens ?? 0,
+-        inputTokensDetails: { ...usage?.input_tokens_details },
+-        outputTokensDetails: { ...usage?.output_tokens_details },
++        inputTokensDetails: { ...(usage?.input_tokens_details || {}) },
++        outputTokensDetails: { ...(usage?.output_tokens_details || {}) },
+         endpoint,
+     });
+ }
