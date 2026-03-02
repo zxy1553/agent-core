@@ -1,0 +1,39 @@
+{
+  "name": "@timi/agent-core",
+  "version": "1.0.0",
+  "description": "Core agent infrastructure for TIMI API integration based on OpenAI Agents SDK",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "lint": "eslint src/**/*.ts",
+    "test": "jest",
+    "test:unit": "jest --testPathIgnorePatterns=integration",
+    "test:integration": "jest --testPathPattern=integration --testTimeout=60000",
+    "chat": "npm run build && node dist/chat.js",
+    "postinstall": "patch-package"
+  },
+  "keywords": [
+    "ai",
+    "agent",
+    "openai",
+    "timi"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "@openai/agents": "0.4.4",
+    "openai": "^6.17.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/jest": "^29.5.0",
+    "@types/node": "^20.0.0",
+    "dotenv": "^17.3.1",
+    "jest": "^29.7.0",
+    "patch-package": "^8.0.0",
+    "ts-jest": "^29.1.0",
+    "typescript": "^5.3.0"
+  }
+}
