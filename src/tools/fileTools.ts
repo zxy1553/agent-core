@@ -1,0 +1,329 @@
+/**
+ * File Tools Module
+ * @description Local file operation tools for AI agents using OpenAI Agents SDK
+ * Ported from kaixing-ai-game-editor/src/services/ai/agents/fileTools.ts
+ */
+import { tool } from '@openai/agents';
+import * as fs from 'fs/promises';
+import * as path from 'path';
+import { z } from 'zod';
+
+// ============================================================================
+// Tool: read_file
+// ============================================================================
+
+export const readFileTool = tool({
+  name: 'read_file',
+  description:
+    'Read a local file and return its content with line numbers prefixed.',
+  parameters: z.object({
+    file_path: z.string().describe('Absolute path to the file to read'),
+    offset: z.number().describe('Starting line number (1-indexed). Use 1 to read from the beginning.').default(1),
+    limit: z.number().describe('Maximum lines to return. Use 0 to read all lines.').default(0),
+  }),
+  execute: async ({ file_path, offset, limit }) => {
+    const startLine = offset || 1;
+    const effectiveLimit = limit || 0;
+    console.log(`[Tool:read_file] file_path="${file_path}", offset=${startLine}, limit=${effectiveLimit || 'all'}`);
+    try {
+      if (!path.isAbsolute(file_path)) {
+        return 'Error: file_path must be an absolute path';
+      }
+
+      const content = await fs.readFile(file_path, 'utf-8');
+      const lines = content.split('\n');
+
+      const startIndex = startLine - 1;
+      const endIndex = effectiveLimit ? Math.min(startIndex + effectiveLimit, lines.length) : lines.length;
+
+      if (startIndex >= lines.length) {
+        return `File has only ${lines.length} lines, but offset was ${startLine}`;
+      }
+
+      const selectedLines = lines.slice(startIndex, endIndex);
+      const formattedLines = selectedLines.map(
+        (line, idx) => `L${startIndex + idx + 1}: ${line}`
+      );
+
+      let result = formattedLines.join('\n');
+      if (effectiveLimit && endIndex < lines.length) {
+        result += `\n... (${lines.length - endIndex} more lines)`;
+      }
+
+      return result;
+    } catch (err) {
+      const error = err as NodeJS.ErrnoException;
+      if (error.code === 'ENOENT') return `Error: File not found: ${file_path}`;
+      if (error.code === 'EACCES') return `Error: Permission denied: ${file_path}`;
+      return `Error: ${error.message}`;
+    }
+  },
+});
+
+// ============================================================================
+// Tool: write_file
+// ============================================================================
+
+export const writeFileTool = tool({
+  name: 'write_file',
+  description:
+    'Write content to a local file. Creates the file if it does not exist, or overwrites it. Automatically creates parent directories.',
+  parameters: z.object({
+    file_path: z.string().describe('Absolute path to the file to write'),
+    content: z.string().describe('Content to write to the file'),
+  }),
+  execute: async ({ file_path, content }) => {
+    try {
+      if (!path.isAbsolute(file_path)) {
+        return 'Error: file_path must be an absolute path';
+      }
+
+      const dir = path.dirname(file_path);
+      await fs.mkdir(dir, { recursive: true });
+
+      let fileExists = false;
+      try { await fs.access(file_path); fileExists = true; } catch { /* noop */ }
+
+      await fs.writeFile(file_path, content, 'utf-8');
+
+      const lineCount = content.split('\n').length;
+      const byteSize = Buffer.byteLength(content, 'utf-8');
+
+      return fileExists
+        ? `Successfully updated file: ${file_path} (${lineCount} lines, ${byteSize} bytes)`
+        : `Successfully created file: ${file_path} (${lineCount} lines, ${byteSize} bytes)`;
+    } catch (err) {
+      const error = err as NodeJS.ErrnoException;
+      if (error.code === 'EACCES') return `Error: Permission denied: ${file_path}`;
+      return `Error: ${error.message}`;
+    }
+  },
+});
+
+// ============================================================================
+// Tool: edit_file
+// ============================================================================
+
+export const editFileTool = tool({
+  name: 'edit_file',
+  description:
+    'Edit a file by replacing the first occurrence of old_string with new_string.',
+  parameters: z.object({
+    file_path: z.string().describe('Absolute path to the file to edit'),
+    old_string: z.string().describe('The exact string to search for and replace'),
+    new_string: z.string().describe('The string to replace old_string with'),
+    replace_all: z.boolean().describe('Replace all occurrences or just the first one.').default(false),
+  }),
+  execute: async ({ file_path, old_string, new_string, replace_all }) => {
+    try {
+      if (!path.isAbsolute(file_path)) {
+        return 'Error: file_path must be an absolute path';
+      }
+
+      const content = await fs.readFile(file_path, 'utf-8');
+      if (!content.includes(old_string)) {
+        return `Error: String not found in file: "${old_string.substring(0, 100)}"`;
+      }
+
+      let newContent: string;
+      let occurrences: number;
+
+      if (replace_all) {
+        const parts = content.split(old_string);
+        occurrences = parts.length - 1;
+        newContent = parts.join(new_string);
+      } else {
+        const index = content.indexOf(old_string);
+        newContent = content.substring(0, index) + new_string + content.substring(index + old_string.length);
+        occurrences = 1;
+      }
+
+      await fs.writeFile(file_path, newContent, 'utf-8');
+
+      const lineCount = newContent.split('\n').length;
+      const byteSize = Buffer.byteLength(newContent, 'utf-8');
+
+      return `Successfully edited file: ${file_path} (${occurrences} occurrence${occurrences > 1 ? 's' : ''} replaced, ${lineCount} lines, ${byteSize} bytes)`;
+    } catch (err) {
+      const error = err as NodeJS.ErrnoException;
+      if (error.code === 'ENOENT') return `Error: File not found: ${file_path}`;
+      if (error.code === 'EACCES') return `Error: Permission denied: ${file_path}`;
+      return `Error: ${error.message}`;
+    }
+  },
+});
+
+// ============================================================================
+// Tool: delete_file
+// ============================================================================
+
+export const deleteFileTool = tool({
+  name: 'delete_file',
+  description:
+    'Delete a local file. For directories, only empty directories can be deleted.',
+  parameters: z.object({
+    file_path: z.string().describe('Absolute path to the file or empty directory to delete'),
+    recursive: z.boolean().describe('Delete non-empty directories recursively.').default(false),
+  }),
+  execute: async ({ file_path, recursive }) => {
+    const isRecursive = recursive;
+    try {
+      if (!path.isAbsolute(file_path)) {
+        return 'Error: file_path must be an absolute path';
+      }
+
+      const stat = await fs.stat(file_path);
+
+      if (stat.isDirectory()) {
+        if (!isRecursive) {
+          const entries = await fs.readdir(file_path);
+          if (entries.length > 0) {
+            return `Error: Directory is not empty. Set recursive=true to delete non-empty directories: ${file_path}`;
+          }
+        }
+        await fs.rm(file_path, { recursive: isRecursive });
+        return `Successfully deleted directory: ${file_path}`;
+      } else {
+        await fs.unlink(file_path);
+        return `Successfully deleted file: ${file_path}`;
+      }
+    } catch (err) {
+      const error = err as NodeJS.ErrnoException;
+      if (error.code === 'ENOENT') return `Error: File or directory not found: ${file_path}`;
+      if (error.code === 'EACCES') return `Error: Permission denied: ${file_path}`;
+      return `Error: ${error.message}`;
+    }
+  },
+});
+
+// ============================================================================
+// Tool: list_dir
+// ============================================================================
+
+interface DirEntry {
+  name: string;
+  type: 'file' | 'directory' | 'symlink' | 'other';
+  depth: number;
+}
+
+async function collectDirEntries(
+  dirPath: string,
+  currentDepth: number,
+  maxDepth: number,
+  entries: DirEntry[]
+): Promise<void> {
+  if (currentDepth > maxDepth) return;
+
+  const items = await fs.readdir(dirPath, { withFileTypes: true });
+  items.sort((a, b) => a.name.localeCompare(b.name));
+
+  for (const item of items) {
+    let type: DirEntry['type'] = 'other';
+    if (item.isDirectory()) type = 'directory';
+    else if (item.isFile()) type = 'file';
+    else if (item.isSymbolicLink()) type = 'symlink';
+
+    entries.push({ name: item.name, type, depth: currentDepth });
+
+    if (type === 'directory' && currentDepth < maxDepth) {
+      await collectDirEntries(path.join(dirPath, item.name), currentDepth + 1, maxDepth, entries);
+    }
+  }
+}
+
+export const listDirTool = tool({
+  name: 'list_dir',
+  description:
+    'List entries in a local directory. Entries are sorted alphabetically and labeled by type (/ for directories, @ for symlinks). Returns up to 100 entries.',
+  parameters: z.object({
+    dir_path: z.string().describe('Absolute path to the directory to list'),
+    depth: z.number().describe('Traversal depth (1 = current level only).').default(1),
+  }),
+  execute: async ({ dir_path, depth }) => {
+    const maxDepth = (depth || 1) - 1;
+    const limit = 100;
+    try {
+      if (!path.isAbsolute(dir_path)) {
+        return 'Error: dir_path must be an absolute path';
+      }
+
+      const stat = await fs.stat(dir_path);
+      if (!stat.isDirectory()) {
+        return `Error: Path is not a directory: ${dir_path}`;
+      }
+
+      const entries: DirEntry[] = [];
+      await collectDirEntries(dir_path, 0, maxDepth, entries);
+
+      const limitedEntries = entries.slice(0, limit);
+      const lines: string[] = [`Absolute path: ${dir_path}`];
+
+      for (const entry of limitedEntries) {
+        const indent = '  '.repeat(entry.depth);
+        let suffix = '';
+        if (entry.type === 'directory') suffix = '/';
+        else if (entry.type === 'symlink') suffix = '@';
+        else if (entry.type === 'other') suffix = '?';
+        lines.push(`${indent}${entry.name}${suffix}`);
+      }
+
+      if (entries.length > limit) {
+        lines.push(`... (${entries.length - limit} more entries)`);
+      }
+
+      return lines.join('\n');
+    } catch (err) {
+      const error = err as NodeJS.ErrnoException;
+      if (error.code === 'ENOENT') return `Error: Directory not found: ${dir_path}`;
+      if (error.code === 'EACCES') return `Error: Permission denied: ${dir_path}`;
+      return `Error: ${error.message}`;
+    }
+  },
+});
+
+// ============================================================================
+// Tool: file_exists
+// ============================================================================
+
+export const fileExistsTool = tool({
+  name: 'file_exists',
+  description:
+    'Check if a file or directory exists. Returns JSON with existence status, type, size, and modification time.',
+  parameters: z.object({
+    file_path: z.string().describe('Absolute path to check for existence'),
+  }),
+  execute: async ({ file_path }) => {
+    try {
+      if (!path.isAbsolute(file_path)) {
+        return 'Error: file_path must be an absolute path';
+      }
+
+      const stat = await fs.stat(file_path);
+      return JSON.stringify({
+        exists: true,
+        type: stat.isDirectory() ? 'directory' : stat.isFile() ? 'file' : 'other',
+        size: stat.size,
+        modified: stat.mtime.toISOString(),
+      });
+    } catch (err) {
+      const error = err as NodeJS.ErrnoException;
+      if (error.code === 'ENOENT') return JSON.stringify({ exists: false });
+      return `Error: ${error.message}`;
+    }
+  },
+});
+
+// ============================================================================
+// Export all file tools as array
+// ============================================================================
+
+export const fileTools = [
+  readFileTool,
+  writeFileTool,
+  editFileTool,
+  deleteFileTool,
+  listDirTool,
+  fileExistsTool,
+];
+
+export default fileTools;
