@@ -1,0 +1,118 @@
+import { Agent } from './agent';
+import { AgentRunOptions, AgentResult } from './types';
+
+/**
+ * Adapter interface for different integration scenarios
+ */
+export interface AgentAdapter {
+  /**
+   * Adapter name/type
+   */
+  readonly type: string;
+
+  /**
+   * Initialize the adapter
+   */
+  initialize(): Promise<void>;
+
+  /**
+   * Start the adapter (begin accepting requests)
+   */
+  start(): Promise<void>;
+
+  /**
+   * Stop the adapter (stop accepting requests)
+   */
+  stop(): Promise<void>;
+
+  /**
+   * Check if adapter is running
+   */
+  isRunning(): boolean;
+
+  /**
+   * Cleanup resources
+   */
+  destroy(): Promise<void>;
+}
+
+/**
+ * Base adapter class with common functionality
+ */
+export abstract class BaseAdapter implements AgentAdapter {
+  abstract readonly type: string;
+  
+  protected agent: Agent;
+  protected running: boolean = false;
+  protected options: AdapterOptions;
+
+  constructor(agent: Agent, options: AdapterOptions = {}) {
+    this.agent = agent;
+    this.options = options;
+  }
+
+  async initialize(): Promise<void> {
+    // Override in subclass if needed
+  }
+
+  abstract start(): Promise<void>;
+
+  async stop(): Promise<void> {
+    this.running = false;
+  }
+
+  isRunning(): boolean {
+    return this.running;
+  }
+
+  async destroy(): Promise<void> {
+    await this.stop();
+    // Override in subclass if needed
+  }
+
+  /**
+   * Run agent with input
+   */
+  protected async runAgent(
+    input: string, 
+    options?: AgentRunOptions
+  ): Promise<AgentResult> {
+    const { runAgent } = await import('./runner');
+    return runAgent(this.agent, input, options);
+  }
+}
+
+/**
+ * Adapter configuration options
+ */
+export interface AdapterOptions {
+  /**
+   * Enable logging
+   */
+  enableLogging?: boolean;
+
+  /**
+   * Timeout in milliseconds
+   */
+  timeout?: number;
+
+  /**
+   * Custom error handler
+   */
+  onError?: (error: Error) => void;
+
+  /**
+   * Custom event handler
+   */
+  onEvent?: (event: AdapterEvent) => void;
+}
+
+/**
+ * Adapter event types
+ */
+export interface AdapterEvent {
+  type: 'request' | 'response' | 'error' | 'stream';
+  timestamp: Date;
+  data?: any;
+  error?: Error;
+}
