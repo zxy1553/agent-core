@@ -1,0 +1,122 @@
+[
+  {
+    "id": 1,
+    "title": "OpenAI SDK Cleanup",
+    "description": "Remove all openai/agents SDK residuals from package.json, patches/, tests",
+    "dependencies": [],
+    "passes": true,
+    "priority": 1,
+    "phase": "Phase 0: Cleanup",
+    "requirements_doc": null
+  },
+  {
+    "id": 2,
+    "title": "Tool Output Truncation",
+    "description": "Unified truncation in runner.ts executeToolCall with head/tail/middle strategies",
+    "dependencies": [],
+    "passes": true,
+    "priority": 1,
+    "phase": "Phase 0: Cleanup",
+    "requirements_doc": null
+  },
+  {
+    "id": 3,
+    "title": "Structured Logger",
+    "description": "Replace console.log with structured logger, file output, log levels, child namespaces",
+    "dependencies": [],
+    "passes": true,
+    "priority": 1,
+    "phase": "Phase 0: Cleanup",
+    "requirements_doc": null
+  },
+  {
+    "id": 4,
+    "title": "Expand Core Tool Set",
+    "description": "Add grep_search, glob/search_files, apply_patch tools to match reference projects",
+    "dependencies": [1],
+    "passes": true,
+    "priority": 2,
+    "phase": "Phase 0: Cleanup",
+    "requirements_doc": null
+  },
+  {
+    "id": 5,
+    "title": "System Prompt Builder",
+    "description": "Composable prompt construction: base instructions, env context, tool descriptions, AGENTS.md discovery, user instructions. Codex-style multi-section injection via separate messages with XML tags.",
+    "dependencies": [],
+    "passes": false,
+    "priority": 3,
+    "phase": "Phase 1: System Prompt Builder",
+    "requirements_doc": "docs/specs/phase1-system-prompt-builder.md"
+  },
+  {
+    "id": 6,
+    "title": "Context Window Management",
+    "description": "Two-stage context management: (1) prune old tool outputs (free, no LLM call), (2) LLM-based structured summary if still over threshold. OpenCode-style approach.",
+    "dependencies": [5],
+    "passes": false,
+    "priority": 4,
+    "phase": "Phase 2: Context Window Management",
+    "requirements_doc": "docs/specs/phase2-context-management.md"
+  },
+  {
+    "id": 7,
+    "title": "Configuration System",
+    "description": "JSON config file (agent-core.json) with Zod schema validation, env var overrides, runtime overrides. Supports model, provider, tools, MCP servers, context settings.",
+    "dependencies": [],
+    "passes": false,
+    "priority": 5,
+    "phase": "Phase 3: Configuration System",
+    "requirements_doc": "docs/specs/phase3-configuration.md"
+  },
+  {
+    "id": 8,
+    "title": "Session Persistence",
+    "description": "JSON file persistence for sessions at ~/.agent-core/sessions/<id>.json. Save, load, list, resume conversations across restarts.",
+    "dependencies": [],
+    "passes": false,
+    "priority": 5,
+    "phase": "Phase 4: Session Persistence",
+    "requirements_doc": "docs/specs/phase4-session-persistence.md"
+  },
+  {
+    "id": 9,
+    "title": "MCP Client",
+    "description": "Lightweight stdio-based MCP client using @modelcontextprotocol/sdk. Namespaced tools (server__tool), connection lifecycle, timeout handling.",
+    "dependencies": [7],
+    "passes": false,
+    "priority": 6,
+    "phase": "Phase 5: MCP Client",
+    "requirements_doc": "docs/specs/phase5-mcp-client.md"
+  },
+  {
+    "id": 10,
+    "title": "Core-UI Event Protocol",
+    "description": "Typed CoreEvent/CoreSubmission discriminated unions for core-UI communication. Bridge RunHooks to event emissions. Replace generic AdapterEvent.",
+    "dependencies": [5],
+    "passes": false,
+    "priority": 7,
+    "phase": "Phase 6: Core-UI Separation",
+    "requirements_doc": "docs/specs/phase6-core-ui-separation.md"
+  },
+  {
+    "id": 11,
+    "title": "CLI Adapter Rewrite",
+    "description": "Claude Code-style REPL: streaming markdown, tool progress indicators, approval UI, slash commands (/new, /resume, /model, /compact), Ctrl+C handling.",
+    "dependencies": [10],
+    "passes": false,
+    "priority": 7,
+    "phase": "Phase 6: Core-UI Separation",
+    "requirements_doc": "docs/specs/phase6-core-ui-separation.md"
+  },
+  {
+    "id": 12,
+    "title": "HTTP/SSE Adapter Upgrade",
+    "description": "POST /message + GET /events SSE stream. CoreEvent serialized as SSE data lines. Reconnection via Last-Event-ID.",
+    "dependencies": [10],
+    "passes": false,
+    "priority": 8,
+    "phase": "Phase 6: Core-UI Separation",
+    "requirements_doc": "docs/specs/phase6-core-ui-separation.md"
+  }
+]

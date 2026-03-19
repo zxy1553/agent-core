@@ -1,0 +1,32 @@
+# agent-core Development Progress
+
+## Log
+
+[2026-03-02 09:13] Task ID: 2 - Tool Output Truncation - Status: DONE
+  - Unified truncation in runner.ts executeToolCall
+  - Created src/tools/truncation.ts
+  - Tests: 50 passed
+
+[2026-03-19 17:00] Task ID: 3 - Structured Logger - Status: IN PROGRESS
+  - Creating src/logger.ts with log levels, file output, child loggers
+  - Setting up development infrastructure (feature_list, progress, docs, rules)
+
+[2026-03-19 17:20] Task ID: 1 - OpenAI SDK Cleanup - Status: DONE
+  - Removed @openai/agents, openai, patch-package from package.json
+  - Deleted patches/ directory
+  - Verified no runtime SDK references remain
+
+[2026-03-19 17:20] Task ID: 3 - Structured Logger - Status: DONE
+  - src/logger.ts fully integrated across 8 source files
+  - 22 unit tests in src/__tests__/logger.test.ts (all passing)
+
+[2026-03-19 17:20] Task ID: 4 - Expand Core Tool Set - Status: DONE
+  - Created src/tools/searchTools.ts (grep_search, search_files)
+  - Created src/tools/patchTools.ts (apply_patch with Codex-style format)
+  - Updated src/tools/index.ts to export new tools (10 total tools)
+  - 47 new tests: 22 search tool tests + 25 patch tool tests (all passing)
+  - Total test count: 9 suites, 144 tests
+
+[2026-03-19 17:20] DESIGN.md -> feature_list/specs alignment - Status: DONE
+  - Registered Phase 1-6 features as task IDs 5-12
+  - Created 6 spec documents under docs/specs/
