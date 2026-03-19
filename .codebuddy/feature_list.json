@@ -44,7 +44,7 @@
     "title": "System Prompt Builder",
     "description": "Composable prompt construction: base instructions, env context, tool descriptions, AGENTS.md discovery, user instructions. Codex-style multi-section injection via separate messages with XML tags.",
     "dependencies": [],
-    "passes": false,
+    "passes": true,
     "priority": 3,
     "phase": "Phase 1: System Prompt Builder",
     "requirements_doc": "docs/specs/phase1-system-prompt-builder.md"

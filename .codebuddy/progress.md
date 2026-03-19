@@ -30,3 +30,14 @@
 [2026-03-19 17:20] DESIGN.md -> feature_list/specs alignment - Status: DONE
   - Registered Phase 1-6 features as task IDs 5-12
   - Created 6 spec documents under docs/specs/
+
+[2026-03-19 20:55] Task ID: 5 - System Prompt Builder - Status: DONE
+  - Created src/prompt.ts with composable prompt construction pipeline
+  - Functions: buildEnvironmentContext, buildToolDescriptions, discoverProjectInstructions, assemblePromptMessages, createPromptContext
+  - Codex-style multi-section injection via separate messages with XML tags
+  - AGENTS.md discovery walks from CWD to git root, concatenating all found files
+  - Integrated into runner.ts: prompt context injected before first LLM call on new sessions
+  - Added customInstructions to RunOptions for per-run instruction overrides
+  - Exported from src/index.ts barrel
+  - 24 unit tests in src/__tests__/prompt.test.ts (all passing)
+  - TypeScript strict: zero errors, zero lint warnings
