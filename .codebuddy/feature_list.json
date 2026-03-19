@@ -118,5 +118,75 @@
     "priority": 8,
     "phase": "Phase 6: Core-UI Separation",
     "requirements_doc": "docs/specs/phase6-core-ui-separation.md"
+  },
+  {
+    "id": 13,
+    "title": "Tool Permission System",
+    "description": "Configurable permission rules: per-tool requiresApproval (existing) + config-driven rules with toolName/commandPrefix matching. Hybrid of Codex simple policy + Gemini configurable rules.",
+    "dependencies": [7],
+    "passes": false,
+    "priority": 6,
+    "phase": "Phase 3: Configuration System",
+    "requirements_doc": null
+  },
+  {
+    "id": 14,
+    "title": "Project-Level Instructions",
+    "description": "Discover and apply project-specific instructions (AGENTS.md) by walking from CWD to repo root. Content injected into system prompt via XML tags.",
+    "dependencies": [5],
+    "passes": false,
+    "priority": 5,
+    "phase": "Phase 1: System Prompt Builder",
+    "requirements_doc": null
+  },
+  {
+    "id": 15,
+    "title": "Parallel Tool Execution",
+    "description": "When LLM requests multiple independent tool calls in a single turn, execute them concurrently with Promise.all instead of sequentially. Respects approval flow per-tool.",
+    "dependencies": [],
+    "passes": false,
+    "priority": 6,
+    "phase": "Phase 7: Intelligence",
+    "requirements_doc": null
+  },
+  {
+    "id": 16,
+    "title": "Custom Prompts / Skills",
+    "description": "Discoverable reusable prompt templates (SKILL.md files). Skill discovery from project directory, injected into system prompt as <skill> XML blocks. Codex-style approach.",
+    "dependencies": [5, 7],
+    "passes": false,
+    "priority": 7,
+    "phase": "Phase 7: Intelligence",
+    "requirements_doc": null
+  },
+  {
+    "id": 17,
+    "title": "Repository Map",
+    "description": "Tree-sitter WASM-based codebase indexing: extract symbol definitions (classes, functions, signatures), build dependency graph, PageRank-like ranking for relevant context injection. Aider-style approach. Deferred -- use tool-based exploration initially.",
+    "dependencies": [5],
+    "passes": false,
+    "priority": 9,
+    "phase": "Phase 8: Advanced Features",
+    "requirements_doc": null
+  },
+  {
+    "id": 18,
+    "title": "Multi-Agent / Sub-Agent",
+    "description": "Support spawning specialized sub-agents (planner, coder, reviewer) with scoped tools and isolated context. Parent agent orchestrates sub-agent lifecycle.",
+    "dependencies": [5, 6, 9],
+    "passes": false,
+    "priority": 9,
+    "phase": "Phase 8: Advanced Features",
+    "requirements_doc": null
+  },
+  {
+    "id": 19,
+    "title": "Sandbox Execution",
+    "description": "Sandboxed shell command execution via Docker/container or OS-level policies (macOS seatbelt, Linux seccomp). Configurable sandbox modes: disabled, read-only, network-disabled, full-auto.",
+    "dependencies": [7],
+    "passes": false,
+    "priority": 9,
+    "phase": "Phase 8: Advanced Features",
+    "requirements_doc": null
   }
 ]
