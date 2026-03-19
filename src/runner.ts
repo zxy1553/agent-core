@@ -58,6 +58,7 @@ import {
 } from './errors';
 import { truncateOutput, type TruncationOptions } from './tools/truncation';
 import { getLogger } from './logger';
+import { assemblePromptMessages, createPromptContext, discoverProjectInstructions } from './prompt';
 
 // ============================================================================
 // Constants
@@ -67,7 +68,8 @@ export const DEFAULT_RUN_OPTIONS = {
   maxTurns: 10,
 };
 
-const log = getLogger().child('Runner');
+/** Lazy logger -- always resolves the current (configured) singleton. */
+function log() { return getLogger().child('Runner'); }
 
 // ============================================================================
 // Internal helpers
@@ -190,7 +192,7 @@ async function executeToolCall(
   // --- Output truncation ---
   const truncated = truncateOutput(result, truncationOptions);
   if (truncated.truncated) {
-    log.debug('Tool output truncated', {
+    log().debug('Tool output truncated', {
       originalLines: truncated.originalLines,
       originalBytes: truncated.originalBytes,
       removedLines: truncated.removedLines,
@@ -389,6 +391,34 @@ export async function runAgent(
     instructions: agent.instructions,
   });
 
+  // --- System Prompt Builder (Feature 5) ---
+  // On the first turn of a new session, inject prompt context messages
+  // (environment, tools, project instructions, user instructions) before
+  // the user message. This follows the Codex multi-section injection model.
+  if (session.turnCount === 0) {
+    const projectInstructions = await discoverProjectInstructions(process.cwd());
+    const promptCtx = createPromptContext(agent.tools, {
+      projectInstructions: projectInstructions ?? undefined,
+      customInstructions: options?.customInstructions,
+    });
+    const promptMessages = assemblePromptMessages(agent.instructions, promptCtx);
+
+    // Add context injection messages (skip the system message -- it is
+    // handled via LLMRequest.instructions). Only inject the user-role
+    // context messages (environment, tools, project, custom instructions).
+    for (const msg of promptMessages) {
+      if (msg.role !== 'system') {
+        session.addMessage(msg);
+      }
+    }
+
+    log().debug('Prompt context injected', {
+      sectionCount: promptMessages.filter((m) => m.role !== 'system').length,
+      hasProjectInstructions: !!projectInstructions,
+      hasCustomInstructions: !!options?.customInstructions,
+    });
+  }
+
   // Add the user message to the session
   session.addMessage({ role: 'user', content: input });
 
@@ -398,7 +428,7 @@ export async function runAgent(
     try {
       onEvent(event);
     } catch (err) {
-      log.error('Error in onEvent callback', { error: String(err) });
+      log().error('Error in onEvent callback', { error: String(err) });
     }
   };
 
@@ -443,7 +473,14 @@ export async function runAgent(
       // --- onBeforeTurn hook ---
       await hooks?.onBeforeTurn?.(turnCtx);
 
-      log.info(`Turn ${turn + 1}/${maxTurns}${stream ? ' (streaming)' : ''}`);
+      log().debug(`Turn ${turn + 1}/${maxTurns}${stream ? ' (streaming)' : ''}`);
+      log().debug('LLM request', {
+        model: request.model,
+        instructions: request.instructions,
+        messages: request.messages,
+        tools: request.tools,
+        toolChoice: request.toolChoice,
+      });
 
       // --- Execute the turn ---
       let turnContent: string;
@@ -494,9 +531,14 @@ export async function runAgent(
 
       // --- Handle tool calls ---
       if (turnToolCalls.length > 0) {
-        log.info(`${turnToolCalls.length} tool call(s) requested`);
+        const toolNames = turnToolCalls.map((tc) => tc.function.name);
+        log().info(`${turnToolCalls.length} tool call(s) requested: [${toolNames.join(', ')}]`);
 
         for (const call of turnToolCalls) {
+          log().info(`  Tool: ${call.function.name}`, {
+            args: call.function.arguments,
+          });
+
           const record = await executeToolCall(
             agent.tools,
             call,
@@ -522,7 +564,9 @@ export async function runAgent(
             });
           }
 
-          log.debug(`  ${record.toolName} -> ${record.result.substring(0, 120)}${record.result.length > 120 ? '...' : ''}`);
+          log().info(`  Tool result: ${record.toolName} (${record.result.length} chars)`, {
+            result: record.result.substring(0, 120) + (record.result.length > 120 ? '...' : ''),
+          });
         }
 
         // Continue the loop
@@ -530,7 +574,7 @@ export async function runAgent(
       }
 
       // --- No tool calls -- done ---
-      log.info(`Completed. Tool calls: ${toolCallRecords.length}, finishReason: stop`);
+      log().info(`Completed. Tool calls: ${toolCallRecords.length}, finishReason: stop`);
 
       if (stream) {
         emitEvent({
@@ -552,7 +596,7 @@ export async function runAgent(
     }
 
     // --- Exhausted maxTurns ---
-    log.warn(`Max turns (${maxTurns}) exceeded`);
+    log().warn(`Max turns (${maxTurns}) exceeded`);
 
     if (stream) {
       emitEvent({
@@ -600,12 +644,12 @@ export async function runAgent(
         return result;
       }
 
-      log.info('Starting streaming run');
+      log().debug('Starting streaming run');
       onProgress?.('Starting streaming agent loop...');
 
       return await executeLoop();
     } catch (error) {
-      log.error('Streaming error', { error: String(error) });
+      log().error('Streaming error', { error: String(error) });
       const classified = classifyError(error);
 
       if (fullText.length > 0 || toolCallRecords.length > 0) {
@@ -657,16 +701,17 @@ export async function runAgent(
 
         if (attempt > 0) {
           const msg = `Retrying agent run (attempt ${attempt + 1}/${maxRetries + 1})...`;
-          log.warn(msg);
+          log().warn(msg);
           onProgress?.(msg);
         }
 
-        log.info(`Input: "${input.substring(0, 100)}${input.length > 100 ? '...' : ''}"`);
+        log().info(`Input: "${input.substring(0, 100)}${input.length > 100 ? '...' : ''}"`);
 
         return await executeLoop();
       } catch (error) {
         lastError = error;
-        log.error('Agent run error', { error: String(error) });
+        const errorDetail = String(error);
+        log().error('Agent run error', { error: errorDetail });
 
         const classified = classifyError(error);
 
@@ -683,7 +728,7 @@ export async function runAgent(
         }
 
         const delay = Math.pow(2, attempt) * 1000;
-        log.info(`Waiting ${delay}ms before retry...`);
+        log().info(`Waiting ${delay}ms before retry...`);
         await new Promise((resolve) => setTimeout(resolve, delay));
       }
     }

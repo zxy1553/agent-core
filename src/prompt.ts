@@ -1,0 +1,310 @@
+/**
+ * System Prompt Builder (Feature 5)
+ *
+ * Composable prompt construction pipeline that assembles the final system
+ * prompt from multiple sources, following Codex's multi-section injection
+ * model (separate messages with XML tag wrappers).
+ *
+ * Sections (in priority order):
+ *   1. Base instructions -- agent.instructions (system message)
+ *   2. Environment context -- OS, CWD, shell, Node.js version
+ *   3. Tool descriptions -- auto-generated from tool definitions
+ *   4. Project instructions -- AGENTS.md discovery from CWD to repo root
+ *   5. User instructions -- custom per-run instructions
+ *
+ * Reference implementations:
+ *   - Codex: multi-section injection via separate messages with XML tags
+ *   - Gemini CLI: PromptProvider + snippets.ts composable sections
+ *   - OpenCode: SystemPrompt namespace with provider-specific prompts
+ */
+
+import * as fs from 'fs';
+import * as path from 'path';
+import type { LLMMessage } from './llm';
+import type { ToolDefinition } from './types';
+import { zodToJsonSchema } from './types';
+import { getLogger } from './logger';
+
+const log = getLogger().child('Prompt');
+
+// ============================================================================
+// Types
+// ============================================================================
+
+/**
+ * Section of the assembled prompt. Each section wraps its content in an
+ * XML tag and has a priority for ordering (lower = earlier).
+ */
+export interface PromptSection {
+  /** XML tag name (e.g. 'environment_context') */
+  tag: string;
+  /** Section content */
+  content: string;
+  /** Ordering priority (lower = earlier in message list) */
+  priority: number;
+}
+
+/**
+ * Context required to build the system prompt.
+ * Gathered from the runtime environment before the first LLM call.
+ */
+export interface PromptContext {
+  /** Current working directory */
+  cwd: string;
+  /** Operating system platform */
+  os: string;
+  /** Default shell */
+  shell: string;
+  /** Node.js version */
+  nodeVersion: string;
+  /** Available tools */
+  tools: ToolDefinition[];
+  /** Custom per-run instructions from config or API */
+  customInstructions?: string;
+  /** Project-level instructions discovered from AGENTS.md files */
+  projectInstructions?: string;
+}
+
+// ============================================================================
+// Environment context
+// ============================================================================
+
+/**
+ * Build the environment context string from the prompt context.
+ * Contains OS, CWD, shell, and Node.js version.
+ */
+export function buildEnvironmentContext(ctx: PromptContext): string {
+  const lines = [
+    `Operating System: ${ctx.os}`,
+    `Current Working Directory: ${ctx.cwd}`,
+    `Default Shell: ${ctx.shell}`,
+    `Node.js Version: ${ctx.nodeVersion}`,
+  ];
+  return lines.join('\n');
+}
+
+// ============================================================================
+// Tool descriptions
+// ============================================================================
+
+/**
+ * Build tool description text from the tool definitions.
+ * Each tool is rendered with its name, description, and parameter schema.
+ *
+ * Returns empty string if no tools are provided.
+ */
+export function buildToolDescriptions(tools: ToolDefinition[]): string {
+  if (tools.length === 0) return '';
+
+  const descriptions = tools.map((tool) => {
+    const schema = zodToJsonSchema(tool.parameters);
+    const properties = schema.properties as Record<string, { description?: string }> | undefined;
+
+    let paramLines = '';
+    if (properties) {
+      const paramEntries = Object.entries(properties);
+      if (paramEntries.length > 0) {
+        paramLines = '\n  Parameters:\n' + paramEntries
+          .map(([name, prop]) => {
+            const desc = prop?.description ? ` -- ${prop.description}` : '';
+            return `    - ${name}${desc}`;
+          })
+          .join('\n');
+      }
+    }
+
+    return `- ${tool.name}: ${tool.description}${paramLines}`;
+  });
+
+  return descriptions.join('\n\n');
+}
+
+// ============================================================================
+// Project instructions discovery (AGENTS.md)
+// ============================================================================
+
+/** Default filename for project-level instructions */
+const PROJECT_DOC_FILENAME = 'AGENTS.md';
+
+/**
+ * Discover project instructions by walking from `cwd` up to the git root
+ * (or filesystem root if no git repo), collecting all AGENTS.md files.
+ *
+ * Files are concatenated from root to CWD order (parent directories first).
+ *
+ * Algorithm (matching Codex project_doc.rs):
+ *   1. Walk upward from CWD, building a chain of directories
+ *   2. Detect git root (.git file or directory)
+ *   3. Collect AGENTS.md from git root down to CWD
+ *   4. Concatenate contents in root-to-CWD order
+ *
+ * Returns null if no AGENTS.md files are found.
+ */
+export async function discoverProjectInstructions(
+  cwd: string,
+): Promise<string | null> {
+  try {
+    // Normalize path
+    let dir = path.resolve(cwd);
+
+    // Build chain from CWD upwards, detect git root
+    const chain: string[] = [dir];
+    let gitRoot: string | null = null;
+    let cursor = dir;
+
+    while (true) {
+      const gitMarker = path.join(cursor, '.git');
+      if (fs.existsSync(gitMarker)) {
+        gitRoot = cursor;
+        break;
+      }
+
+      const parent = path.dirname(cursor);
+      if (parent === cursor) {
+        // Reached filesystem root
+        break;
+      }
+
+      chain.push(parent);
+      cursor = parent;
+    }
+
+    // Determine search directories (from root to CWD)
+    let searchDirs: string[];
+    if (gitRoot) {
+      // Only search from git root down to CWD
+      const reversed = [...chain].reverse();
+      const rootIdx = reversed.findIndex((d) => d === gitRoot);
+      searchDirs = rootIdx >= 0 ? reversed.slice(rootIdx) : [dir];
+    } else {
+      // No git root found: search all directories from root to CWD
+      searchDirs = [...chain].reverse();
+    }
+
+    // Collect AGENTS.md contents
+    const parts: string[] = [];
+    for (const searchDir of searchDirs) {
+      const candidate = path.join(searchDir, PROJECT_DOC_FILENAME);
+      if (fs.existsSync(candidate)) {
+        try {
+          const content = fs.readFileSync(candidate, 'utf-8');
+          if (content.trim().length > 0) {
+            parts.push(content);
+          }
+        } catch (err) {
+          log.warn(`Failed to read ${candidate}`, { error: String(err) });
+        }
+      }
+    }
+
+    if (parts.length === 0) return null;
+    return parts.join('\n\n');
+  } catch (err) {
+    log.error('Error discovering project instructions', { error: String(err) });
+    return null;
+  }
+}
+
+// ============================================================================
+// Prompt assembly
+// ============================================================================
+
+/**
+ * Create the default PromptContext from the current runtime environment.
+ */
+export function createPromptContext(
+  tools: ToolDefinition[],
+  overrides?: Partial<PromptContext>,
+): PromptContext {
+  return {
+    cwd: process.cwd(),
+    os: process.platform,
+    shell: process.env.SHELL || process.env.COMSPEC || 'unknown',
+    nodeVersion: process.version,
+    tools,
+    ...overrides,
+  };
+}
+
+/**
+ * Wrap content in an XML tag block.
+ */
+function wrapXml(tag: string, content: string): string {
+  return `<${tag}>\n${content}\n</${tag}>`;
+}
+
+/**
+ * Assemble prompt messages from base instructions and context.
+ *
+ * Returns an array of LLMMessages:
+ *   - First message (system): base instructions
+ *   - Subsequent messages (user): context sections wrapped in XML tags
+ *
+ * This follows the Codex model of injecting sections as separate user
+ * messages with XML tag wrappers, giving the LLM clear section boundaries.
+ */
+export function assemblePromptMessages(
+  baseInstructions: string,
+  ctx: PromptContext,
+): LLMMessage[] {
+  const messages: LLMMessage[] = [];
+
+  // 1. System message: base instructions
+  messages.push({
+    role: 'system',
+    content: baseInstructions,
+  });
+
+  // 2. Collect context sections with priority
+  const sections: PromptSection[] = [];
+
+  // Environment context (always present)
+  const envContext = buildEnvironmentContext(ctx);
+  sections.push({
+    tag: 'environment_context',
+    content: envContext,
+    priority: 10,
+  });
+
+  // Tool descriptions (only if tools exist)
+  if (ctx.tools.length > 0) {
+    const toolDesc = buildToolDescriptions(ctx.tools);
+    if (toolDesc.length > 0) {
+      sections.push({
+        tag: 'available_tools',
+        content: toolDesc,
+        priority: 20,
+      });
+    }
+  }
+
+  // Project instructions (only if present)
+  if (ctx.projectInstructions && ctx.projectInstructions.trim().length > 0) {
+    sections.push({
+      tag: 'project_instructions',
+      content: ctx.projectInstructions,
+      priority: 30,
+    });
+  }
+
+  // User instructions (only if present)
+  if (ctx.customInstructions && ctx.customInstructions.trim().length > 0) {
+    sections.push({
+      tag: 'user_instructions',
+      content: ctx.customInstructions,
+      priority: 40,
+    });
+  }
+
+  // Sort by priority and emit as user messages
+  sections.sort((a, b) => a.priority - b.priority);
+
+  for (const section of sections) {
+    messages.push({
+      role: 'user',
+      content: wrapXml(section.tag, section.content),
+    });
+  }
+
+  return messages;
+}

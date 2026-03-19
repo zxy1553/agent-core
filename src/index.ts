@@ -122,3 +122,13 @@ export {
   isPlainObject,
   deepClone,
 } from './utils';
+
+// Prompt builder
+export {
+  buildEnvironmentContext,
+  buildToolDescriptions,
+  discoverProjectInstructions,
+  assemblePromptMessages,
+  createPromptContext,
+} from './prompt';
+export type { PromptContext, PromptSection } from './prompt';

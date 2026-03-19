@@ -305,6 +305,13 @@ export interface RunOptions<TContext = unknown> {
    * Set `{ maxLines: Infinity, maxBytes: Infinity }` to disable truncation.
    */
   truncation?: TruncationOptions;
+
+  /**
+   * Custom user instructions to inject into the system prompt.
+   * Wrapped in <user_instructions> XML tags and appended to the
+   * prompt context messages. Useful for per-run behavioral overrides.
+   */
+  customInstructions?: string;
 }
 
 /**
