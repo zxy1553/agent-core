@@ -22,9 +22,13 @@ Thumbs.db
 # Logs
 *.log
 npm-debug.log*
+logs/
 
 # Coverage
 coverage/
 
 # Test cache
 .jest-cache/
+
+# Debug scripts
+debug-*.js

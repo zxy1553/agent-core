@@ -1,11 +1,13 @@
 /**
  * Shell Tools Module
  * @description Shell command execution tools for AI agents with security controls
- * Ported from kaixing-ai-game-editor/src/services/ai/agents/shellTools.ts
  */
-import { tool } from '@openai/agents';
+import type { ToolDefinition } from '../types';
 import { exec, ExecException } from 'child_process';
 import { z } from 'zod';
+import { getLogger } from '../logger';
+
+const log = getLogger().child('Tool:Shell');
 
 // ============================================================================
 // Constants
@@ -124,7 +126,7 @@ function truncateOutput(output: string): string {
 // Tool: execute_command
 // ============================================================================
 
-export const executeCommandTool = tool({
+export const executeCommandTool: ToolDefinition = {
   name: 'execute_command',
   description:
     'Execute a shell command in a controlled environment. Only whitelisted commands are allowed (npm, node, git read-only, basic file viewing). Dangerous patterns are blocked. 30-second timeout.',
@@ -132,15 +134,16 @@ export const executeCommandTool = tool({
     command: z.string().describe('The shell command to execute'),
     cwd: z.string().describe('Working directory for the command. Use empty string for default.').default(''),
   }),
-  execute: async ({ command, cwd }) => {
+  execute: async (args) => {
+    const { command, cwd } = args as { command: string; cwd?: string };
     const workDir = cwd || process.cwd();
     const timeout = DEFAULT_TIMEOUT;
 
-    console.log(`[Tool:execute_command] command="${command}", cwd="${workDir}"`);
+    log.debug(`execute_command command="${command}", cwd="${workDir}"`);
 
     const validationError = validateCommand(command);
     if (validationError) {
-      console.log(`[Tool:execute_command] Security validation failed: ${validationError}`);
+      log.warn(`Security validation failed: ${validationError}`);
       return validationError;
     }
 
@@ -170,12 +173,12 @@ export const executeCommandTool = tool({
       });
     });
   },
-});
+};
 
 // ============================================================================
 // Export
 // ============================================================================
 
-export const shellTools = [executeCommandTool];
+export const shellTools: ToolDefinition[] = [executeCommandTool];
 
 export default shellTools;

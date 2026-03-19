@@ -1,7 +1,10 @@
 import { BaseAdapter, AdapterOptions, AdapterEvent } from './base';
-import { Agent } from '../agent';
+import type { Agent } from '../agent';
 import http, { IncomingMessage, ServerResponse, Server } from 'http';
 import { URL } from 'url';
+import { getLogger } from '../logger';
+
+const log = getLogger().child('HTTPAdapter');
 
 /**
  * HTTP Adapter - REST API interface
@@ -108,7 +111,7 @@ export class HTTPAdapter extends BaseAdapter {
 
         this.emitEvent({ type: 'request', timestamp: new Date(), data: input });
 
-        const result = await this.runAgent(input, options);
+        const result = await this.runAgentRequest(input, options);
 
         this.emitEvent({ type: 'response', timestamp: new Date(), data: result });
 
@@ -148,7 +151,7 @@ export class HTTPAdapter extends BaseAdapter {
 
   private log(message: string): void {
     if (this.options.enableLogging) {
-      console.log(`[HTTPAdapter] ${message}`);
+      log.info(message);
     }
   }
 

@@ -1,15 +1,62 @@
 // Core types
 export * from './types';
 
-// Client configuration
-export { initializeClient, getClient, isClientInitialized, cleanupClient, ensureClientInitialized } from './client';
-export { DEFAULT_MODEL, API_TIMEOUT } from './client';
+// Structured errors
+export {
+  LLMError,
+  ContextWindowExceededError,
+  RateLimitError,
+  ModelNotFoundError,
+  ToolExecutionError,
+  AbortError,
+  MaxTurnsExceededError,
+  NetworkError,
+  ContentFilterError,
+  ToolApprovalDeniedError,
+  classifyError,
+} from './errors';
+
+// Session management
+export {
+  ConversationSession,
+} from './session';
+export type {
+  SessionConfig,
+  SessionSnapshot,
+  TokenBudget,
+} from './session';
+
+// Client / provider initialization
+export {
+  initializeClient,
+  getProvider,
+  getProviderConfig,
+  isClientInitialized,
+  cleanupClient,
+  ensureClientInitialized,
+  DEFAULT_MODEL,
+  API_TIMEOUT,
+} from './client';
 
 // Agent creation
-export { createAgent, defineTool, AgentStateManager, getAgentStateManager } from './agent';
+export type { Agent } from './agent';
+export {
+  createAgent,
+  defineTool,
+  getAgent,
+  hasAgent,
+  unregisterAgent,
+  clearAgents,
+} from './agent';
 
-// Runner
-export { runAgent, runAgentStream, createRunOptions, createStreamEvent, DEFAULT_RUN_OPTIONS } from './runner';
+// Runner (agent loop)
+export {
+  runAgent,
+  runAgentStream,
+  createRunOptions,
+  createStreamEvent,
+  DEFAULT_RUN_OPTIONS,
+} from './runner';
 
 // Tools
 export {
@@ -31,7 +78,39 @@ export {
   COMMAND_BLACKLIST,
   isCommandWhitelisted,
   validateCommand,
+  // Truncation utilities
+  truncateOutput,
+  truncateHead,
+  truncateTail,
+  wouldTruncate,
+  DEFAULT_MAX_LINES,
+  DEFAULT_MAX_BYTES,
+  MAX_LINE_WIDTH,
 } from './tools';
+export type { TruncationOptions, TruncationResult } from './tools';
+
+// LLM provider layer
+export type {
+  LLMProvider,
+  LLMProviderConfig,
+  LLMRequest,
+  LLMResponse,
+  LLMStreamEvent,
+  LLMMessage,
+  LLMToolDefinition,
+  LLMToolCall,
+  LLMUsage,
+  FinishReason,
+} from './llm';
+export { createProvider, registerProvider, listProviders, TIMIProvider, VenusProvider } from './llm';
+
+// Logger
+export {
+  Logger,
+  getLogger,
+  configureLogger,
+} from './logger';
+export type { LogLevel, LogEntry, LoggerOptions } from './logger';
 
 // Utilities
 export {

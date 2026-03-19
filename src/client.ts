@@ -1,60 +1,71 @@
-import OpenAI from 'openai';
-import { setDefaultOpenAIClient, setTracingDisabled } from '@openai/agents';
+/**
+ * Client module -- LLM provider initialization and access.
+ *
+ * Replaces the old OpenAI SDK-based client. Now uses our own
+ * LLMProvider abstraction from src/llm/.
+ */
+import type { LLMProvider, LLMProviderConfig } from './llm';
+import { createProvider } from './llm';
 import type { ClientConfig } from './types';
+import { getLogger } from './logger';
+
+const log = getLogger();
 
 /**
- * Default model for TIMI API
+ * Default model identifier
  */
 export const DEFAULT_MODEL = 'gpt-5.2-codex';
 
 /**
  * API request timeout (5 minutes)
  */
-export const API_TIMEOUT = 300000;
+export const API_TIMEOUT = 300_000;
 
 /**
- * Stored client instance
+ * Stored provider instance
  */
-let clientInstance: OpenAI | null = null;
+let providerInstance: LLMProvider | null = null;
 
 /**
- * Flag to track if client has been initialized
+ * Flag to track if the client has been initialized
  */
 let isInitialized = false;
 
 /**
- * Initialize the OpenAI client with TIMI configuration
- * 
- * @description This function MUST be called before using any agent functionality.
- * It configures the SDK to use TIMI API instead of OpenAI's official API.
+ * Stored provider config (for re-creation or inspection)
  */
-export function initializeClient(config: ClientConfig): void {
+let storedConfig: LLMProviderConfig | null = null;
+
+/**
+ * Initialize the LLM provider.
+ *
+ * @param config - Client configuration (apiKey, baseURL, model)
+ * @param providerName - Which provider backend to use (default: "timi")
+ */
+export function initializeClient(
+  config: ClientConfig,
+  providerName: string = 'timi',
+): void {
   if (isInitialized) {
-    console.log('[AgentCore] Already initialized, skipping...');
+    log.debug('Already initialized, skipping...');
     return;
   }
 
-  // Create custom OpenAI client with TIMI configuration
-  const timiClient = new OpenAI({
+  const providerConfig: LLMProviderConfig = {
     apiKey: config.apiKey,
-    baseURL: config.baseURL,
+    baseURL: config.baseURL || '',
+    model: config.model || DEFAULT_MODEL,
     timeout: API_TIMEOUT,
     defaultHeaders: {
       'Content-Type': 'application/json',
     },
-  });
+  };
 
-  // Store the client reference
-  clientInstance = timiClient;
-
-  // Set as default client for @openai/agents SDK
-  setDefaultOpenAIClient(timiClient);
-
-  // Disable tracing since we're not using OpenAI's official API
-  setTracingDisabled(true);
-
+  providerInstance = createProvider(providerName, providerConfig);
+  storedConfig = providerConfig;
   isInitialized = true;
-  console.log(`[AgentCore] Initialized with TIMI API`);
+
+  log.info(`Initialized with provider "${providerName}"`);
 }
 
 /**
@@ -65,20 +76,33 @@ export function isClientInitialized(): boolean {
 }
 
 /**
- * Get client - ensures client is initialized before use
+ * Get the current LLM provider instance.
  * @throws Error if not initialized
  */
-export function getClient(): OpenAI {
-  if (!isInitialized || !clientInstance) {
+export function getProvider(): LLMProvider {
+  if (!isInitialized || !providerInstance) {
     throw new Error(
-      'OpenAI client not initialized. Call initializeClient() first.'
+      'LLM provider not initialized. Call initializeClient() first.',
     );
   }
-  return clientInstance;
+  return providerInstance;
 }
 
 /**
- * Ensure client is initialized, auto-initialize from environment if possible
+ * Get the stored provider config.
+ * @throws Error if not initialized
+ */
+export function getProviderConfig(): LLMProviderConfig {
+  if (!storedConfig) {
+    throw new Error(
+      'LLM provider not initialized. Call initializeClient() first.',
+    );
+  }
+  return storedConfig;
+}
+
+/**
+ * Ensure client is initialized, auto-initialize from environment if possible.
  * @throws Error if TIMI_API_KEY is not set
  */
 export function ensureClientInitialized(): void {
@@ -90,7 +114,7 @@ export function ensureClientInitialized(): void {
   if (!apiKey) {
     throw new Error(
       '[AgentCore] TIMI_API_KEY environment variable is not set. ' +
-      'Call initializeClient() or set TIMI_API_KEY in your environment.'
+      'Call initializeClient() or set TIMI_API_KEY in your environment.',
     );
   }
 
@@ -101,6 +125,7 @@ export function ensureClientInitialized(): void {
  * Cleanup client instance (mainly for testing)
  */
 export function cleanupClient(): void {
-  clientInstance = null;
+  providerInstance = null;
+  storedConfig = null;
   isInitialized = false;
 }

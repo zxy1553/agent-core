@@ -1,462 +1,723 @@
-import { run, Runner, RunToolCallItem, RunToolCallOutputItem } from '@openai/agents';
-import type { Agent, RunItem } from '@openai/agents';
-import {
-  AgentStreamEventType,
-  type AgentRunResult,
-  type AgentStreamEvent,
-  type RunOptions,
-  type ToolCallRecord,
-} from './types';
-import { ensureClientInitialized } from './client';
-import { formatError } from './utils';
-
 /**
- * Default run options
+ * Runner module -- the agent execution loop.
+ *
+ * This is the heart of agent-core.  It drives an Agent through a multi-turn
+ * loop using the LLMProvider abstraction, with no dependency on any SDK.
+ *
+ * The unified `runAgent` function supports both streaming and non-streaming
+ * modes via the `stream` flag in RunOptions.
+ *
+ * Extension points for harness / test / UI integration:
+ *   - RunHooks.onBeforeTurn / onAfterTurn  -- observe every LLM call
+ *   - RunHooks.onBeforeToolExec / onAfterToolExec -- intercept tool execution
+ *   - RunHooks.onToolApproval  -- gate dangerous tools
+ *   - RunHooks.onRunComplete   -- cleanup / metrics
+ *   - ConversationSession      -- persistent multi-turn state
+ *
+ * Flow:
+ *   1. Convert agent.tools -> LLMToolDefinition[]
+ *   2. Build an LLMRequest (system prompt + conversation history)
+ *   3. Call provider.complete() or provider.stream() based on options.stream
+ *   4. If the response contains tool_calls -> check approval -> execute -> loop
+ *   5. If finishReason is 'stop' -> return the text output
+ *   6. Handle abort, maxTurns, retries, structured errors
  */
+
+import type {
+  LLMProvider,
+  LLMRequest,
+  LLMResponse,
+  LLMMessage,
+  LLMToolDefinition,
+  LLMToolCall,
+} from './llm';
+import type {
+  AgentRunResult,
+  AgentStreamEvent,
+  ToolCallRecord,
+  ToolDefinition,
+  RunOptions,
+  RunHooks,
+  TurnContext,
+  TurnResult,
+  ToolApprovalRequest,
+} from './types';
+import { AgentStreamEventType } from './types';
+import type { Agent } from './agent';
+import { getProvider, ensureClientInitialized } from './client';
+import { zodToJsonSchema } from './types';
+import { formatError } from './utils';
+import { ConversationSession } from './session';
+import {
+  classifyError,
+  LLMError,
+  AbortError,
+  MaxTurnsExceededError,
+  ToolApprovalDeniedError,
+  ToolExecutionError,
+} from './errors';
+import { truncateOutput, type TruncationOptions } from './tools/truncation';
+import { getLogger } from './logger';
+
+// ============================================================================
+// Constants
+// ============================================================================
+
 export const DEFAULT_RUN_OPTIONS = {
   maxTurns: 10,
 };
 
-/**
- * Check if error indicates model not found
- */
-function isModelNotFoundError(error: unknown): boolean {
-  if (error instanceof Error) {
-    const msg = error.message.toLowerCase();
-    return msg.includes('model not found') ||
-           msg.includes('model does not exist') ||
-           msg.includes('invalid model');
-  }
-  return false;
-}
-
-/**
- * Check if error is retryable (network/server errors)
- */
-function isRetryableError(error: unknown): boolean {
-  if (error instanceof Error) {
-    const msg = error.message.toLowerCase();
-    return msg.includes('timeout') ||
-           msg.includes('econnreset') ||
-           msg.includes('econnrefused') ||
-           msg.includes('socket hang up') ||
-           msg.includes('500') ||
-           msg.includes('502') ||
-           msg.includes('503') ||
-           msg.includes('429');
-  }
-  return false;
-}
+const log = getLogger().child('Runner');
 
 // ============================================================================
-// Tool call extraction helpers
-// ============================================================================
-
-function getToolName(rawItem: unknown): string {
-  if (rawItem && typeof rawItem === 'object' && 'name' in rawItem) {
-    return String((rawItem as { name: unknown }).name);
-  }
-  return 'unknown';
-}
-
-function getCallId(rawItem: unknown): string {
-  if (rawItem && typeof rawItem === 'object') {
-    const item = rawItem as { callId?: unknown; id?: unknown };
-    if (item.callId) return String(item.callId);
-    if (item.id) return String(item.id);
-  }
-  return `call_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-}
-
-function getToolArguments(rawItem: unknown): unknown {
-  if (rawItem && typeof rawItem === 'object' && 'arguments' in rawItem) {
-    const args = (rawItem as { arguments: unknown }).arguments;
-    if (typeof args === 'string') {
-      try { return JSON.parse(args); } catch { return args; }
-    }
-    return args;
-  }
-  return {};
-}
-
-function outputToString(output: unknown): string {
-  if (output === undefined || output === null) return '';
-  if (typeof output === 'string') return output;
-  if (typeof output === 'object') {
-    const obj = output as Record<string, unknown>;
-    if (obj.type === 'text' && typeof obj.text === 'string') return obj.text;
-    return JSON.stringify(output);
-  }
-  return String(output);
-}
-
-/**
- * Extract tool call records from SDK run items
- */
-function extractToolCallRecords(items: RunItem[]): ToolCallRecord[] {
-  const records: ToolCallRecord[] = [];
-  const toolCallMap = new Map<string, { toolName: string; args: unknown; timestamp: number }>();
-
-  for (const item of items) {
-    if (item instanceof RunToolCallItem) {
-      const rawItem = item.rawItem;
-      const callId = getCallId(rawItem);
-      toolCallMap.set(callId, {
-        toolName: getToolName(rawItem),
-        args: getToolArguments(rawItem),
-        timestamp: Date.now(),
-      });
-    }
-
-    if (item instanceof RunToolCallOutputItem) {
-      const outputValue = item.output;
-      const rawItem = item.rawItem;
-      const callId = getCallId(rawItem);
-      const callInfo = toolCallMap.get(callId);
-
-      if (callInfo) {
-        records.push({
-          toolName: callInfo.toolName,
-          args: callInfo.args,
-          result: outputToString(outputValue),
-          timestamp: callInfo.timestamp,
-        });
-      } else {
-        const toolName = getToolName(rawItem);
-        records.push({
-          toolName: toolName !== 'unknown' ? toolName : 'unknown_tool',
-          args: {},
-          result: outputToString(outputValue),
-          timestamp: Date.now(),
-        });
-      }
-    }
-  }
-
-  return records;
-}
-
-// ============================================================================
-// runAgent - non-streaming
+// Internal helpers
 // ============================================================================
 
 /**
- * Run an agent with full support for tools, multi-turn, model override, retry
+ * Convert our ToolDefinition[] into the LLM wire format.
  */
-export async function runAgent<TContext = unknown>(
-  agent: Agent,
-  input: string,
-  options?: RunOptions<TContext>
-): Promise<AgentRunResult> {
-  ensureClientInitialized();
+function toLLMTools(tools: ToolDefinition[]): LLMToolDefinition[] {
+  return tools.map((t) => ({
+    type: 'function' as const,
+    function: {
+      name: t.name,
+      description: t.description,
+      parameters: zodToJsonSchema(t.parameters),
+    },
+  }));
+}
 
-  const {
-    maxTurns = DEFAULT_RUN_OPTIONS.maxTurns,
-    model,
-    signal,
-    previousResponseId,
-    onProgress,
-  } = options || {};
+/**
+ * Parse tool call arguments from JSON string.
+ */
+function parseToolArgs(argsStr: string): Record<string, unknown> {
+  try {
+    return JSON.parse(argsStr);
+  } catch {
+    return {};
+  }
+}
 
-  const maxRetries = 2;
-  let lastError: unknown;
+/**
+ * Determine whether a tool needs user approval.
+ */
+function needsApproval(tool: ToolDefinition): boolean {
+  return tool.requiresApproval === 'always' ||
+    tool.requiresApproval === 'auto';
+}
 
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    try {
-      if (signal?.aborted) {
+/**
+ * Execute a single tool call, with approval check, hook integration,
+ * and automatic output truncation.
+ */
+async function executeToolCall(
+  tools: ToolDefinition[],
+  call: LLMToolCall,
+  hooks: RunHooks | undefined,
+  turnCtx: TurnContext,
+  truncationOptions?: TruncationOptions,
+): Promise<ToolCallRecord> {
+  const tool = tools.find((t) => t.name === call.function.name);
+  const timestamp = Date.now();
+
+  if (!tool) {
+    return {
+      toolName: call.function.name,
+      args: {},
+      result: `Error: Unknown tool "${call.function.name}"`,
+      timestamp,
+      approvalStatus: 'not_required',
+    };
+  }
+
+  const args = parseToolArgs(call.function.arguments);
+
+  // --- Tool approval check ---
+  if (needsApproval(tool)) {
+    if (hooks?.onToolApproval) {
+      const approvalReq: ToolApprovalRequest = {
+        toolName: tool.name,
+        args,
+        rawArgs: call.function.arguments,
+        tool,
+      };
+      const decision = await hooks.onToolApproval(approvalReq);
+      if (!decision.approved) {
+        const reason = decision.reason || 'User denied execution';
         return {
-          success: false,
-          output: '',
-          error: new Error('Agent run was aborted'),
-          toolCalls: [],
+          toolName: tool.name,
+          args,
+          result: `Tool execution denied: ${reason}`,
+          timestamp,
+          approvalStatus: 'denied',
         };
       }
+    }
+    // If no onToolApproval hook, default to approve
+  }
 
-      if (attempt > 0) {
-        const msg = `Retrying agent run (attempt ${attempt + 1}/${maxRetries + 1})...`;
-        console.log(`[AgentCore:Runner] ${msg}`);
-        onProgress?.(msg);
-      }
-
-      console.log(`[AgentCore:Runner] Input: "${input.substring(0, 100)}${input.length > 100 ? '...' : ''}"`);
-      if (previousResponseId) {
-        console.log(`[AgentCore:Runner] Continuing conversation: ${previousResponseId}`);
-      }
-
-      const runOptions: Record<string, unknown> = {
-        maxTurns,
-        signal,
-        previousResponseId,
-      };
-      if (options?.context !== undefined) {
-        runOptions.context = options.context;
-      }
-
-      let result;
-      if (model) {
-        console.log(`[AgentCore:Runner] Using Runner with model override: ${model}`);
-        const runner = new Runner({ model });
-        result = await runner.run(agent, input, runOptions);
-      } else {
-        result = await run(agent, input, runOptions);
-      }
-
-      // Extract tool call records
-      const toolCalls = extractToolCallRecords(result.newItems || []);
-
-      // Get final output
-      const finalOutput = result.finalOutput;
-      const outputText = typeof finalOutput === 'string'
-        ? finalOutput
-        : finalOutput != null
-          ? JSON.stringify(finalOutput)
-          : '';
-
-      console.log(`[AgentCore:Runner] Completed. Tool calls: ${toolCalls.length}, lastResponseId: ${result.lastResponseId || 'none'}`);
-
+  // --- onBeforeToolExec hook ---
+  if (hooks?.onBeforeToolExec) {
+    const shouldProceed = await hooks.onBeforeToolExec(tool.name, args, turnCtx);
+    if (shouldProceed === false) {
       return {
-        success: true,
-        output: outputText,
-        toolCalls,
-        lastResponseId: result.lastResponseId,
+        toolName: tool.name,
+        args,
+        result: 'Tool execution skipped by hook',
+        timestamp,
+        approvalStatus: 'not_required',
       };
-    } catch (error) {
-      lastError = error;
-      console.error(`[AgentCore:Runner] Error:`, error);
+    }
+  }
 
-      // Model not found - fail immediately
-      if (isModelNotFoundError(error)) {
-        const modelName = model || 'default';
-        return {
-          success: false,
-          output: '',
-          error: new Error(`Model "${modelName}" not found or no access.`),
-          toolCalls: [],
-        };
-      }
+  // --- Execute ---
+  let result: string;
+  try {
+    result = await tool.execute(args);
+  } catch (err) {
+    const execError = new ToolExecutionError(tool.name, err, { toolArgs: args });
+    result = execError.message;
+  }
 
-      // Handle MaxTurnsExceededError / ModelBehaviorError - extract partial results
-      const errorName = error instanceof Error ? error.name : '';
-      const errorMsg = error instanceof Error ? error.message : String(error);
-      const isMaxTurns = errorName === 'MaxTurnsExceededError' || errorMsg.includes('Max turns');
-      const isModelBehavior = errorName === 'ModelBehaviorError' || errorMsg.includes('did not produce a final response');
+  // --- onAfterToolExec hook ---
+  if (hooks?.onAfterToolExec) {
+    const transformed = await hooks.onAfterToolExec(tool.name, args, result, turnCtx);
+    if (typeof transformed === 'string') {
+      result = transformed;
+    }
+  }
 
-      if (isMaxTurns || isModelBehavior) {
-        console.log(`[AgentCore:Runner] ${errorName}: extracting partial results`);
-        const errorObj = error as Error & { state?: any };
-        const state = errorObj.state;
-        let items: RunItem[] = [];
-        let outputText = '';
+  // --- Output truncation ---
+  const truncated = truncateOutput(result, truncationOptions);
+  if (truncated.truncated) {
+    log.debug('Tool output truncated', {
+      originalLines: truncated.originalLines,
+      originalBytes: truncated.originalBytes,
+      removedLines: truncated.removedLines,
+      removedBytes: truncated.removedBytes,
+    });
+    result = truncated.content;
+  }
 
-        if (state) {
-          items = state._generatedItems || state.generatedItems || [];
-          if (state._modelResponses && Array.isArray(state._modelResponses)) {
-            for (const resp of state._modelResponses) {
-              if (resp?.output && Array.isArray(resp.output)) {
-                for (const outputItem of resp.output) {
-                  if (outputItem?.content && Array.isArray(outputItem.content)) {
-                    for (const content of outputItem.content) {
-                      if (content?.text) outputText += content.text;
-                    }
-                  }
-                }
-              }
+  return {
+    toolName: tool.name,
+    args,
+    result,
+    timestamp,
+    approvalStatus: needsApproval(tool) ? 'approved' : 'not_required',
+  };
+}
+
+// ============================================================================
+// Streaming turn execution
+// ============================================================================
+
+/**
+ * Result from a single streaming turn.
+ */
+interface StreamTurnResult {
+  content: string;
+  toolCalls: LLMToolCall[];
+  responseId: string;
+  usage: { inputTokens: number; outputTokens: number; totalTokens: number };
+}
+
+/**
+ * Execute a single turn using the streaming provider.
+ * Emits events as deltas arrive and assembles the full response.
+ */
+async function executeStreamTurn(
+  provider: LLMProvider,
+  request: LLMRequest,
+  emitEvent: (event: AgentStreamEvent) => void,
+): Promise<StreamTurnResult> {
+  let turnContent = '';
+  let turnToolCalls: LLMToolCall[] = [];
+  let responseId = '';
+  let turnUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+
+  // Partial tool call assembly
+  const partialToolCalls = new Map<
+    number,
+    { id: string; name: string; arguments: string }
+  >();
+
+  for await (const event of provider.stream(request)) {
+    switch (event.type) {
+      case 'content_delta':
+        if (event.contentDelta) {
+          turnContent += event.contentDelta;
+          emitEvent({
+            type: AgentStreamEventType.text_delta,
+            content: event.contentDelta,
+            message: event.contentDelta,
+          });
+        }
+        break;
+
+      case 'content_done':
+        emitEvent({
+          type: AgentStreamEventType.text_done,
+          message: 'Text output completed',
+        });
+        break;
+
+      case 'thinking_delta':
+        if (event.thinkingDelta) {
+          emitEvent({
+            type: AgentStreamEventType.thinking,
+            content: event.thinkingDelta,
+            message: event.thinkingDelta,
+          });
+        }
+        break;
+
+      case 'tool_call_delta':
+        if (event.toolCallDelta) {
+          const idx = event.toolCallDelta.index;
+          let partial = partialToolCalls.get(idx);
+          if (!partial) {
+            partial = { id: '', name: '', arguments: '' };
+            partialToolCalls.set(idx, partial);
+          }
+          if (event.toolCallDelta.id) partial.id = event.toolCallDelta.id;
+          if (event.toolCallDelta.function?.name) {
+            partial.name = event.toolCallDelta.function.name;
+          }
+          if (event.toolCallDelta.function?.arguments) {
+            partial.arguments += event.toolCallDelta.function.arguments;
+          }
+        }
+        break;
+
+      case 'tool_call_done':
+        if (event.toolCall) {
+          turnToolCalls.push(event.toolCall);
+          emitEvent({
+            type: AgentStreamEventType.tool_call,
+            message: `Calling tool: ${event.toolCall.function.name}`,
+            data: {
+              toolName: event.toolCall.function.name,
+              args: event.toolCall.function.arguments,
+              callId: event.toolCall.id,
+            },
+          });
+        }
+        break;
+
+      case 'done':
+        if (event.responseId) responseId = event.responseId;
+        if (event.usage) {
+          turnUsage = event.usage;
+        }
+        // Assemble partial tool calls if no tool_call_done events
+        if (turnToolCalls.length === 0 && partialToolCalls.size > 0) {
+          for (const [, partial] of partialToolCalls) {
+            if (partial.name) {
+              turnToolCalls.push({
+                id: partial.id || `call_${Date.now()}`,
+                type: 'function',
+                function: {
+                  name: partial.name,
+                  arguments: partial.arguments,
+                },
+              });
             }
           }
         }
+        break;
 
-        const toolCalls = items.length > 0 ? extractToolCallRecords(items) : [];
-        return {
-          success: toolCalls.length > 0 || outputText.length > 0,
-          output: outputText || `Agent completed with ${toolCalls.length} tool call(s) but hit ${errorName}.`,
-          toolCalls,
-          error: new Error(errorMsg),
-        };
-      }
-
-      // Retry if retryable
-      if (!isRetryableError(error) || attempt === maxRetries) break;
-
-      const delay = Math.pow(2, attempt) * 1000;
-      console.log(`[AgentCore:Runner] Waiting ${delay}ms before retry...`);
-      await new Promise(resolve => setTimeout(resolve, delay));
+      case 'error':
+        emitEvent({
+          type: AgentStreamEventType.error,
+          message: event.error || 'Unknown streaming error',
+        });
+        break;
     }
   }
 
-  // Final error fallback
-  return {
-    success: false,
-    output: '',
-    error: lastError instanceof Error ? lastError : new Error(String(lastError)),
-    toolCalls: [],
-  };
+  return { content: turnContent, toolCalls: turnToolCalls, responseId, usage: turnUsage };
 }
 
 // ============================================================================
-// runAgentStream - streaming
+// runAgent -- unified agent loop (streaming + non-streaming)
 // ============================================================================
 
 /**
- * Run agent with streaming support
+ * Run an agent to completion.
+ *
+ * Supports both streaming and non-streaming modes via `options.stream`.
+ * When `stream` is true, text deltas are emitted through `options.onEvent`.
+ *
+ * Features:
+ * - Multi-turn tool use
+ * - ConversationSession for persistent history
+ * - Tool approval policy
+ * - RunHooks for harness/test integration
+ * - Structured error types
+ * - Retry on transient errors (non-streaming only)
+ * - Abort signals
  */
-export async function runAgentStream<TContext = unknown>(
+export async function runAgent(
   agent: Agent,
   input: string,
-  options?: RunOptions<TContext>
+  options?: RunOptions,
 ): Promise<AgentRunResult> {
   ensureClientInitialized();
+  const provider: LLMProvider = getProvider();
 
   const {
     maxTurns = DEFAULT_RUN_OPTIONS.maxTurns,
     model,
     signal,
-    previousResponseId,
+    stream = false,
     onEvent,
     onProgress,
+    session: externalSession,
+    hooks,
+    truncation,
   } = options || {};
 
-  const emitEvent = (event: AgentStreamEvent): void => {
-    try { onEvent?.(event); } catch (err) {
-      console.error('[AgentCore:Stream] Error in onEvent callback:', err);
-    }
-  };
-
-  const toolCallMap = new Map<string, { toolName: string; args: unknown; timestamp: number }>();
+  const effectiveModel = model || agent.model;
+  const llmTools = toLLMTools(agent.tools);
   const toolCallRecords: ToolCallRecord[] = [];
   let fullText = '';
 
-  try {
-    if (signal?.aborted) {
-      emitEvent({ type: AgentStreamEventType.error, message: 'Aborted' });
-      emitEvent({ type: AgentStreamEventType.done, message: 'Stream ended (aborted)' });
-      return { success: false, output: '', error: new Error('Aborted'), toolCalls: [] };
+  // Session: use external or create a transient one
+  const session = externalSession ?? new ConversationSession({
+    model: effectiveModel,
+    instructions: agent.instructions,
+  });
+
+  // Add the user message to the session
+  session.addMessage({ role: 'user', content: input });
+
+  // Event emitter helper (no-op when not streaming)
+  const emitEvent = (event: AgentStreamEvent): void => {
+    if (!onEvent) return;
+    try {
+      onEvent(event);
+    } catch (err) {
+      log.error('Error in onEvent callback', { error: String(err) });
+    }
+  };
+
+  // ---------------------------------------------------------------------------
+  // Core agent loop (shared between streaming and non-streaming)
+  // ---------------------------------------------------------------------------
+  const executeLoop = async (): Promise<AgentRunResult> => {
+    for (let turn = 0; turn < maxTurns; turn++) {
+      // --- Abort check ---
+      if (signal?.aborted) {
+        if (stream) emitEvent({ type: AgentStreamEventType.done, message: 'Aborted' });
+        const result: AgentRunResult = {
+          success: toolCallRecords.length > 0 || fullText.length > 0,
+          output: fullText || 'Agent run was aborted.',
+          error: new AbortError(),
+          toolCalls: toolCallRecords,
+          sessionId: session.id,
+        };
+        await hooks?.onRunComplete?.(result);
+        return result;
+      }
+
+      // Build turn context for hooks
+      const turnCtx: TurnContext = {
+        turnIndex: turn,
+        agentName: agent.name,
+        model: effectiveModel,
+        toolCallCount: toolCallRecords.length,
+        sessionId: session.id,
+      };
+
+      const request: LLMRequest = {
+        model: effectiveModel,
+        instructions: agent.instructions,
+        messages: session.getMessagesForRequest(),
+        tools: llmTools.length > 0 ? llmTools : undefined,
+        toolChoice: llmTools.length > 0 ? 'auto' : undefined,
+        stream,
+        signal,
+      };
+
+      // --- onBeforeTurn hook ---
+      await hooks?.onBeforeTurn?.(turnCtx);
+
+      log.info(`Turn ${turn + 1}/${maxTurns}${stream ? ' (streaming)' : ''}`);
+
+      // --- Execute the turn ---
+      let turnContent: string;
+      let turnToolCalls: LLMToolCall[];
+      let turnResponseId: string = '';
+      let turnUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+
+      if (stream) {
+        // Streaming path
+        const streamResult = await executeStreamTurn(provider, request, emitEvent);
+        turnContent = streamResult.content;
+        turnToolCalls = streamResult.toolCalls;
+        turnResponseId = streamResult.responseId;
+        turnUsage = streamResult.usage;
+        fullText += turnContent;
+      } else {
+        // Non-streaming path
+        const response: LLMResponse = await provider.complete(request);
+        turnContent = response.content;
+        turnToolCalls = response.toolCalls;
+        turnResponseId = response.id || '';
+        turnUsage = response.usage;
+        fullText += turnContent;
+      }
+
+      // Record usage and turn
+      session.recordUsage(turnUsage);
+      session.incrementTurn();
+
+      // Build the assistant message for session
+      const assistantMsg: LLMMessage = {
+        role: 'assistant',
+        content: turnContent,
+        toolCalls: turnToolCalls.length > 0 ? turnToolCalls : undefined,
+      };
+      session.addMessage(assistantMsg);
+
+      // Build turn result for hooks
+      const turnResult: TurnResult = {
+        content: turnContent,
+        toolCallNames: turnToolCalls.map((tc) => tc.function.name),
+        finishReason: turnToolCalls.length > 0 ? 'tool_calls' : 'stop',
+        usage: turnUsage,
+      };
+
+      // --- onAfterTurn hook ---
+      await hooks?.onAfterTurn?.(turnCtx, turnResult);
+
+      // --- Handle tool calls ---
+      if (turnToolCalls.length > 0) {
+        log.info(`${turnToolCalls.length} tool call(s) requested`);
+
+        for (const call of turnToolCalls) {
+          const record = await executeToolCall(
+            agent.tools,
+            call,
+            hooks,
+            turnCtx,
+            truncation,
+          );
+
+          toolCallRecords.push(record);
+
+          // Add tool result to session
+          session.addMessage({
+            role: 'tool',
+            content: record.result,
+            toolCallId: call.id,
+          });
+
+          if (stream) {
+            emitEvent({
+              type: AgentStreamEventType.tool_result,
+              message: `Tool ${record.toolName} returned result`,
+              data: { toolName: record.toolName, result: record.result },
+            });
+          }
+
+          log.debug(`  ${record.toolName} -> ${record.result.substring(0, 120)}${record.result.length > 120 ? '...' : ''}`);
+        }
+
+        // Continue the loop
+        continue;
+      }
+
+      // --- No tool calls -- done ---
+      log.info(`Completed. Tool calls: ${toolCallRecords.length}, finishReason: stop`);
+
+      if (stream) {
+        emitEvent({
+          type: AgentStreamEventType.done,
+          message: 'Stream completed',
+          data: { toolCallCount: toolCallRecords.length, lastResponseId: turnResponseId },
+        });
+      }
+
+      const result: AgentRunResult = {
+        success: true,
+        output: fullText,
+        toolCalls: toolCallRecords,
+        lastResponseId: turnResponseId || undefined,
+        sessionId: session.id,
+      };
+      await hooks?.onRunComplete?.(result);
+      return result;
     }
 
-    console.log(`[AgentCore:Stream] Starting streaming run`);
-    onProgress?.('Starting streaming agent loop...');
+    // --- Exhausted maxTurns ---
+    log.warn(`Max turns (${maxTurns}) exceeded`);
 
-    const runner = model ? new Runner({ model }) : new Runner();
+    if (stream) {
+      emitEvent({
+        type: AgentStreamEventType.done,
+        message: `Max turns (${maxTurns}) reached`,
+      });
+    }
 
-    const streamResult = await runner.run(agent, input, {
-      maxTurns,
-      signal,
-      stream: true,
-      previousResponseId,
-    });
+    const lastAssistantMsg = session
+      .getRecentMessages(5)
+      .reverse()
+      .find((m) => m.role === 'assistant');
+    const partialOutput =
+      typeof lastAssistantMsg?.content === 'string'
+        ? lastAssistantMsg.content
+        : '';
 
-    // Process streaming events
-    const { RunRawModelStreamEvent, RunItemStreamEvent } = await import('@openai/agents');
+    const result: AgentRunResult = {
+      success: toolCallRecords.length > 0 || fullText.length > 0 || partialOutput.length > 0,
+      output:
+        fullText || partialOutput ||
+        `Agent completed ${toolCallRecords.length} tool call(s) but hit max turns (${maxTurns}).`,
+      toolCalls: toolCallRecords,
+      error: new MaxTurnsExceededError(maxTurns, maxTurns),
+      sessionId: session.id,
+    };
+    await hooks?.onRunComplete?.(result);
+    return result;
+  };
 
-    for await (const sdkEvent of streamResult) {
-      if (sdkEvent instanceof RunRawModelStreamEvent) {
-        const rawData = sdkEvent.data as Record<string, unknown>;
-        const eventType = rawData.type as string | undefined;
+  // ---------------------------------------------------------------------------
+  // Execution with retry (non-streaming) or single attempt (streaming)
+  // ---------------------------------------------------------------------------
 
-        if (eventType === 'response.output_text.delta') {
-          const delta = (rawData as { delta?: string }).delta ?? '';
-          if (delta) {
-            fullText += delta;
-            emitEvent({ type: AgentStreamEventType.text_delta, content: delta, message: delta });
-          }
-        } else if (eventType === 'response.output_text.done') {
-          emitEvent({ type: AgentStreamEventType.text_done, message: 'Text output completed' });
-        } else if (eventType === 'response.reasoning.delta' || eventType === 'response.reasoning_summary_text.delta') {
-          const delta = (rawData as { delta?: string }).delta ?? '';
-          if (delta) {
-            emitEvent({ type: AgentStreamEventType.thinking, content: delta, message: delta });
-          }
+  if (stream) {
+    // Streaming mode: single attempt, no retry
+    try {
+      if (signal?.aborted) {
+        emitEvent({ type: AgentStreamEventType.error, message: 'Aborted' });
+        emitEvent({ type: AgentStreamEventType.done, message: 'Stream ended (aborted)' });
+        const result: AgentRunResult = {
+          success: false, output: '', error: new AbortError(), toolCalls: [], sessionId: session.id,
+        };
+        await hooks?.onRunComplete?.(result);
+        return result;
+      }
+
+      log.info('Starting streaming run');
+      onProgress?.('Starting streaming agent loop...');
+
+      return await executeLoop();
+    } catch (error) {
+      log.error('Streaming error', { error: String(error) });
+      const classified = classifyError(error);
+
+      if (fullText.length > 0 || toolCallRecords.length > 0) {
+        emitEvent({
+          type: AgentStreamEventType.done,
+          message: 'Stream completed with partial results',
+        });
+        const result: AgentRunResult = {
+          success: true,
+          output: fullText || `Agent completed with ${toolCallRecords.length} tool call(s).`,
+          toolCalls: toolCallRecords,
+          sessionId: session.id,
+        };
+        await hooks?.onRunComplete?.(result);
+        return result;
+      }
+
+      emitEvent({ type: AgentStreamEventType.error, message: classified.message });
+      emitEvent({ type: AgentStreamEventType.done, message: 'Stream ended with error' });
+
+      const result: AgentRunResult = {
+        success: false,
+        output: '',
+        error: classified,
+        toolCalls: toolCallRecords,
+        sessionId: session.id,
+      };
+      await hooks?.onRunComplete?.(result);
+      return result;
+    }
+  } else {
+    // Non-streaming mode: with retry
+    const maxRetries = 2;
+    let lastError: unknown;
+
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      try {
+        if (signal?.aborted) {
+          const result: AgentRunResult = {
+            success: false,
+            output: '',
+            error: new AbortError(),
+            toolCalls: toolCallRecords,
+            sessionId: session.id,
+          };
+          await hooks?.onRunComplete?.(result);
+          return result;
         }
-      } else if (sdkEvent instanceof RunItemStreamEvent) {
-        const eventName = sdkEvent.name;
-        const item = sdkEvent.item;
 
-        if (eventName === 'tool_called') {
-          const rawItem = item.rawItem;
-          const toolName = getToolName(rawItem);
-          const callId = getCallId(rawItem);
-          const args = getToolArguments(rawItem);
-          toolCallMap.set(callId, { toolName, args, timestamp: Date.now() });
-          emitEvent({
-            type: AgentStreamEventType.tool_call,
-            message: `Calling tool: ${toolName}`,
-            data: { toolName, args, callId },
-          });
-        } else if (eventName === 'tool_output') {
-          if (item instanceof RunToolCallOutputItem) {
-            const outputValue = item.output;
-            const rawItem = item.rawItem;
-            const callId = getCallId(rawItem);
-            const callInfo = toolCallMap.get(callId);
-            const resultStr = outputToString(outputValue);
-
-            if (callInfo) {
-              toolCallRecords.push({
-                toolName: callInfo.toolName,
-                args: callInfo.args,
-                result: resultStr,
-                timestamp: callInfo.timestamp,
-              });
-              emitEvent({
-                type: AgentStreamEventType.tool_result,
-                message: `Tool ${callInfo.toolName} returned result`,
-                data: { toolName: callInfo.toolName, result: resultStr },
-              });
-            }
-          }
+        if (attempt > 0) {
+          const msg = `Retrying agent run (attempt ${attempt + 1}/${maxRetries + 1})...`;
+          log.warn(msg);
+          onProgress?.(msg);
         }
+
+        log.info(`Input: "${input.substring(0, 100)}${input.length > 100 ? '...' : ''}"`);
+
+        return await executeLoop();
+      } catch (error) {
+        lastError = error;
+        log.error('Agent run error', { error: String(error) });
+
+        const classified = classifyError(error);
+
+        if (!classified.retryable || attempt === maxRetries) {
+          const result: AgentRunResult = {
+            success: false,
+            output: '',
+            error: classified,
+            toolCalls: toolCallRecords,
+            sessionId: session.id,
+          };
+          await hooks?.onRunComplete?.(result);
+          return result;
+        }
+
+        const delay = Math.pow(2, attempt) * 1000;
+        log.info(`Waiting ${delay}ms before retry...`);
+        await new Promise((resolve) => setTimeout(resolve, delay));
       }
     }
 
-    await streamResult.completed;
-
-    // Get final output
-    const finalOutput = streamResult.finalOutput;
-    const outputText = typeof finalOutput === 'string'
-      ? finalOutput
-      : finalOutput != null
-        ? JSON.stringify(finalOutput)
-        : fullText;
-
-    const lastResponseId = streamResult.lastResponseId;
-
-    emitEvent({
-      type: AgentStreamEventType.done,
-      message: 'Stream completed',
-      data: { toolCallCount: toolCallRecords.length, lastResponseId },
-    });
-
-    return {
-      success: true,
-      output: outputText,
-      toolCalls: toolCallRecords,
-      lastResponseId,
-    };
-  } catch (error) {
-    console.error(`[AgentCore:Stream] Error:`, error);
-    const errorMsg = formatError(error);
-
-    // Handle partial results from ModelBehaviorError / MaxTurnsExceededError
-    const errorName = error instanceof Error ? error.name : '';
-    const isPartial = errorName === 'ModelBehaviorError' || errorName === 'MaxTurnsExceededError';
-
-    if (isPartial && (fullText.length > 0 || toolCallRecords.length > 0)) {
-      emitEvent({ type: AgentStreamEventType.done, message: 'Stream completed with partial results' });
-      return {
-        success: true,
-        output: fullText || `Agent completed with ${toolCallRecords.length} tool call(s).`,
-        toolCalls: toolCallRecords,
-      };
-    }
-
-    emitEvent({ type: AgentStreamEventType.error, message: errorMsg });
-    emitEvent({ type: AgentStreamEventType.done, message: 'Stream ended with error' });
-    return {
+    // Final error fallback
+    const classified = classifyError(lastError);
+    const result: AgentRunResult = {
       success: false,
       output: '',
-      error: error instanceof Error ? error : new Error(errorMsg),
+      error: classified,
       toolCalls: toolCallRecords,
+      sessionId: session.id,
     };
+    await hooks?.onRunComplete?.(result);
+    return result;
   }
+}
+
+// ============================================================================
+// Backward-compatible alias
+// ============================================================================
+
+/**
+ * @deprecated Use `runAgent(agent, input, { stream: true, onEvent, ...rest })` instead.
+ *
+ * Thin wrapper that calls runAgent with stream=true.
+ * Kept for backward compatibility during migration.
+ */
+export async function runAgentStream(
+  agent: Agent,
+  input: string,
+  options?: RunOptions,
+): Promise<AgentRunResult> {
+  return runAgent(agent, input, { ...options, stream: true });
 }
 
 // ============================================================================
@@ -464,11 +725,11 @@ export async function runAgentStream<TContext = unknown>(
 // ============================================================================
 
 /**
- * Create standard run options
+ * Create standard run options with defaults
  */
-export function createRunOptions<TContext>(
-  overrides?: Partial<RunOptions<TContext>>
-): RunOptions<TContext> {
+export function createRunOptions(
+  overrides?: Partial<RunOptions>,
+): RunOptions {
   return {
     maxTurns: DEFAULT_RUN_OPTIONS.maxTurns,
     ...overrides,
@@ -476,11 +737,11 @@ export function createRunOptions<TContext>(
 }
 
 /**
- * Create a stream event
+ * Create a stream event object
  */
 export function createStreamEvent(
   type: AgentStreamEventType,
-  data?: Partial<AgentStreamEvent>
+  data?: Partial<AgentStreamEvent>,
 ): AgentStreamEvent {
   return {
     type,

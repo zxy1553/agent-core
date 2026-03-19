@@ -1,14 +1,52 @@
 import { z } from 'zod';
-import type { Agent, RunResult } from '@openai/agents';
+import { toJSONSchema } from 'zod/v4/core';
+
+// ---------------------------------------------------------------------------
+// zodToJsonSchema -- thin wrapper over Zod v4's built-in toJSONSchema
+// ---------------------------------------------------------------------------
 
 /**
- * Tool definition type
+ * Convert a Zod schema to a JSON Schema representation suitable
+ * for LLM tool definitions.
+ *
+ * Uses Zod v4's built-in toJSONSchema under the hood.
+ */
+export function zodToJsonSchema(schema: z.ZodTypeAny): Record<string, unknown> {
+  return toJSONSchema(schema) as Record<string, unknown>;
+}
+
+// ---------------------------------------------------------------------------
+// Tool definition
+// ---------------------------------------------------------------------------
+
+/**
+ * Tool approval policy -- controls whether the user is asked before execution.
+ *
+ * - 'always'  -- always ask (e.g. destructive shell commands)
+ * - 'never'   -- never ask (safe read-only tools)
+ * - 'auto'    -- let the runner / harness decide based on heuristics
+ */
+export type ToolApprovalPolicy = 'always' | 'never' | 'auto';
+
+/**
+ * A tool definition that is independent of any LLM SDK.
+ *
+ * - `parameters` is a Zod schema used for runtime argument validation.
+ * - Use `zodToJsonSchema(parameters)` to produce the JSON Schema sent to
+ *   the LLM in the tool list.
+ * - `execute` receives the validated arguments and returns a string result.
  */
 export interface ToolDefinition {
   name: string;
   description: string;
-  parameters: z.ZodSchema;
-  execute: (args: Record<string, unknown>) => Promise<unknown> | unknown;
+  parameters: z.ZodTypeAny;
+  execute: (args: Record<string, unknown>) => Promise<string> | string;
+
+  /**
+   * Whether this tool requires user approval before execution.
+   * Default behavior when omitted: 'never' (execute without asking).
+   */
+  requiresApproval?: ToolApprovalPolicy;
 }
 
 /**
@@ -19,7 +57,38 @@ export interface ToolCallRecord {
   args: unknown;
   result: string;
   timestamp: number;
+  /** Whether user approval was requested and what the decision was. */
+  approvalStatus?: 'approved' | 'denied' | 'not_required';
 }
+
+// ---------------------------------------------------------------------------
+// Tool approval request/result (for harness/UI integration)
+// ---------------------------------------------------------------------------
+
+/**
+ * Sent to the onToolApproval hook when a tool requires user confirmation.
+ */
+export interface ToolApprovalRequest {
+  toolName: string;
+  args: Record<string, unknown>;
+  /** Raw arguments string from the LLM. */
+  rawArgs: string;
+  /** The tool definition. */
+  tool: ToolDefinition;
+}
+
+/**
+ * Returned from the onToolApproval hook.
+ */
+export interface ToolApprovalResult {
+  approved: boolean;
+  /** Optional message to feed back (e.g. "user denied because ..."). */
+  reason?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Stream events
+// ---------------------------------------------------------------------------
 
 /**
  * Agent stream event types
@@ -30,6 +99,7 @@ export enum AgentStreamEventType {
   text_done = 'text_done',
   tool_call = 'tool_call',
   tool_result = 'tool_result',
+  tool_approval = 'tool_approval',
   turn_complete = 'turn_complete',
   agent_updated = 'agent_updated',
   error = 'error',
@@ -65,6 +135,8 @@ export interface AgentRunResult {
   lastResponseId?: string;
   error?: Error;
   rawResponse?: unknown;
+  /** Session snapshot at the end of the run (if a session was used). */
+  sessionId?: string;
 }
 
 /**
@@ -74,11 +146,120 @@ export interface AgentConfig {
   name: string;
   instructions: string;
   model?: string;
-  tools?: (ToolDefinition | unknown)[];
+  tools?: ToolDefinition[];
   maxIterations?: number;
   outputSchema?: z.ZodSchema;
   enableWebSearch?: boolean;
 }
+
+// ---------------------------------------------------------------------------
+// Run hooks -- the primary harness / extension API
+// ---------------------------------------------------------------------------
+
+/**
+ * RunHooks allows external code (harness, test framework, UI, logger) to
+ * observe and intercept every phase of the agent loop without modifying
+ * runner.ts internals.
+ *
+ * Every hook is optional. Hooks that return a value can influence the loop
+ * (e.g. onToolApproval can deny tool execution).
+ *
+ * A test harness typically supplies hooks to:
+ *   - Record every turn for assertion
+ *   - Mock tool approval decisions
+ *   - Inject latency or errors for chaos testing
+ *   - Capture token usage per turn
+ */
+export interface RunHooks {
+  /**
+   * Called BEFORE each LLM call.
+   * Receives the turn index and the request that is about to be sent.
+   * Can modify the request in-place (e.g. inject extra messages).
+   */
+  onBeforeTurn?: (ctx: TurnContext) => void | Promise<void>;
+
+  /**
+   * Called AFTER each LLM call returns (before tool execution).
+   * Receives the turn index, the response, and token usage.
+   */
+  onAfterTurn?: (ctx: TurnContext, response: TurnResult) => void | Promise<void>;
+
+  /**
+   * Called BEFORE each tool is executed.
+   * Return false to skip execution (the tool result will be
+   * "Tool execution skipped by hook").
+   */
+  onBeforeToolExec?: (
+    toolName: string,
+    args: Record<string, unknown>,
+    ctx: TurnContext,
+  ) => boolean | Promise<boolean>;
+
+  /**
+   * Called AFTER each tool execution completes.
+   * Receives the result string. Can transform the result by returning
+   * a new string, or return void to keep the original.
+   */
+  onAfterToolExec?: (
+    toolName: string,
+    args: Record<string, unknown>,
+    result: string,
+    ctx: TurnContext,
+  ) => string | void | Promise<string | void>;
+
+  /**
+   * Called when a tool with `requiresApproval` is about to execute.
+   * The harness / UI must return an approval decision.
+   * If not provided, the default behavior is to approve all calls.
+   */
+  onToolApproval?: (
+    request: ToolApprovalRequest,
+  ) => ToolApprovalResult | Promise<ToolApprovalResult>;
+
+  /**
+   * Called when the entire run completes (success or error).
+   * Useful for cleanup, metric reporting, or session persistence.
+   */
+  onRunComplete?: (result: AgentRunResult) => void | Promise<void>;
+}
+
+/**
+ * Context passed to each hook invocation.
+ * Gives the hook visibility into where in the loop we are.
+ */
+export interface TurnContext {
+  /** Zero-based turn index within this run. */
+  turnIndex: number;
+  /** The agent being run. */
+  agentName: string;
+  /** Current model. */
+  model: string;
+  /** Number of tool calls executed so far in this run. */
+  toolCallCount: number;
+  /** Session ID, if a session is active. */
+  sessionId?: string;
+}
+
+/**
+ * Summary of what happened in a single turn (passed to onAfterTurn).
+ */
+export interface TurnResult {
+  /** The assistant's text content from this turn. */
+  content: string;
+  /** Tool calls requested in this turn (may be empty). */
+  toolCallNames: string[];
+  /** Finish reason from the LLM. */
+  finishReason: string;
+  /** Token usage for this turn. */
+  usage: { inputTokens: number; outputTokens: number; totalTokens: number };
+}
+
+// ---------------------------------------------------------------------------
+// Run options
+// ---------------------------------------------------------------------------
+
+import type { ConversationSession } from './session';
+import type { TruncationOptions } from './tools/truncation';
 
 /**
  * Agent run options
@@ -91,12 +272,40 @@ export interface RunOptions<TContext = unknown> {
   model?: string;
   previousResponseId?: string;
   signal?: AbortSignal;
-}
 
-/**
- * Re-export SDK types for compatibility
- */
-export type { Agent, RunResult };
+  /**
+   * Enable streaming mode.
+   *
+   * When true, the runner uses `provider.stream()` and emits real-time
+   * events (text deltas, tool calls, etc.) through `onEvent`.
+   * When false (default), the runner uses `provider.complete()` and
+   * returns the full result synchronously.
+   */
+  stream?: boolean;
+
+  /**
+   * Conversation session for multi-turn state management.
+   * If provided, messages are persisted to the session and token usage
+   * is tracked.  If omitted, a transient in-memory history is used.
+   */
+  session?: ConversationSession;
+
+  /**
+   * Lifecycle hooks for harness / test / UI integration.
+   * See RunHooks for the full list of extension points.
+   */
+  hooks?: RunHooks;
+
+  /**
+   * Tool output truncation options.
+   * Controls how large tool outputs are truncated before being sent
+   * back to the LLM as context. If omitted, default limits apply
+   * (2000 lines / 50KB).
+   *
+   * Set `{ maxLines: Infinity, maxBytes: Infinity }` to disable truncation.
+   */
+  truncation?: TruncationOptions;
+}
 
 /**
  * Client configuration

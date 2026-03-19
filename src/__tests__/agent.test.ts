@@ -1,80 +1,54 @@
 import { z } from 'zod';
-
-// Mock the @openai/agents module
-jest.mock('@openai/agents', () => ({
-  Agent: jest.fn().mockImplementation((config) => ({
-    name: config.name,
-    instructions: config.instructions,
-    model: config.model,
-    tools: config.tools,
-  })),
-  tool: jest.fn((config) => ({
-    name: config.name,
-    description: config.description,
-    parameters: config.parameters,
-    execute: config.execute,
-  })),
-}));
-
-import { Agent } from '@openai/agents';
 import {
   createAgent,
   defineTool,
-  AgentStateManager,
-  getAgentStateManager,
+  getAgent,
+  hasAgent,
+  unregisterAgent,
+  clearAgents,
 } from '../agent';
 import type { AgentConfig, ToolDefinition } from '../types';
 
 describe('agent', () => {
-  let manager: AgentStateManager;
-
   beforeEach(() => {
-    manager = getAgentStateManager();
-    manager.clear();
-    jest.clearAllMocks();
+    clearAgents();
   });
 
-  describe('AgentStateManager', () => {
-    it('should be a singleton', () => {
-      const manager1 = AgentStateManager.getInstance();
-      const manager2 = AgentStateManager.getInstance();
-      expect(manager1).toBe(manager2);
-    });
-
+  describe('agent registry', () => {
     it('should register and retrieve agents', () => {
-      const mockAgent = { name: 'TestAgent' } as unknown as Agent;
-      manager.registerAgent('TestAgent', mockAgent);
-      expect(manager.getAgent('TestAgent')).toBe(mockAgent);
+      const config: AgentConfig = {
+        name: 'TestAgent',
+        instructions: 'You are a test agent',
+      };
+      createAgent(config);
+      expect(getAgent('TestAgent')).toBeDefined();
+      expect(getAgent('TestAgent')!.name).toBe('TestAgent');
     });
 
     it('should check if agent exists', () => {
-      expect(manager.hasAgent('NonExistent')).toBe(false);
-      const mockAgent = { name: 'TestAgent' } as unknown as Agent;
-      manager.registerAgent('TestAgent', mockAgent);
-      expect(manager.hasAgent('TestAgent')).toBe(true);
+      expect(hasAgent('NonExistent')).toBe(false);
+      createAgent({ name: 'TestAgent', instructions: 'test' });
+      expect(hasAgent('TestAgent')).toBe(true);
     });
 
     it('should unregister agents', () => {
-      const mockAgent = { name: 'TestAgent' } as unknown as Agent;
-      manager.registerAgent('TestAgent', mockAgent);
-      expect(manager.hasAgent('TestAgent')).toBe(true);
-      manager.unregisterAgent('TestAgent');
-      expect(manager.hasAgent('TestAgent')).toBe(false);
+      createAgent({ name: 'TestAgent', instructions: 'test' });
+      expect(hasAgent('TestAgent')).toBe(true);
+      unregisterAgent('TestAgent');
+      expect(hasAgent('TestAgent')).toBe(false);
     });
 
     it('should clear all agents', () => {
-      const mockAgent1 = { name: 'Agent1' } as unknown as Agent;
-      const mockAgent2 = { name: 'Agent2' } as unknown as Agent;
-      manager.registerAgent('Agent1', mockAgent1);
-      manager.registerAgent('Agent2', mockAgent2);
-      manager.clear();
-      expect(manager.hasAgent('Agent1')).toBe(false);
-      expect(manager.hasAgent('Agent2')).toBe(false);
+      createAgent({ name: 'Agent1', instructions: 'test1' });
+      createAgent({ name: 'Agent2', instructions: 'test2' });
+      clearAgents();
+      expect(hasAgent('Agent1')).toBe(false);
+      expect(hasAgent('Agent2')).toBe(false);
     });
   });
 
   describe('createAgent', () => {
-    it('should create an agent with config', () => {
+    it('should create an agent with config and apply defaults', () => {
       const config: AgentConfig = {
         name: 'TestAgent',
         instructions: 'You are a test agent',
@@ -82,26 +56,21 @@ describe('agent', () => {
 
       const agent = createAgent(config);
 
-      expect(Agent).toHaveBeenCalledWith({
-        name: 'TestAgent',
-        instructions: 'You are a test agent',
-        model: 'gpt-5.2-codex',
-        tools: [],
-      });
       expect(agent.name).toBe('TestAgent');
+      expect(agent.instructions).toBe('You are a test agent');
+      expect(agent.model).toBe('gpt-5.2-codex'); // DEFAULT_MODEL
+      expect(agent.tools).toEqual([]);
     });
 
-    it('should return existing agent if already registered', () => {
+    it('should return cached agent if already registered', () => {
       const config: AgentConfig = {
         name: 'TestAgent',
         instructions: 'You are a test agent',
       };
 
-      createAgent(config);
-      jest.clearAllMocks();
-
-      createAgent(config);
-      expect(Agent).not.toHaveBeenCalled();
+      const agent1 = createAgent(config);
+      const agent2 = createAgent(config);
+      expect(agent1).toBe(agent2);
     });
 
     it('should create agent with custom model', () => {
@@ -111,14 +80,8 @@ describe('agent', () => {
         model: 'gpt-4',
       };
 
-      createAgent(config);
-
-      expect(Agent).toHaveBeenCalledWith({
-        name: 'CustomModelAgent',
-        instructions: 'You are a test agent',
-        model: 'gpt-4',
-        tools: [],
-      });
+      const agent = createAgent(config);
+      expect(agent.model).toBe('gpt-4');
     });
 
     it('should create agent with tools', () => {
@@ -135,18 +98,15 @@ describe('agent', () => {
         tools: [tool],
       };
 
-      createAgent(config);
+      const agent = createAgent(config);
 
-      expect(Agent).toHaveBeenCalledWith(
-        expect.objectContaining({
-          name: 'AgentWithTools',
-          tools: expect.arrayContaining([
-            expect.objectContaining({
-              name: 'test_tool',
-            }),
-          ]),
-        })
-      );
+      expect(agent.tools).toHaveLength(1);
+      expect(agent.tools[0].name).toBe('test_tool');
+    });
+
+    it('should freeze the returned agent', () => {
+      const agent = createAgent({ name: 'Frozen', instructions: 'test' });
+      expect(Object.isFrozen(agent)).toBe(true);
     });
   });
 
@@ -161,13 +121,13 @@ describe('agent', () => {
         'calculator',
         'Performs calculations',
         schema,
-        executor
+        executor,
       );
 
       expect(tool.name).toBe('calculator');
       expect(tool.description).toBe('Performs calculations');
       expect(tool.parameters).toBe(schema);
-      expect(tool.execute).toBe(executor);
+      expect(tool.execute).toBeDefined();
     });
   });
 });

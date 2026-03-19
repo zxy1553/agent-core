@@ -1,6 +1,6 @@
 import {
   initializeClient,
-  getClient,
+  getProvider,
   isClientInitialized,
   cleanupClient,
   DEFAULT_MODEL,
@@ -9,12 +9,10 @@ import {
 
 describe('client', () => {
   beforeEach(() => {
-    // Clean up before each test
     cleanupClient();
   });
 
   afterEach(() => {
-    // Clean up after each test
     cleanupClient();
   });
 
@@ -28,18 +26,18 @@ describe('client', () => {
       expect(isClientInitialized()).toBe(true);
     });
 
-    it('should throw error when getClient called before initialization', () => {
-      expect(() => getClient()).toThrow('OpenAI client not initialized');
+    it('should throw error when getProvider called before initialization', () => {
+      expect(() => getProvider()).toThrow('LLM provider not initialized');
     });
 
-    it('should return client after initialization', () => {
+    it('should return provider after initialization', () => {
       initializeClient({
         apiKey: 'test-key',
         baseURL: 'https://api.test.com/v1',
       });
 
-      const client = getClient();
-      expect(client).toBeDefined();
+      const provider = getProvider();
+      expect(provider).toBeDefined();
     });
   });
 

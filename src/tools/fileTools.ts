@@ -1,18 +1,20 @@
 /**
  * File Tools Module
- * @description Local file operation tools for AI agents using OpenAI Agents SDK
- * Ported from kaixing-ai-game-editor/src/services/ai/agents/fileTools.ts
+ * @description Local file operation tools for AI agents
  */
-import { tool } from '@openai/agents';
+import type { ToolDefinition } from '../types';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { z } from 'zod';
+import { getLogger } from '../logger';
+
+const log = getLogger().child('Tool:FileTools');
 
 // ============================================================================
 // Tool: read_file
 // ============================================================================
 
-export const readFileTool = tool({
+export const readFileTool: ToolDefinition = {
   name: 'read_file',
   description:
     'Read a local file and return its content with line numbers prefixed.',
@@ -21,10 +23,11 @@ export const readFileTool = tool({
     offset: z.number().describe('Starting line number (1-indexed). Use 1 to read from the beginning.').default(1),
     limit: z.number().describe('Maximum lines to return. Use 0 to read all lines.').default(0),
   }),
-  execute: async ({ file_path, offset, limit }) => {
+  execute: async (args) => {
+    const { file_path, offset, limit } = args as { file_path: string; offset?: number; limit?: number };
     const startLine = offset || 1;
     const effectiveLimit = limit || 0;
-    console.log(`[Tool:read_file] file_path="${file_path}", offset=${startLine}, limit=${effectiveLimit || 'all'}`);
+    log.debug(`read_file file_path="${file_path}", offset=${startLine}, limit=${effectiveLimit || 'all'}`);
     try {
       if (!path.isAbsolute(file_path)) {
         return 'Error: file_path must be an absolute path';
@@ -58,13 +61,13 @@ export const readFileTool = tool({
       return `Error: ${error.message}`;
     }
   },
-});
+};
 
 // ============================================================================
 // Tool: write_file
 // ============================================================================
 
-export const writeFileTool = tool({
+export const writeFileTool: ToolDefinition = {
   name: 'write_file',
   description:
     'Write content to a local file. Creates the file if it does not exist, or overwrites it. Automatically creates parent directories.',
@@ -72,7 +75,8 @@ export const writeFileTool = tool({
     file_path: z.string().describe('Absolute path to the file to write'),
     content: z.string().describe('Content to write to the file'),
   }),
-  execute: async ({ file_path, content }) => {
+  execute: async (args) => {
+    const { file_path, content } = args as { file_path: string; content: string };
     try {
       if (!path.isAbsolute(file_path)) {
         return 'Error: file_path must be an absolute path';
@@ -98,13 +102,13 @@ export const writeFileTool = tool({
       return `Error: ${error.message}`;
     }
   },
-});
+};
 
 // ============================================================================
 // Tool: edit_file
 // ============================================================================
 
-export const editFileTool = tool({
+export const editFileTool: ToolDefinition = {
   name: 'edit_file',
   description:
     'Edit a file by replacing the first occurrence of old_string with new_string.',
@@ -114,7 +118,10 @@ export const editFileTool = tool({
     new_string: z.string().describe('The string to replace old_string with'),
     replace_all: z.boolean().describe('Replace all occurrences or just the first one.').default(false),
   }),
-  execute: async ({ file_path, old_string, new_string, replace_all }) => {
+  execute: async (args) => {
+    const { file_path, old_string, new_string, replace_all } = args as {
+      file_path: string; old_string: string; new_string: string; replace_all?: boolean;
+    };
     try {
       if (!path.isAbsolute(file_path)) {
         return 'Error: file_path must be an absolute path';
@@ -151,13 +158,13 @@ export const editFileTool = tool({
       return `Error: ${error.message}`;
     }
   },
-});
+};
 
 // ============================================================================
 // Tool: delete_file
 // ============================================================================
 
-export const deleteFileTool = tool({
+export const deleteFileTool: ToolDefinition = {
   name: 'delete_file',
   description:
     'Delete a local file. For directories, only empty directories can be deleted.',
@@ -165,7 +172,8 @@ export const deleteFileTool = tool({
     file_path: z.string().describe('Absolute path to the file or empty directory to delete'),
     recursive: z.boolean().describe('Delete non-empty directories recursively.').default(false),
   }),
-  execute: async ({ file_path, recursive }) => {
+  execute: async (args) => {
+    const { file_path, recursive } = args as { file_path: string; recursive?: boolean };
     const isRecursive = recursive;
     try {
       if (!path.isAbsolute(file_path)) {
@@ -194,7 +202,7 @@ export const deleteFileTool = tool({
       return `Error: ${error.message}`;
     }
   },
-});
+};
 
 // ============================================================================
 // Tool: list_dir
@@ -231,7 +239,7 @@ async function collectDirEntries(
   }
 }
 
-export const listDirTool = tool({
+export const listDirTool: ToolDefinition = {
   name: 'list_dir',
   description:
     'List entries in a local directory. Entries are sorted alphabetically and labeled by type (/ for directories, @ for symlinks). Returns up to 100 entries.',
@@ -239,7 +247,8 @@ export const listDirTool = tool({
     dir_path: z.string().describe('Absolute path to the directory to list'),
     depth: z.number().describe('Traversal depth (1 = current level only).').default(1),
   }),
-  execute: async ({ dir_path, depth }) => {
+  execute: async (args) => {
+    const { dir_path, depth } = args as { dir_path: string; depth?: number };
     const maxDepth = (depth || 1) - 1;
     const limit = 100;
     try {
@@ -279,20 +288,21 @@ export const listDirTool = tool({
       return `Error: ${error.message}`;
     }
   },
-});
+};
 
 // ============================================================================
 // Tool: file_exists
 // ============================================================================
 
-export const fileExistsTool = tool({
+export const fileExistsTool: ToolDefinition = {
   name: 'file_exists',
   description:
     'Check if a file or directory exists. Returns JSON with existence status, type, size, and modification time.',
   parameters: z.object({
     file_path: z.string().describe('Absolute path to check for existence'),
   }),
-  execute: async ({ file_path }) => {
+  execute: async (args) => {
+    const { file_path } = args as { file_path: string };
     try {
       if (!path.isAbsolute(file_path)) {
         return 'Error: file_path must be an absolute path';
@@ -311,13 +321,13 @@ export const fileExistsTool = tool({
       return `Error: ${error.message}`;
     }
   },
-});
+};
 
 // ============================================================================
 // Export all file tools as array
 // ============================================================================
 
-export const fileTools = [
+export const fileTools: ToolDefinition[] = [
   readFileTool,
   writeFileTool,
   editFileTool,

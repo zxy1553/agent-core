@@ -3,6 +3,10 @@
  * @description All built-in tools for agent-core
  */
 
+// Re-export ToolDefinition and zodToJsonSchema for convenience
+export type { ToolDefinition } from '../types';
+export { zodToJsonSchema } from '../types';
+
 // File tools
 export {
   readFileTool,
@@ -24,11 +28,38 @@ export {
   validateCommand,
 } from './shellTools';
 
+// Search tools
+export {
+  grepSearchTool,
+  searchFilesTool,
+  searchTools,
+} from './searchTools';
+
+// Patch tools
+export {
+  applyPatchTool,
+  patchTools,
+} from './patchTools';
+
+// Truncation utilities
+export {
+  truncateOutput,
+  truncateHead,
+  truncateTail,
+  wouldTruncate,
+  DEFAULT_MAX_LINES,
+  DEFAULT_MAX_BYTES,
+  MAX_LINE_WIDTH,
+} from './truncation';
+export type { TruncationOptions, TruncationResult } from './truncation';
+
 // All tools combined
 import { fileTools } from './fileTools';
 import { shellTools } from './shellTools';
+import { searchTools } from './searchTools';
+import { patchTools } from './patchTools';
 
 /**
  * All built-in tools combined
  */
-export const allTools = [...fileTools, ...shellTools];
+export const allTools = [...fileTools, ...shellTools, ...searchTools, ...patchTools];

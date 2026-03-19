@@ -1,5 +1,6 @@
-import { Agent } from './agent';
-import { AgentRunOptions, AgentResult } from './types';
+import type { Agent } from '../agent';
+import type { AgentRunResult, RunOptions } from '../types';
+import { runAgent } from '../runner';
 
 /**
  * Adapter interface for different integration scenarios
@@ -41,7 +42,7 @@ export interface AgentAdapter {
  */
 export abstract class BaseAdapter implements AgentAdapter {
   abstract readonly type: string;
-  
+
   protected agent: Agent;
   protected running: boolean = false;
   protected options: AdapterOptions;
@@ -73,11 +74,10 @@ export abstract class BaseAdapter implements AgentAdapter {
   /**
    * Run agent with input
    */
-  protected async runAgent(
-    input: string, 
-    options?: AgentRunOptions
-  ): Promise<AgentResult> {
-    const { runAgent } = await import('./runner');
+  protected async runAgentRequest(
+    input: string,
+    options?: Partial<RunOptions>,
+  ): Promise<AgentRunResult> {
     return runAgent(this.agent, input, options);
   }
 }

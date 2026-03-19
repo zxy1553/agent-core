@@ -1,9 +1,9 @@
 /**
  * Interactive Chat Script for agent-core
- * 
+ *
  * Creates an agent with ALL built-in tools (file + shell) and supports
- * multi-turn conversation via Responses API previousResponseId.
- * 
+ * multi-turn conversation.
+ *
  * Usage:
  *   npm run chat
  */
@@ -15,9 +15,15 @@ import { runAgent } from './runner';
 import { fileTools } from './tools/fileTools';
 import { shellTools } from './tools/shellTools';
 import type { RunOptions } from './types';
+import { configureLogger, getLogger } from './logger';
 
 // Load environment variables
 dotenv.config();
+
+// Configure logger for chat session
+const log = configureLogger({
+  level: (process.env.LOG_LEVEL as 'debug' | 'info' | 'warn' | 'error') || 'info',
+});
 
 const AGENT_MODEL = process.env.TIMI_MODEL || DEFAULT_MODEL;
 
@@ -26,7 +32,7 @@ async function main(): Promise<void> {
   const baseURL = process.env.TIMI_BASE_URL;
 
   if (!apiKey) {
-    console.error('Error: TIMI_API_KEY is not set in .env');
+    log.error('TIMI_API_KEY is not set in .env');
     process.exit(1);
   }
 
@@ -38,10 +44,8 @@ async function main(): Promise<void> {
 
   initializeClient({ apiKey, baseURL });
 
-  // All SDK tools created by tool() — already FunctionTool instances
   const allTools = [...fileTools, ...shellTools];
 
-  // createAgent now handles both ToolDefinition and SDK FunctionTool
   const agent = createAgent({
     name: 'AgentCore',
     instructions: `You are a helpful development assistant with access to local file system tools and shell command execution.
@@ -120,4 +124,4 @@ Working directory: ${process.cwd()}`,
   ask();
 }
 
-main().catch((err) => { console.error('Fatal:', err); process.exit(1); });
+main().catch((err) => { log.error('Fatal error', { error: String(err) }); process.exit(1); });

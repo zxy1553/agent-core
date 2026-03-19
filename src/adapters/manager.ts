@@ -1,5 +1,5 @@
-import { AgentAdapter, BaseAdapter } from './base';
-import { Agent } from '../agent';
+import { AgentAdapter } from './base';
+import type { Agent } from '../agent';
 
 /**
  * Adapter Manager - Manages multiple adapters

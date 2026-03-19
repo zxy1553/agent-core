@@ -97,10 +97,10 @@ describeIntegration('Integration Tests', () => {
       async (args) => {
         const { operation, a, b } = args;
         switch (operation) {
-          case 'add': return a + b;
-          case 'subtract': return a - b;
-          case 'multiply': return a * b;
-          case 'divide': return b !== 0 ? a / b : 'Error: Division by zero';
+          case 'add': return String(a + b);
+          case 'subtract': return String(a - b);
+          case 'multiply': return String(a * b);
+          case 'divide': return b !== 0 ? String(a / b) : 'Error: Division by zero';
         }
       }
     );

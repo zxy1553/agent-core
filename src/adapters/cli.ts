@@ -1,6 +1,9 @@
 import { BaseAdapter, AdapterOptions, AdapterEvent } from './base';
-import { Agent } from '../agent';
+import type { Agent } from '../agent';
 import * as readline from 'readline';
+import { getLogger } from '../logger';
+
+const log = getLogger().child('CLIAdapter');
 
 /**
  * CLI Adapter - Interactive command-line interface
@@ -62,15 +65,15 @@ export class CLIAdapter extends BaseAdapter {
       try {
         this.emitEvent({ type: 'request', timestamp: new Date(), data: trimmed });
         
-        const result = await this.runAgent(trimmed);
+        const result = await this.runAgentRequest(trimmed);
         
         this.emitEvent({ type: 'response', timestamp: new Date(), data: result });
         
-        console.log('\n' + result.output + '\n');
+        process.stdout.write('\n' + result.output + '\n');
       } catch (error) {
         const err = error instanceof Error ? error : new Error(String(error));
         this.emitEvent({ type: 'error', timestamp: new Date(), error: err });
-        console.error('Error:', err.message);
+        log.error('Request error', { error: err.message });
       }
 
       return this.repl();
@@ -79,7 +82,7 @@ export class CLIAdapter extends BaseAdapter {
 
   private log(message: string): void {
     if (this.options.enableLogging) {
-      console.log(`[CLIAdapter] ${message}`);
+      log.info(message);
     }
   }
 
