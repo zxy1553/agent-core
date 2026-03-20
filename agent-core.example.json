@@ -52,5 +52,25 @@
   },
   "instructions": "",
   "projectDocMaxBytes": 32768,
-  "logLevel": "info"
+  "logLevel": "info",
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "./"],
+      "timeout": 30000
+    },
+    "remote-api": {
+      "url": "https://api.example.com/mcp",
+      "transportType": "streamable-http",
+      "headers": {
+        "Authorization": "Bearer {env:MCP_API_TOKEN}"
+      },
+      "timeout": 60000
+    },
+    "disabled-server": {
+      "command": "npx",
+      "args": ["-y", "some-mcp-server"],
+      "disabled": true
+    }
+  }
 }

@@ -177,6 +177,20 @@ export {
 } from './permissions';
 export type { PermissionRule, PermissionDecision } from './permissions';
 
+// MCP Client
+export {
+  McpConnectionManager,
+  resolveTransportType,
+  isMcpTool,
+  parseMcpToolName,
+  McpStdioServerSchema,
+  McpHttpServerSchema,
+  McpServerConfigSchema,
+  MCP_TOOL_SEPARATOR,
+  MCP_DEFAULT_TIMEOUT,
+} from './mcp';
+export type { McpServerConfig, McpServerStatusInfo, McpToolInfo } from './mcp';
+
 // Models.dev external model metadata
 export {
   initModelsDev,

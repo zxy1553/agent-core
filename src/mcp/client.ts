@@ -24,6 +24,7 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 
 import { z } from 'zod';
 import { getLogger } from '../logger';
+import { ToolExecutionError } from '../errors';
 import type { ToolDefinition } from '../types';
 import {
   type McpServerConfig,
@@ -254,7 +255,7 @@ export class McpConnectionManager {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       log().error(`MCP tool call failed: ${qualifiedName}`, { error: message });
-      throw new Error(`MCP tool "${qualifiedName}" failed: ${message}`, { cause: err });
+      throw new ToolExecutionError(qualifiedName, err);
     }
   }
 

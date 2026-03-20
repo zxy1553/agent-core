@@ -477,8 +477,9 @@ describe('AC-3.9: MCP server config schema', () => {
     });
 
     const config = await loadConfig({ cwd: tmpDir, homeDir: tmpDir });
-    expect(config.mcpServers?.myServer?.command).toBe('node');
-    expect(config.mcpServers?.myServer?.args).toEqual(['server.js']);
+    const myServer = config.mcpServers?.myServer as { command: string; args?: string[] } | undefined;
+    expect(myServer?.command).toBe('node');
+    expect(myServer?.args).toEqual(['server.js']);
   });
 
   test('invalid mcpServers config fails schema', async () => {
