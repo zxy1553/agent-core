@@ -4,63 +4,138 @@
 
 ## Background
 
-Currently everything is hardcoded or passed via code. Users need to set API keys, preferred
-model, custom instructions, tool permissions, and MCP servers without modifying source.
+Previously, configuration was split between a `.env` file (API keys, provider URLs, model
+names) and hardcoded values in source. This created friction: users had to manage two
+configuration mechanisms, `.env` could not be committed to git, and structured settings
+(tool policies, instructions) could not be expressed in `KEY=VALUE` format.
 
 ## Objective
 
-Implement OpenCode-style JSON config with Zod schema validation and environment variable
-overrides.
+Implement a unified JSON config system (`agent-core.json`) that replaces `.env` entirely.
+API keys and other secrets use `{env:VAR_NAME}` variable substitution to reference OS-level
+environment variables without storing plaintext secrets in the config file.
 
-## Design Choice
+Reference: OpenCode model -- JSON file + Zod schema + `{env:}` variable substitution.
 
-**OpenCode model**: JSON file + Zod schema + env var overrides.
+## Design Decisions
 
-Rationale:
-- JSON with Zod gives type safety and editor autocompletion
-- Already use Zod in tool definitions (consistent)
-- Env var overrides essential for CI/CD and containers
-- Single config file `agent-core.json` in project root is sufficient
-- Codex multi-layer system too complex for now
-- Gemini three-level merge is enterprise-focused (add later if needed)
+1. **No `.env`**: The `dotenv` dependency is removed. All configuration lives in
+   `agent-core.json`. Secrets are referenced via `{env:VAR_NAME}` syntax.
+2. **Two-layer config**: Home dir (`~/.agent-core/config.json`) for user-global defaults,
+   CWD (`./agent-core.json`) for project-specific overrides. CWD wins on conflict.
+3. **Variable substitution**: String values containing `{env:VAR_NAME}` are replaced with
+   the corresponding `process.env[VAR_NAME]` value at load time. Unset vars become `""`.
+4. **Env var overrides**: A small set of `AGENT_CORE_*` environment variables can override
+   config fields (model, approval policy). These take priority over both config files.
+5. **Runtime overrides**: Values passed programmatically (e.g. `runAgent(agent, input, { model })`)
+   take the highest priority.
 
-## Feature Description
-
-### Config Schema
+## Config Schema
 
 ```typescript
-const ConfigSchema = z.object({
+const ProviderConfigSchema = z.object({
+  apiKey: z.string().optional(),
+  baseURL: z.string().optional(),
   model: z.string().optional(),
-  provider: z.record(z.string(), z.object({
-    apiKey: z.string().optional(),
-    baseURL: z.string().optional(),
-    options: z.record(z.unknown()).optional(),
-  })).optional(),
+});
+
+const ConfigSchema = z.object({
+  // Provider selection
+  provider: z.string().optional(),     // active provider name (e.g. "venus", "timi")
+  providers: z.record(z.string(), ProviderConfigSchema).optional(),
+
+  // Model override (takes priority over provider's default model)
+  model: z.string().optional(),
+
+  // Tool policies
   tools: z.object({
     approval: z.enum(['always', 'auto', 'never']).optional(),
     exclude: z.array(z.string()).optional(),
   }).optional(),
+
+  // MCP servers (deferred to Phase 5)
   mcpServers: z.record(z.string(), z.object({
     command: z.string(),
     args: z.array(z.string()).optional(),
     env: z.record(z.string()).optional(),
     timeout: z.number().optional(),
   })).optional(),
+
+  // Context management (reserved, not wired yet)
   context: z.object({
     maxTokens: z.number().optional(),
     compactThreshold: z.number().min(0).max(1).optional(),
-    pruneKeepTokens: z.number().optional(),
   }).optional(),
+
+  // Custom instructions injected into the system prompt
   instructions: z.string().optional(),
+
+  // Logging
+  logLevel: z.enum(['debug', 'info', 'warn', 'error']).optional(),
 }).strict();
 ```
 
-### Load Order (lowest to highest priority)
+## Example Config
 
-1. Default values (hardcoded)
-2. Config file (`agent-core.json` in CWD, then home dir)
-3. Environment variables (`AGENT_CORE_MODEL`, `AGENT_CORE_API_KEY`, etc.)
-4. Runtime overrides (passed programmatically)
+```jsonc
+// ~/.agent-core/config.json  (user global)
+{
+  "provider": "venus",
+  "providers": {
+    "venus": {
+      "apiKey": "{env:VENUS_API_KEY}",
+      "baseURL": "http://v2.open.venus.oa.com/llmproxy"
+    },
+    "timi": {
+      "apiKey": "{env:TIMI_API_KEY}",
+      "baseURL": "http://api.timiai.woa.com/ai_api_manage/llmproxy"
+    }
+  },
+  "logLevel": "info"
+}
+```
+
+```jsonc
+// ./agent-core.json  (project level, committed to git)
+{
+  "model": "gpt-5.4",
+  "tools": {
+    "approval": "auto",
+    "exclude": []
+  },
+  "instructions": "Follow our team coding standards. Respond in Chinese."
+}
+```
+
+## Load Order (lowest to highest priority)
+
+1. Default values (hardcoded in code)
+2. Home dir config (`~/.agent-core/config.json`)
+3. CWD config (`./agent-core.json`)
+4. Environment variables (`AGENT_CORE_MODEL`, `AGENT_CORE_PROVIDER`, `AGENT_CORE_APPROVAL`)
+5. Runtime overrides (passed programmatically)
+
+## Variable Substitution
+
+String values in the config file support `{env:VAR_NAME}` syntax:
+
+```json
+{ "apiKey": "{env:VENUS_API_KEY}" }
+```
+
+At load time, `{env:VENUS_API_KEY}` is replaced with `process.env.VENUS_API_KEY`.
+If the environment variable is unset, it becomes an empty string `""`.
+
+This applies recursively to all string values in the parsed JSON.
+
+## Env Var Overrides
+
+| Env Var | Config Field | Type |
+|---------|-------------|------|
+| `AGENT_CORE_MODEL` | `model` | string |
+| `AGENT_CORE_PROVIDER` | `provider` | string |
+| `AGENT_CORE_APPROVAL` | `tools.approval` | enum |
+| `AGENT_CORE_LOG_LEVEL` | `logLevel` | enum |
 
 ## Acceptance Criteria
 
@@ -68,13 +143,20 @@ const ConfigSchema = z.object({
 |---|---|---|
 | AC-3.1 | `loadConfig()` with no config file and no env vars returns valid defaults | Unit test: call in empty temp dir, assert valid Config with defaults |
 | AC-3.2 | `agent-core.json` in CWD is discovered and parsed; invalid JSON/schema produces clear errors | Unit test: (a) valid JSON parsed; (b) invalid JSON error; (c) unknown field Zod strict error |
-| AC-3.3 | Env vars override config file. `AGENT_CORE_MODEL` overrides `config.model` | Unit test: set env + config with different values, assert env wins |
-| AC-3.4 | Runtime overrides take highest priority over config file and env vars | Unit test: all three sources with different values, assert runtime wins |
-| AC-3.5 | Config is used by runner: model selection, tool approval, context thresholds | Integration test: set `tools.approval: 'always'`, assert approval hook invoked |
-| AC-3.6 | MCP server definitions passed to MCP client initialization | Integration test (deferred to Phase 5) |
+| AC-3.3 | Home dir config is loaded and merged with CWD config (CWD wins) | Unit test: both files present, assert CWD fields override home dir fields |
+| AC-3.4 | `{env:VAR}` substitution replaces tokens with env var values | Unit test: config with `{env:TEST_KEY}`, set env, assert resolved value |
+| AC-3.5 | Env vars (`AGENT_CORE_MODEL` etc.) override config file values | Unit test: set env + config with different values, assert env wins |
+| AC-3.6 | Runtime overrides take highest priority | Unit test: all sources with different values, assert runtime wins |
+| AC-3.7 | Config is used by client: provider/apiKey/baseURL/model from config | Integration: loadConfig -> ensureClientInitialized uses config values |
+| AC-3.8 | Config is used by runner: tool approval policy, instructions | Integration: set `tools.approval: 'always'`, assert approval hook invoked |
+| AC-3.9 | MCP server definitions schema validated but not wired (deferred) | Unit test: valid mcpServers passes schema, but no runtime effect |
 
 ## Technical Approach
 
 - New module: `src/config.ts`
-- Modified: `src/client.ts`, `src/runner.ts` (consume config)
+- New test: `src/__tests__/config.test.ts`
+- Modified: `src/client.ts` (consume config for provider resolution)
+- Modified: `src/runner.ts` (consume config for model, approval, instructions)
+- Modified: `src/chat.ts` (remove dotenv, use loadConfig at entry)
+- Removed dependency: `dotenv`
 - Dependency: `zod` (already installed)

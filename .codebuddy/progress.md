@@ -62,3 +62,16 @@
   - /sessions slash command to list saved sessions
   - 16 unit tests in session-persistence.test.ts (all passing)
   - Design reference: Gemini-CLI ChatRecordingService JSON overwrite + cache model
+
+[2026-03-20 21:10] Task ID: 7 - Configuration System - Status: DONE
+  - Created src/config.ts: Zod schema, loadConfig, resolveConfig/getConfig singleton, {env:VAR} substitution
+  - Two-layer config merge: home dir (~/.agent-core/config.json) + CWD (./agent-core.json)
+  - Priority chain: defaults < home < CWD < AGENT_CORE_* env vars < runtime overrides
+  - Replaced .env/dotenv with unified JSON config + {env:VAR} token substitution
+  - Integrated into client.ts: ensureClientInitialized() accepts AgentCoreConfig for provider resolution
+  - Integrated into runner.ts: config-based model selection, global tool approval policy, tool exclusion, custom instructions
+  - chat.ts: removed dotenv import, loads config via resolveConfig() at startup
+  - dotenv moved to devDependencies only (jest.config.js, helper scripts)
+  - Created agent-core.example.json template
+  - 27 unit tests in config.test.ts (all passing), 17 runner tests (all passing)
+  - Design reference: OpenCode JSON config + {env:} substitution model

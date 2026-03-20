@@ -64,7 +64,7 @@
     "title": "Configuration System",
     "description": "JSON config file (agent-core.json) with Zod schema validation, env var overrides, runtime overrides. Supports model, provider, tools, MCP servers, context settings.",
     "dependencies": [],
-    "passes": false,
+    "passes": true,
     "priority": 5,
     "phase": "Phase 3: Configuration System",
     "requirements_doc": "docs/specs/phase3-configuration.md"
