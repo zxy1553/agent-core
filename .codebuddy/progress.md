@@ -75,3 +75,15 @@
   - Created agent-core.example.json template
   - 27 unit tests in config.test.ts (all passing), 17 runner tests (all passing)
   - Design reference: OpenCode JSON config + {env:} substitution model
+
+[2026-03-20 21:45] Task ID: 20 - TodoWrite / Plan Tool - Status: DONE
+  - Created src/tools/planTool.ts: update_plan tool with Zod schema validation
+  - StepStatus type (pending/in_progress/completed), PlanItem and UpdatePlanArgs interfaces
+  - Validation: at most one in_progress, non-empty plan, valid status values
+  - Session-scoped plan store (Map keyed by session ID) with getPlan/clearPlan/clearAllPlans
+  - PLANNING_GUIDELINES constant adapted from Codex system prompt for prompt injection
+  - Added plan_update to AgentStreamEventType enum in types.ts
+  - Integrated with prompt system: planning_guidelines XML section injected when update_plan tool is present
+  - Registered in tools/index.ts (allTools) and exported from index.ts barrel
+  - 25 unit tests in planTool.test.ts (all passing), 24 prompt tests (all passing)
+  - Design reference: Codex plan_tool.rs PlanHandler + system prompt Planning section

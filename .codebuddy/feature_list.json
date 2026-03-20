@@ -194,7 +194,7 @@
     "title": "TodoWrite / Plan Tool",
     "description": "Plan-before-execute capability. An update_plan tool that lets the agent create, update, and track a structured task checklist (steps with pending/in_progress/completed status). Injected into system prompt with guidelines for when to plan. Ref: codex plan_tool.rs UpdatePlanArgs, codex system prompt plan section.",
     "dependencies": [],
-    "passes": false,
+    "passes": true,
     "priority": 3,
     "phase": "Phase 7: Intelligence",
     "requirements_doc": "docs/specs/phase7-plan-tool.md"
