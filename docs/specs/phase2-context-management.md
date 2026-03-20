@@ -79,3 +79,39 @@ After each turn in the agent loop:
 - Modified: `src/session.ts` (add `prune()` method, enhance `compact()`)
 - Modified: `src/runner.ts` (add auto-compact trigger after each turn)
 - Token estimation: `estimateTokens()` uses bytes/4 heuristic (same as Codex)
+
+### Context Window Resolution
+
+The context window size is resolved via a four-layer priority chain (low -> high):
+
+1. **Built-in Registry** (`client.ts` `BUILTIN_MODEL_REGISTRY`): Each `ModelEntry` carries
+   a `contextWindow` field with the model's known token limit. This is the last-resort
+   fallback for when all other sources are unavailable. Unknown models fall back to
+   `DEFAULT_CONTEXT_WINDOW` (128K). Lookup uses exact match first, then longest-prefix match.
+
+2. **models.dev External Data** (`src/models-dev.ts`): Community-maintained model metadata
+   fetched from `https://models.dev/api.json`. Data is cached locally at
+   `~/.agent-core/cache/models.json` and refreshed hourly in the background (non-blocking).
+   Covers 75+ providers with accurate context window, output limits, and capability flags.
+   This is the primary authoritative source for model metadata.
+   Reference: OpenCode's `ModelsDev` namespace (`packages/opencode/src/provider/models.ts`).
+
+3. **Config File** (`agent-core.json` `providers.*.models.*.contextWindow`): User can override
+   the models.dev value per-model in their config file. Useful for custom/fine-tuned models
+   not in models.dev, or for internal proxy endpoints with different limits.
+
+4. **RunOptions** (`options.contextWindow`): Runtime override with highest priority.
+   Allows programmatic per-run control from the calling application.
+
+The auto-compact trigger threshold is:
+```
+autoCompactLimit = effectiveContextWindow * compactThreshold
+```
+where `compactThreshold` defaults to 0.9 (90%) and is configurable via
+`context.compactThreshold` in the config file.
+
+Reference implementations:
+- OpenCode: models.dev API + config override (primary reference for agent-core)
+- Codex: hardcoded model registry + `model_context_window` config override
+- Aider: `model-metadata.json` + litellm + user override file
+- Gemini CLI: switch-case per model name

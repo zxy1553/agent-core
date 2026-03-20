@@ -188,5 +188,75 @@
     "priority": 9,
     "phase": "Phase 8: Advanced Features",
     "requirements_doc": null
+  },
+  {
+    "id": 20,
+    "title": "TodoWrite / Plan Tool",
+    "description": "Plan-before-execute capability. An update_plan tool that lets the agent create, update, and track a structured task checklist (steps with pending/in_progress/completed status). Injected into system prompt with guidelines for when to plan. Ref: codex plan_tool.rs UpdatePlanArgs, codex system prompt plan section.",
+    "dependencies": [],
+    "passes": false,
+    "priority": 3,
+    "phase": "Phase 7: Intelligence",
+    "requirements_doc": "docs/specs/phase7-plan-tool.md"
+  },
+  {
+    "id": 21,
+    "title": "Task System",
+    "description": "Independent task scheduling and lifecycle management. SessionTask trait with spawn/abort/wait semantics, task state machine (pending/running/completed/aborted), turn context isolation per task. Ref: codex tasks/mod.rs SessionTask trait, RunningTask, ActiveTurn.",
+    "dependencies": [6],
+    "passes": false,
+    "priority": 8,
+    "phase": "Phase 9: Multi-Agent",
+    "requirements_doc": null
+  },
+  {
+    "id": 22,
+    "title": "Background Tasks",
+    "description": "Async background task execution. Allow agent to spawn long-running tasks (tests, builds, deployments) that run independently from the main conversation loop. Progress reporting via events, task result collection on completion. Ref: codex spawn_task, opencode background-agents plugin.",
+    "dependencies": [21],
+    "passes": false,
+    "priority": 8,
+    "phase": "Phase 9: Multi-Agent",
+    "requirements_doc": null
+  },
+  {
+    "id": 23,
+    "title": "Agent Team",
+    "description": "Multi-agent team orchestration. Orchestrator agent that can spawn specialized sub-agents (planner, coder, reviewer) with scoped tools and isolated context. Agent roles with per-role model/tool/prompt overrides. spawn_agent/wait/send_input/close_agent tools. Ref: codex collab handlers, AgentRole, orchestrator.md template.",
+    "dependencies": [18, 21],
+    "passes": false,
+    "priority": 9,
+    "phase": "Phase 9: Multi-Agent",
+    "requirements_doc": null
+  },
+  {
+    "id": 24,
+    "title": "Team Protocol",
+    "description": "Agent-to-agent communication protocol. Typed message passing between parent and child agents, event forwarding, op submission channels. Thread-based isolation with shared filesystem. Ref: codex codex_delegate.rs forward_ops, AgentControl send_prompt/interrupt/shutdown.",
+    "dependencies": [23],
+    "passes": false,
+    "priority": 9,
+    "phase": "Phase 9: Multi-Agent",
+    "requirements_doc": null
+  },
+  {
+    "id": 25,
+    "title": "Autonomous Agent",
+    "description": "Goal-driven autonomous agent loop. Instead of reactive request-response, the agent maintains an internal goal stack, decomposes goals into sub-goals, and executes them proactively. Includes self-reflection, re-planning on failure, and autonomous decision-making without user intervention.",
+    "dependencies": [20, 21],
+    "passes": false,
+    "priority": 10,
+    "phase": "Phase 10: Autonomous",
+    "requirements_doc": null
+  },
+  {
+    "id": 26,
+    "title": "Worktree + Task Isolation",
+    "description": "Git worktree-based task isolation. Each background task or sub-agent operates in its own git worktree branch, preventing file conflicts between concurrent agents. Worktree lifecycle management (create/cleanup), merge-back on completion. Ref: codex git_info.rs worktree detection, opencode-worktree plugin.",
+    "dependencies": [22, 23],
+    "passes": false,
+    "priority": 10,
+    "phase": "Phase 10: Autonomous",
+    "requirements_doc": null
   }
 ]
