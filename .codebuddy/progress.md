@@ -112,3 +112,31 @@
   - Exported from index.ts barrel
   - 35 unit tests in permissions.test.ts (all passing)
   - Design reference: Codex prefix_rule pattern + Gemini CLI PolicyEngine toolName/commandPrefix
+
+[2026-03-21 01:49] Task ID: 6 - Context Window Management - Status: DONE
+  - Added session.estimateTokens(): bytes/4 heuristic token estimation, handles string and array content parts
+  - Added session.prune(keepRecentTokens): replaces old tool outputs with '[pruned]', protects recent messages and system messages
+  - Added session.autoCompact(provider, options): two-stage compaction (prune first, LLM summary if still over threshold)
+  - Structured summary template with 7 sections: Primary Goal, Current Instructions, Key Discoveries, Accomplished So Far, Relevant Files, Current State, Errors/Issues
+  - LLM failure resilience: summarization errors caught gracefully, prune result preserved (AC-2.7)
+  - System prompt protection: system messages never pruned or compacted (AC-2.6)
+  - Auto-compact trigger in runner.ts agent loop: fires after each turn when estimateTokens() exceeds contextWindow * compactThreshold
+  - Added pruneKeepTokens to config schema (context.pruneKeepTokens)
+  - Added 'status' to AgentStreamEventType for compaction status events
+  - 14 unit tests in context-management.test.ts (all passing)
+  - Design reference: OpenCode two-stage compaction model
+
+[2026-03-21 01:55] Task ID: 9 - MCP Client - Status: DONE
+  - Created src/mcp/types.ts: Zod schemas (McpStdioServerSchema, McpHttpServerSchema, McpServerConfigSchema union), resolveTransportType(), tool name utilities (isMcpTool, parseMcpToolName, MCP_TOOL_SEPARATOR)
+  - Created src/mcp/client.ts: McpConnectionManager class with stdio + streamable HTTP transport support
+  - Parallel server initialization with error isolation (failed servers don't crash others)
+  - Tool discovery via client.listTools() with serverName__toolName namespacing
+  - Tool call routing: parse qualified name, resolve server, forward to MCP client.callTool()
+  - Result extraction: text content concatenation, image placeholder, isError handling
+  - Graceful shutdown with per-server close error isolation
+  - Created src/mcp/index.ts barrel export
+  - Updated src/config.ts: replaced stdio-only mcpServers schema with union schema supporting both transports
+  - Updated src/runner.ts: MCP initialization, tool merging with built-in tools, try/finally shutdown guarantee
+  - Updated agent-core.example.json with stdio + streamable-http + disabled server examples
+  - 51 unit tests in mcpClient.test.ts (all passing)
+  - Design reference: OpenCode MCP manager + Codex transport enum + Gemini CLI tool merging
