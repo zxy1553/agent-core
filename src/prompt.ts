@@ -24,6 +24,7 @@ import type { LLMMessage } from './llm';
 import type { ToolDefinition } from './types';
 import { zodToJsonSchema } from './types';
 import { getLogger } from './logger';
+import { PLANNING_GUIDELINES } from './tools/planTool';
 
 function log() { return getLogger().child('Prompt'); }
 
@@ -293,6 +294,16 @@ export function assemblePromptMessages(
       tag: 'user_instructions',
       content: ctx.customInstructions,
       priority: 40,
+    });
+  }
+
+  // Planning guidelines (only if update_plan tool is present)
+  const hasPlanTool = ctx.tools.some((t) => t.name === 'update_plan');
+  if (hasPlanTool) {
+    sections.push({
+      tag: 'planning_guidelines',
+      content: PLANNING_GUIDELINES,
+      priority: 25,  // After tools, before project instructions
     });
   }
 

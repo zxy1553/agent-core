@@ -41,6 +41,17 @@ export {
   patchTools,
 } from './patchTools';
 
+// Plan tools
+export {
+  updatePlanTool,
+  getPlan,
+  clearPlan,
+  clearAllPlans,
+  planTools,
+  PLANNING_GUIDELINES,
+} from './planTool';
+export type { PlanItem, StepStatus, UpdatePlanArgs } from './planTool';
+
 // Truncation utilities
 export {
   truncateOutput,
@@ -58,8 +69,9 @@ import { fileTools } from './fileTools';
 import { shellTools } from './shellTools';
 import { searchTools } from './searchTools';
 import { patchTools } from './patchTools';
+import { planTools } from './planTool';
 
 /**
  * All built-in tools combined
  */
-export const allTools = [...fileTools, ...shellTools, ...searchTools, ...patchTools];
+export const allTools = [...fileTools, ...shellTools, ...searchTools, ...patchTools, ...planTools];
