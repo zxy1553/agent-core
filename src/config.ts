@@ -85,6 +85,9 @@ export const ConfigSchema = z.object({
   // Custom instructions injected into system prompt
   instructions: z.string().optional(),
 
+  // Project instructions max byte budget (0 = disable, default: 32768)
+  projectDocMaxBytes: z.number().int().min(0).optional(),
+
   // Logging level
   logLevel: z.enum(['debug', 'info', 'warn', 'error']).optional(),
 }).strict();

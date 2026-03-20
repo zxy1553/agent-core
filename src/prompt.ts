@@ -127,6 +127,9 @@ export function buildToolDescriptions(tools: ToolDefinition[]): string {
 /** Default filename for project-level instructions */
 const PROJECT_DOC_FILENAME = 'AGENTS.md';
 
+/** Default max bytes budget for all project instruction files combined (32 KiB). */
+export const PROJECT_DOC_MAX_BYTES = 32768;
+
 /**
  * Discover project instructions by walking from `cwd` up to the git root
  * (or filesystem root if no git repo), collecting all AGENTS.md files.
@@ -143,10 +146,16 @@ const PROJECT_DOC_FILENAME = 'AGENTS.md';
  */
 export async function discoverProjectInstructions(
   cwd: string,
+  maxBytes: number = PROJECT_DOC_MAX_BYTES,
 ): Promise<string | null> {
+  // If budget is 0, project docs are disabled.
+  if (maxBytes <= 0) {
+    return null;
+  }
+
   try {
     // Normalize path
-    let dir = path.resolve(cwd);
+    const dir = path.resolve(cwd);
 
     // Build chain from CWD upwards, detect git root
     const chain: string[] = [dir];
@@ -182,18 +191,38 @@ export async function discoverProjectInstructions(
       searchDirs = [...chain].reverse();
     }
 
-    // Collect AGENTS.md contents
+    // Collect AGENTS.md contents with byte budget tracking
+    let remaining = maxBytes;
     const parts: string[] = [];
     for (const searchDir of searchDirs) {
+      if (remaining <= 0) break;
+
       const candidate = path.join(searchDir, PROJECT_DOC_FILENAME);
       if (fs.existsSync(candidate)) {
         try {
-          const content = fs.readFileSync(candidate, 'utf-8');
-          if (content.trim().length > 0) {
-            parts.push(content);
+          const rawContent = fs.readFileSync(candidate, 'utf-8');
+          if (rawContent.trim().length === 0) continue;
+
+          const rawBytes = Buffer.byteLength(rawContent, 'utf-8');
+          if (rawBytes <= remaining) {
+            // File fits within budget
+            parts.push(rawContent);
+            remaining -= rawBytes;
+          } else {
+            // File exceeds remaining budget -- truncate
+            log().warn(
+              `Project doc "${candidate}" exceeds remaining budget (${remaining} bytes) -- truncating.`,
+            );
+            // Truncate to remaining bytes (safe for multi-byte chars via Buffer)
+            const buf = Buffer.from(rawContent, 'utf-8').subarray(0, remaining);
+            const truncated = buf.toString('utf-8');
+            if (truncated.trim().length > 0) {
+              parts.push(truncated);
+            }
+            remaining = 0;
           }
         } catch (err) {
-log().warn(`Failed to read ${candidate}`, { error: String(err) });
+          log().warn(`Failed to read ${candidate}`, { error: String(err) });
         }
       }
     }

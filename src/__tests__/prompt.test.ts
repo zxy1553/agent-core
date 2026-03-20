@@ -351,3 +351,93 @@ describe('prompt message structure', () => {
     }
   });
 });
+
+// ============================================================================
+// AC-14: discoverProjectInstructions max bytes budget
+// ============================================================================
+
+describe('discoverProjectInstructions maxBytes budget', () => {
+  let tempDir: string;
+
+  beforeEach(() => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-core-budget-test-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  // AC-14.1: maxBytes=0 disables loading entirely
+  it('should return null when maxBytes is 0', async () => {
+    fs.writeFileSync(path.join(tempDir, 'AGENTS.md'), 'some content');
+    const result = await discoverProjectInstructions(tempDir, 0);
+    expect(result).toBeNull();
+  });
+
+  // AC-14.2: file smaller than budget is returned verbatim
+  it('should return file verbatim when smaller than budget', async () => {
+    const content = 'small project instructions';
+    fs.writeFileSync(path.join(tempDir, 'AGENTS.md'), content);
+    const result = await discoverProjectInstructions(tempDir, 4096);
+    expect(result).toBe(content);
+  });
+
+  // AC-14.3: single file larger than budget is truncated
+  it('should truncate a single file that exceeds the budget', async () => {
+    const budget = 100;
+    const bigContent = 'A'.repeat(budget * 3);
+    fs.writeFileSync(path.join(tempDir, 'AGENTS.md'), bigContent);
+    const result = await discoverProjectInstructions(tempDir, budget);
+    expect(result).not.toBeNull();
+    expect(Buffer.byteLength(result!, 'utf-8')).toBeLessThanOrEqual(budget);
+  });
+
+  // AC-14.4: multiple files share the budget; excess files are skipped
+  it('should share budget across multiple files and skip when exhausted', async () => {
+    // Simulate a git repo with root + nested AGENTS.md
+    fs.writeFileSync(path.join(tempDir, '.git'), 'gitdir: /fake');
+    fs.writeFileSync(path.join(tempDir, 'AGENTS.md'), 'R'.repeat(60));
+
+    const nested = path.join(tempDir, 'src');
+    fs.mkdirSync(nested, { recursive: true });
+    fs.writeFileSync(path.join(nested, 'AGENTS.md'), 'N'.repeat(60));
+
+    // Budget of 80: root file (60 bytes) fits, nested file (60 bytes) should be truncated
+    const result = await discoverProjectInstructions(nested, 80);
+    expect(result).not.toBeNull();
+
+    // Total byte length should not exceed 80 + separator overhead
+    // The separator is '\n\n' (2 bytes) -- but the raw parts total should respect budget
+    const rootPart = 'R'.repeat(60);
+    expect(result!).toContain(rootPart);
+    // The nested part should be truncated (budget 80 - 60 used = 20 remaining)
+    const nestedInResult = result!.slice(result!.indexOf(rootPart) + rootPart.length);
+    // Nested content bytes (excluding separator) should be <= 20
+    const nestedContent = nestedInResult.replace(/^\n\n/, '');
+    expect(Buffer.byteLength(nestedContent, 'utf-8')).toBeLessThanOrEqual(20);
+  });
+
+  // AC-14.5: default budget is used when maxBytes is not provided
+  it('should use default budget (32768) when maxBytes is not provided', async () => {
+    // File well under 32KB -- should be returned without truncation
+    const content = 'Default budget test content';
+    fs.writeFileSync(path.join(tempDir, 'AGENTS.md'), content);
+    const result = await discoverProjectInstructions(tempDir);
+    expect(result).toBe(content);
+  });
+
+  // Budget completely consumed by first file -- second file skipped entirely
+  it('should skip remaining files when budget is fully consumed', async () => {
+    fs.writeFileSync(path.join(tempDir, '.git'), 'gitdir: /fake');
+    fs.writeFileSync(path.join(tempDir, 'AGENTS.md'), 'X'.repeat(100));
+
+    const nested = path.join(tempDir, 'sub');
+    fs.mkdirSync(nested, { recursive: true });
+    fs.writeFileSync(path.join(nested, 'AGENTS.md'), 'SHOULD NOT APPEAR');
+
+    // Budget of 100: exactly consumed by root file
+    const result = await discoverProjectInstructions(nested, 100);
+    expect(result).not.toBeNull();
+    expect(result).not.toContain('SHOULD NOT APPEAR');
+  });
+});

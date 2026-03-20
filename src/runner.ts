@@ -479,7 +479,11 @@ export async function runAgent(
   // (environment, tools, project instructions, user instructions) before
   // the user message. This follows the Codex multi-section injection model.
   if (session.turnCount === 0) {
-    const projectInstructions = await discoverProjectInstructions(process.cwd());
+    const projectDocMaxBytes = config.projectDocMaxBytes;
+    const projectInstructions = await discoverProjectInstructions(
+      process.cwd(),
+      projectDocMaxBytes,
+    );
     const promptCtx = createPromptContext(effectiveTools, {
       projectInstructions: projectInstructions ?? undefined,
       customInstructions: configInstructions || options?.customInstructions,

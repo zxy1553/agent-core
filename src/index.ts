@@ -153,6 +153,7 @@ export {
   discoverProjectInstructions,
   assemblePromptMessages,
   createPromptContext,
+  PROJECT_DOC_MAX_BYTES,
 } from './prompt';
 export type { PromptContext, PromptSection } from './prompt';
 
