@@ -45,9 +45,13 @@ export {
   getModelDisplayList,
   DEFAULT_MODEL,
   DEFAULT_PROVIDER,
+  DEFAULT_CONTEXT_WINDOW,
   API_TIMEOUT,
+  getModelContextWindow,
+  getModelEntry,
+  updateCachedConfig,
 } from './client';
-export type { ProviderEnvMapping, ModelDisplayEntry } from './client';
+export type { ProviderEnvMapping, ModelDisplayEntry, ModelEntry } from './client';
 
 // Agent creation
 export type { Agent } from './agent';
@@ -84,6 +88,13 @@ export {
   shellTools,
   // All tools
   allTools,
+  // Plan tools
+  updatePlanTool,
+  getPlan,
+  clearPlan,
+  clearAllPlans,
+  planTools,
+  PLANNING_GUIDELINES,
   // Security helpers
   COMMAND_WHITELIST,
   COMMAND_BLACKLIST,
@@ -99,6 +110,7 @@ export {
   MAX_LINE_WIDTH,
 } from './tools';
 export type { TruncationOptions, TruncationResult } from './tools';
+export type { PlanItem, StepStatus, UpdatePlanArgs } from './tools';
 
 // LLM provider layer
 export type {
@@ -154,4 +166,21 @@ export {
   ConfigSchema,
   DEFAULT_CONFIG,
 } from './config';
-export type { AgentCoreConfig, LoadConfigOptions } from './config';
+export type { AgentCoreConfig, ModelConfig, LoadConfigOptions } from './config';
+
+// Models.dev external model metadata
+export {
+  initModelsDev,
+  refreshModelsDev,
+  stopModelsDevRefresh,
+  resetModelsDev,
+  getModelsDevData,
+  getModelsDevContextWindow,
+  getModelsDevOutputLimit,
+  getModelsDevModel,
+} from './models-dev';
+export type {
+  ModelsDevModel,
+  ModelsDevProvider,
+  ModelsDevData,
+} from './models-dev';

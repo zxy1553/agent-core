@@ -497,6 +497,126 @@ describe('AC-3.9: MCP server config schema', () => {
 });
 
 // ---------------------------------------------------------------------------
+// Models in provider config schema validation
+// ---------------------------------------------------------------------------
+describe('Provider models config', () => {
+  let tmpDir: string;
+
+  beforeEach(() => {
+    tmpDir = makeTmpDir();
+    resetConfig();
+  });
+
+  afterEach(() => {
+    cleanDir(tmpDir);
+    resetConfig();
+  });
+
+  test('valid models config passes schema', async () => {
+    writeConfig(tmpDir, 'agent-core.json', {
+      provider: 'venus',
+      providers: {
+        venus: {
+          apiKey: 'test-key',
+          baseURL: 'http://localhost',
+          model: 'gpt-5.4',
+          displayLabel: 'Venus',
+          models: {
+            'gpt-5.4': { name: 'GPT-5.4', contextWindow: 128000 },
+            'claude-opus-4-6': { name: 'Claude Opus 4.6', contextWindow: 200000 },
+          },
+        },
+      },
+    });
+
+    const config = await loadConfig({ cwd: tmpDir, homeDir: tmpDir });
+    expect(config.providers?.venus?.models).toBeDefined();
+    expect(config.providers?.venus?.models?.['gpt-5.4']?.name).toBe('GPT-5.4');
+    expect(config.providers?.venus?.models?.['gpt-5.4']?.contextWindow).toBe(128000);
+    expect(config.providers?.venus?.models?.['claude-opus-4-6']?.contextWindow).toBe(200000);
+  });
+
+  test('models with only name (no contextWindow) passes schema', async () => {
+    writeConfig(tmpDir, 'agent-core.json', {
+      provider: 'timi',
+      providers: {
+        timi: {
+          apiKey: 'test-key',
+          models: {
+            'some-model': { name: 'Some Model' },
+          },
+        },
+      },
+    });
+
+    const config = await loadConfig({ cwd: tmpDir, homeDir: tmpDir });
+    expect(config.providers?.timi?.models?.['some-model']?.name).toBe('Some Model');
+    expect(config.providers?.timi?.models?.['some-model']?.contextWindow).toBeUndefined();
+  });
+
+  test('displayLabel is preserved in config', async () => {
+    writeConfig(tmpDir, 'agent-core.json', {
+      providers: {
+        venus: {
+          apiKey: 'test-key',
+          displayLabel: 'My Venus',
+        },
+      },
+    });
+
+    const config = await loadConfig({ cwd: tmpDir, homeDir: tmpDir });
+    expect(config.providers?.venus?.displayLabel).toBe('My Venus');
+  });
+
+  test('models with maxOutputTokens passes schema', async () => {
+    writeConfig(tmpDir, 'agent-core.json', {
+      providers: {
+        venus: {
+          apiKey: 'test-key',
+          models: {
+            'gpt-5.4': { name: 'GPT-5.4', contextWindow: 128000, maxOutputTokens: 16384 },
+          },
+        },
+      },
+    });
+
+    const config = await loadConfig({ cwd: tmpDir, homeDir: tmpDir });
+    expect(config.providers?.venus?.models?.['gpt-5.4']?.maxOutputTokens).toBe(16384);
+  });
+
+  test('invalid model config (missing name) fails schema', async () => {
+    writeConfig(tmpDir, 'agent-core.json', {
+      providers: {
+        venus: {
+          apiKey: 'test-key',
+          models: {
+            'gpt-5.4': { contextWindow: 128000 },
+          },
+        },
+      },
+    });
+
+    await expect(loadConfig({ cwd: tmpDir, homeDir: tmpDir }))
+      .rejects.toThrow();
+  });
+
+  test('provider without models still works', async () => {
+    writeConfig(tmpDir, 'agent-core.json', {
+      provider: 'timi',
+      providers: {
+        timi: {
+          apiKey: 'test-key',
+          baseURL: 'http://localhost',
+        },
+      },
+    });
+
+    const config = await loadConfig({ cwd: tmpDir, homeDir: tmpDir });
+    expect(config.providers?.timi?.models).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Full priority chain test
 // ---------------------------------------------------------------------------
 describe('Full priority chain: defaults < home < CWD < env < runtime', () => {

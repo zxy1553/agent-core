@@ -115,6 +115,7 @@ export enum AgentStreamEventType {
   tool_approval = 'tool_approval',
   turn_complete = 'turn_complete',
   agent_updated = 'agent_updated',
+  plan_update = 'plan_update',
   error = 'error',
   web_search_call = 'web_search_call',
   done = 'done',
@@ -325,6 +326,13 @@ export interface RunOptions<TContext = unknown> {
    * prompt context messages. Useful for per-run behavioral overrides.
    */
   customInstructions?: string;
+
+  /**
+   * Override the context window size (tokens) for this run.
+   * Highest priority -- takes precedence over config file and model registry.
+   * Used by auto-compact to determine when to trigger context compaction.
+   */
+  contextWindow?: number;
 }
 
 /**

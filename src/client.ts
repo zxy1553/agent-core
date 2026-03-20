@@ -9,32 +9,28 @@
  *   1. Explicit `providerName` argument to initializeClient()
  *   2. LLM_PROVIDER env var
  *   3. Fallback to 'timi'
+ *
+ * Model list priority:
+ *   1. Config file (providers.xxx.models in agent-core.json)
+ *   2. Built-in model registry (BUILTIN_MODEL_REGISTRY, fallback only)
  */
 import type { LLMProvider, LLMProviderConfig } from './llm';
 import { createProvider, listProviders } from './llm';
 import type { ClientConfig } from './types';
 import { getLogger } from './logger';
 import type { AgentCoreConfig } from './config';
+import { getModelsDevContextWindow, getModelsDevModel } from './models-dev';
 
 function log() { return getLogger(); }
 
 // ---------------------------------------------------------------------------
-// Per-provider environment variable mappings
+// Per-provider environment variable mappings (connection info only)
 // ---------------------------------------------------------------------------
 
 /**
  * Describes which env vars a provider reads for auto-configuration.
+ * NOTE: Model lists are NOT stored here -- they live in the config system.
  */
-/**
- * Describes a single model available on a provider.
- */
-export interface ModelEntry {
-  /** Model identifier sent in API requests (e.g. "gpt-5.4-pro") */
-  model: string;
-  /** Human-readable display name (e.g. "GPT-5.4 Pro") */
-  displayName: string;
-}
-
 export interface ProviderEnvMapping {
   /** Provider identifier (matches the registry name) */
   provider: string;
@@ -48,8 +44,6 @@ export interface ProviderEnvMapping {
   modelEnv?: string;
   /** Fallback default model when the env var is unset */
   defaultModel: string;
-  /** All available models on this provider */
-  models: ModelEntry[];
 }
 
 const PROVIDER_ENV_MAP: Record<string, ProviderEnvMapping> = {
@@ -60,13 +54,6 @@ const PROVIDER_ENV_MAP: Record<string, ProviderEnvMapping> = {
     baseURLEnv: 'TIMI_BASE_URL',
     modelEnv: 'TIMI_MODEL',
     defaultModel: 'gpt-5.4-pro',
-    models: [
-      { model: 'gpt-5.4-pro', displayName: 'GPT-5.4 Pro' },
-      { model: 'gpt-5.4', displayName: 'GPT-5.4' },
-      { model: 'gemini-3.1-pro-preview', displayName: 'Gemini 3.1 Pro Preview' },
-      { model: 'gemini-3.1-pro-preview-bft', displayName: 'Gemini 3.1 Pro Preview BFT' },
-      { model: 'gemini-2.5-pro', displayName: 'Gemini 2.5 Pro' },
-    ],
   },
   venus: {
     provider: 'venus',
@@ -75,15 +62,51 @@ const PROVIDER_ENV_MAP: Record<string, ProviderEnvMapping> = {
     baseURLEnv: 'VENUS_BASE_URL',
     modelEnv: 'VENUS_MODEL',
     defaultModel: 'gpt-5.4',
-    models: [
-      { model: 'claude-opus-4-6', displayName: 'Claude Opus 4.6' },
-      { model: 'gpt-5.4', displayName: 'GPT-5.4' },
-      { model: 'claude-opus-4-5-20251101', displayName: 'Claude Opus 4.5' },
-      { model: 'claude-sonnet-4-6', displayName: 'Claude Sonnet 4.6' },
-      { model: 'gemini-3.1-pro', displayName: 'Gemini 3.1 Pro' },
-      { model: 'kimi-k2.5', displayName: 'Kimi K2.5' },
-      { model: 'glm-5', displayName: 'GLM-5' },
-    ],
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Built-in model registry (fallback when config has no models)
+// ---------------------------------------------------------------------------
+
+/**
+ * Describes a single model available on a provider.
+ */
+export interface ModelEntry {
+  /** Model identifier sent in API requests (e.g. "gpt-5.4-pro") */
+  model: string;
+  /** Human-readable display name (e.g. "GPT-5.4 Pro") */
+  displayName: string;
+  /** Context window size in tokens (e.g. 200_000 for Claude Opus 4.6) */
+  contextWindow: number;
+  /** Maximum output tokens the model can generate (optional, for future use) */
+  maxOutputTokens?: number;
+}
+
+/**
+ * Built-in model metadata, used ONLY as a fallback when config does not
+ * define models for a provider. This keeps the system functional even
+ * without a config file. Keyed by provider -> model slug -> metadata.
+ *
+ * To add a new model, users should add it to agent-core.json instead
+ * of editing this code.
+ */
+const BUILTIN_MODEL_REGISTRY: Record<string, Record<string, ModelEntry>> = {
+  timi: {
+    'gpt-5.4-pro':                  { model: 'gpt-5.4-pro',                  displayName: 'GPT-5.4 Pro',                  contextWindow: 128_000 },
+    'gpt-5.4':                      { model: 'gpt-5.4',                      displayName: 'GPT-5.4',                      contextWindow: 128_000 },
+    'gemini-3.1-pro-preview':       { model: 'gemini-3.1-pro-preview',       displayName: 'Gemini 3.1 Pro Preview',       contextWindow: 1_048_576 },
+    'gemini-3.1-pro-preview-bft':   { model: 'gemini-3.1-pro-preview-bft',   displayName: 'Gemini 3.1 Pro Preview BFT',   contextWindow: 1_048_576 },
+    'gemini-2.5-pro':               { model: 'gemini-2.5-pro',               displayName: 'Gemini 2.5 Pro',               contextWindow: 1_048_576 },
+  },
+  venus: {
+    'claude-opus-4-6':              { model: 'claude-opus-4-6',              displayName: 'Claude Opus 4.6',              contextWindow: 200_000 },
+    'gpt-5.4':                      { model: 'gpt-5.4',                      displayName: 'GPT-5.4',                      contextWindow: 128_000 },
+    'claude-opus-4-5-20251101':     { model: 'claude-opus-4-5-20251101',     displayName: 'Claude Opus 4.5',              contextWindow: 200_000 },
+    'claude-sonnet-4-6':            { model: 'claude-sonnet-4-6',            displayName: 'Claude Sonnet 4.6',            contextWindow: 200_000 },
+    'gemini-3.1-pro':               { model: 'gemini-3.1-pro',               displayName: 'Gemini 3.1 Pro',               contextWindow: 1_048_576 },
+    'kimi-k2.5':                    { model: 'kimi-k2.5',                    displayName: 'Kimi K2.5',                    contextWindow: 128_000 },
+    'glm-5':                        { model: 'glm-5',                        displayName: 'GLM-5',                        contextWindow: 128_000 },
   },
 };
 
@@ -95,6 +118,12 @@ const PROVIDER_ENV_MAP: Record<string, ProviderEnvMapping> = {
  * Default model identifier (used when no provider-specific model is set)
  */
 export const DEFAULT_MODEL = 'gpt-5.4-pro';
+
+/**
+ * Default context window size (tokens) used when the model is not found
+ * in the registry. Conservative fallback -- does not penalize known models.
+ */
+export const DEFAULT_CONTEXT_WINDOW = 128_000;
 
 /**
  * Default provider name
@@ -121,6 +150,67 @@ let storedConfig: LLMProviderConfig | null = null;
 
 /** Active provider name */
 let activeProviderName: string | null = null;
+
+/** Cached reference to the app config (set during ensureClientInitialized) */
+let cachedAppConfig: AgentCoreConfig | null = null;
+
+// ---------------------------------------------------------------------------
+// Config-aware model helpers
+// ---------------------------------------------------------------------------
+
+/**
+ * Get the resolved model list for a given provider.
+ *
+ * Priority:
+ *   1. Config file (providers.xxx.models) -- if present, this is the source of truth
+ *   2. Built-in registry (BUILTIN_MODEL_REGISTRY) -- fallback
+ *
+ * Returns an array of ModelEntry objects.
+ */
+function getResolvedModels(providerName: string): ModelEntry[] {
+  // Try config first
+  const providerConf = cachedAppConfig?.providers?.[providerName];
+  if (providerConf?.models && Object.keys(providerConf.models).length > 0) {
+    return Object.entries(providerConf.models).map(([slug, mc]) => ({
+      model: slug,
+      displayName: mc.name,
+      contextWindow: mc.contextWindow ?? DEFAULT_CONTEXT_WINDOW,
+      maxOutputTokens: mc.maxOutputTokens,
+    }));
+  }
+
+  // Fallback to built-in registry
+  const builtinModels = BUILTIN_MODEL_REGISTRY[providerName];
+  if (builtinModels) {
+    return Object.values(builtinModels);
+  }
+
+  return [];
+}
+
+/**
+ * Get the display label for a provider.
+ * Config displayLabel > PROVIDER_ENV_MAP displayLabel > provider name.
+ */
+function getProviderDisplayLabel(providerName: string): string {
+  const configLabel = cachedAppConfig?.providers?.[providerName]?.displayLabel;
+  if (configLabel) return configLabel;
+  const mapping = PROVIDER_ENV_MAP[providerName];
+  return mapping?.displayLabel ?? providerName;
+}
+
+/**
+ * Get all known provider names (union of PROVIDER_ENV_MAP + config providers).
+ */
+function getAllProviderNames(): string[] {
+  const names = new Set<string>(Object.keys(PROVIDER_ENV_MAP));
+  if (cachedAppConfig?.providers) {
+    for (const name of Object.keys(cachedAppConfig.providers)) {
+      names.add(name);
+    }
+  }
+  return Array.from(names);
+}
 
 // ---------------------------------------------------------------------------
 // Provider discovery
@@ -157,7 +247,19 @@ export function getProviderStatus(): Array<{
   configured: boolean;
   missingVars: string[];
 }> {
-  return Object.values(PROVIDER_ENV_MAP).map((mapping) => {
+  const providerNames = getAllProviderNames();
+  return providerNames.map((providerName) => {
+    // Check if config has apiKey for this provider
+    const configApiKey = cachedAppConfig?.providers?.[providerName]?.apiKey;
+    if (configApiKey) {
+      return { provider: providerName, configured: true, missingVars: [] };
+    }
+
+    // Fall back to env var check
+    const mapping = PROVIDER_ENV_MAP[providerName];
+    if (!mapping) {
+      return { provider: providerName, configured: false, missingVars: ['apiKey'] };
+    }
     const missingVars: string[] = [];
     if (!process.env[mapping.apiKeyEnv]) {
       missingVars.push(mapping.apiKeyEnv);
@@ -166,7 +268,7 @@ export function getProviderStatus(): Array<{
       missingVars.push(mapping.baseURLEnv);
     }
     return {
-      provider: mapping.provider,
+      provider: providerName,
       configured: missingVars.length === 0,
       missingVars,
     };
@@ -206,8 +308,7 @@ export interface ModelDisplayEntry {
  * Format: "model(Label)"  e.g. "gpt-5.4-pro(Timi)"
  */
 export function formatModelDisplay(model: string, providerName: string): string {
-  const mapping = PROVIDER_ENV_MAP[providerName];
-  const label = mapping?.displayLabel ?? providerName;
+  const label = getProviderDisplayLabel(providerName);
   return `${model}(${label})`;
 }
 
@@ -224,30 +325,28 @@ export function getActiveModelDisplay(): string | null {
  * Get a list of all selectable models for display in a picker UI.
  * Each entry includes a human-friendly display string like "gpt-5.4-pro(Timi)".
  *
- * Expands all models across all providers. The active model is the one
- * matching both the active provider and the current storedConfig.model.
- *
- * Only providers with env var mappings are included.
- * The list is ordered by provider (PROVIDER_ENV_MAP insertion order),
- * then by model order within each provider.
+ * Model list is resolved from config first, falling back to the built-in
+ * registry. The active model is the one matching both the active provider
+ * and the current storedConfig.model.
  */
 export function getModelDisplayList(): ModelDisplayEntry[] {
   const statuses = getProviderStatus();
   const statusMap = new Map(statuses.map((s) => [s.provider, s]));
   const entries: ModelDisplayEntry[] = [];
 
-  for (const mapping of Object.values(PROVIDER_ENV_MAP)) {
-    const status = statusMap.get(mapping.provider);
+  for (const providerName of getAllProviderNames()) {
+    const status = statusMap.get(providerName);
     const configured = status?.configured ?? false;
     const currentModel = storedConfig?.model ?? '';
+    const models = getResolvedModels(providerName);
 
-    for (const modelEntry of mapping.models) {
-      const active = mapping.provider === activeProviderName
+    for (const modelEntry of models) {
+      const active = providerName === activeProviderName
         && modelEntry.model === currentModel;
       entries.push({
-        provider: mapping.provider,
+        provider: providerName,
         model: modelEntry.model,
-        display: formatModelDisplay(modelEntry.model, mapping.provider),
+        display: formatModelDisplay(modelEntry.model, providerName),
         configured,
         active,
       });
@@ -379,6 +478,11 @@ export function getProviderConfig(): LLMProviderConfig {
 export function ensureClientInitialized(appConfig?: AgentCoreConfig): void {
   if (isInitialized) return;
 
+  // Cache the app config so model helpers can use it
+  if (appConfig) {
+    cachedAppConfig = appConfig;
+  }
+
   // --- Try config-based initialization first ---
   if (appConfig) {
     const configProvider = appConfig.provider;
@@ -474,6 +578,131 @@ export function switchModel(providerName: string, model: string): void {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Model metadata lookup
+// ---------------------------------------------------------------------------
+
+/**
+ * Look up the context window size for a given model slug.
+ *
+ * Resolution strategy (highest to lowest priority):
+ *   1. Config models (agent-core.json providers.*.models) -- user-defined
+ *   2. models.dev external data -- community-maintained, auto-refreshed
+ *   3. Built-in registry (BUILTIN_MODEL_REGISTRY) -- hardcoded fallback
+ *   4. DEFAULT_CONTEXT_WINDOW (128K) -- final fallback
+ */
+export function getModelContextWindow(modelSlug: string): number {
+  // Priority 1: config models
+  const configEntry = getConfigModelEntry(modelSlug);
+  if (configEntry) return configEntry.contextWindow;
+
+  // Priority 2: models.dev external data
+  const modelsDevWindow = getModelsDevContextWindow(modelSlug);
+  if (modelsDevWindow !== undefined) return modelsDevWindow;
+
+  // Priority 3: built-in registry
+  const builtinEntry = getBuiltinModelEntry(modelSlug);
+  if (builtinEntry) return builtinEntry.contextWindow;
+
+  // Priority 4: default fallback
+  return DEFAULT_CONTEXT_WINDOW;
+}
+
+/**
+ * Look up the full ModelEntry for a given model slug.
+ * Returns undefined if no match is found.
+ *
+ * Resolution order: config models -> models.dev -> built-in registry.
+ * Supports both exact and prefix matching (longest prefix wins).
+ */
+export function getModelEntry(modelSlug: string): ModelEntry | undefined {
+  // Priority 1: config models
+  const configEntry = getConfigModelEntry(modelSlug);
+  if (configEntry) return configEntry;
+
+  // Priority 2: models.dev external data
+  const modelsDevModel = getModelsDevModel(modelSlug);
+  if (modelsDevModel) {
+    return {
+      model: modelsDevModel.id,
+      displayName: modelsDevModel.name,
+      contextWindow: modelsDevModel.limit.context,
+      maxOutputTokens: modelsDevModel.limit.output,
+    };
+  }
+
+  // Priority 3: built-in registry
+  return getBuiltinModelEntry(modelSlug);
+}
+
+// ---------------------------------------------------------------------------
+// Internal lookup helpers (by source)
+// ---------------------------------------------------------------------------
+
+/**
+ * Look up a ModelEntry from the config file (agent-core.json providers.*.models).
+ * Supports exact match then longest-prefix match.
+ */
+function getConfigModelEntry(modelSlug: string): ModelEntry | undefined {
+  const entries: ModelEntry[] = [];
+  for (const providerName of getAllProviderNames()) {
+    const providerConf = cachedAppConfig?.providers?.[providerName];
+    if (providerConf?.models) {
+      for (const [slug, mc] of Object.entries(providerConf.models)) {
+        entries.push({
+          model: slug,
+          displayName: mc.name,
+          contextWindow: mc.contextWindow ?? DEFAULT_CONTEXT_WINDOW,
+          maxOutputTokens: mc.maxOutputTokens,
+        });
+      }
+    }
+  }
+  return findBestMatch(entries, modelSlug);
+}
+
+/**
+ * Look up a ModelEntry from the built-in registry (BUILTIN_MODEL_REGISTRY).
+ * Supports exact match then longest-prefix match.
+ */
+function getBuiltinModelEntry(modelSlug: string): ModelEntry | undefined {
+  const entries: ModelEntry[] = [];
+  for (const models of Object.values(BUILTIN_MODEL_REGISTRY)) {
+    for (const entry of Object.values(models)) {
+      entries.push(entry);
+    }
+  }
+  return findBestMatch(entries, modelSlug);
+}
+
+/**
+ * Find best matching ModelEntry: exact match first, then longest prefix match.
+ */
+function findBestMatch(entries: ModelEntry[], modelSlug: string): ModelEntry | undefined {
+  // Exact match
+  const exact = entries.find((e) => e.model === modelSlug);
+  if (exact) return exact;
+
+  // Prefix match (longest wins)
+  let bestMatch: ModelEntry | undefined;
+  for (const entry of entries) {
+    if (modelSlug.startsWith(entry.model)) {
+      if (!bestMatch || entry.model.length > bestMatch.model.length) {
+        bestMatch = entry;
+      }
+    }
+  }
+  return bestMatch;
+}
+
+/**
+ * Update the cached app config reference.
+ * Called when config is reloaded at runtime.
+ */
+export function updateCachedConfig(config: AgentCoreConfig): void {
+  cachedAppConfig = config;
+}
+
 /**
  * Cleanup client instance (mainly for testing)
  */
@@ -482,4 +711,5 @@ export function cleanupClient(): void {
   storedConfig = null;
   activeProviderName = null;
   isInitialized = false;
+  cachedAppConfig = null;
 }

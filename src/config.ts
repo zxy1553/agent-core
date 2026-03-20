@@ -26,10 +26,26 @@ function log() { return getLogger(); }
 // Schema
 // ============================================================================
 
+const ModelConfigSchema = z.object({
+  /** Human-readable display name (e.g. "Claude Opus 4.6") */
+  name: z.string(),
+  /** Context window size in tokens (e.g. 200_000) */
+  contextWindow: z.number().positive().optional(),
+  /** Maximum output tokens the model can generate (optional) */
+  maxOutputTokens: z.number().positive().optional(),
+});
+
+export type ModelConfig = z.infer<typeof ModelConfigSchema>;
+
 const ProviderConfigSchema = z.object({
   apiKey: z.string().optional(),
   baseURL: z.string().optional(),
+  /** Default model for this provider */
   model: z.string().optional(),
+  /** Human-readable label shown in the model picker, e.g. "Venus" */
+  displayLabel: z.string().optional(),
+  /** Available models on this provider: { modelSlug: ModelConfig } */
+  models: z.record(z.string(), ModelConfigSchema).optional(),
 });
 
 export const ConfigSchema = z.object({
@@ -56,10 +72,14 @@ export const ConfigSchema = z.object({
     timeout: z.number().optional(),
   })).optional(),
 
-  // Context management (reserved, not wired yet)
+  // Context management
   context: z.object({
     maxTokens: z.number().optional(),
     compactThreshold: z.number().min(0).max(1).optional(),
+    /** Override the built-in model context window (tokens). Takes priority over the model registry. */
+    contextWindow: z.number().positive().optional(),
+    /** Override the model's max output tokens (optional, for future use). */
+    maxOutputTokens: z.number().positive().optional(),
   }).optional(),
 
   // Custom instructions injected into system prompt

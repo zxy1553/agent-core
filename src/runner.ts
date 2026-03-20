@@ -44,7 +44,8 @@ import type {
 } from './types';
 import { AgentStreamEventType } from './types';
 import type { Agent } from './agent';
-import { getProvider, ensureClientInitialized } from './client';
+import { getProvider, ensureClientInitialized, getModelContextWindow } from './client';
+import { initModelsDev } from './models-dev';
 import { zodToJsonSchema } from './types';
 import { formatError } from './utils';
 import { ConversationSession } from './session';
@@ -59,7 +60,7 @@ import {
 import { truncateOutput, type TruncationOptions } from './tools/truncation';
 import { getLogger } from './logger';
 import { assemblePromptMessages, createPromptContext, discoverProjectInstructions } from './prompt';
-import { getConfig } from './config';
+import { getConfig, type AgentCoreConfig } from './config';
 
 // ============================================================================
 // Constants
@@ -403,12 +404,16 @@ export async function runAgent(
   ensureClientInitialized();
   const provider: LLMProvider = getProvider();
 
+  // Start models.dev background refresh (non-blocking, idempotent)
+  initModelsDev();
+
   // --- Read config for model, instructions, and excluded tools ---
   let configModel: string | undefined;
   let configInstructions: string | undefined;
   let excludedTools: string[] = [];
+  let appConfig: AgentCoreConfig | undefined;
   try {
-    const appConfig = getConfig();
+    appConfig = getConfig();
     configModel = appConfig.model;
     configInstructions = appConfig.instructions;
     excludedTools = appConfig.tools?.exclude ?? [];
@@ -426,10 +431,33 @@ export async function runAgent(
     session: externalSession,
     hooks,
     truncation,
+    contextWindow: runtimeContextWindow,
   } = options || {};
 
   // Model priority: runtime > config > agent default
   const effectiveModel = model || configModel || agent.model;
+
+  // ---------------------------------------------------------------------------
+  // Context window resolution (three-layer, low -> high priority)
+  //   1. Model registry (built-in metadata per model slug)
+  //   2. Config file (context.contextWindow in agent-core.json)
+  //   3. RunOptions runtime override (options.contextWindow)
+  // ---------------------------------------------------------------------------
+  const registryWindow = getModelContextWindow(effectiveModel);
+  const configContextWindow = appConfig?.context?.contextWindow;
+  const effectiveContextWindow = runtimeContextWindow ?? configContextWindow ?? registryWindow;
+  const compactThreshold = appConfig?.context?.compactThreshold ?? 0.9;
+  const autoCompactLimit = Math.floor(effectiveContextWindow * compactThreshold);
+
+  log().debug('Context window resolved', {
+    model: effectiveModel,
+    registryWindow,
+    configContextWindow: configContextWindow ?? '(not set)',
+    runtimeContextWindow: runtimeContextWindow ?? '(not set)',
+    effectiveContextWindow,
+    compactThreshold,
+    autoCompactLimit,
+  });
 
   // Filter out excluded tools
   const effectiveTools = excludedTools.length > 0
