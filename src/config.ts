@@ -1,0 +1,334 @@
+/**
+ * Configuration System -- Feature 7
+ *
+ * Unified JSON config with Zod schema validation, {env:VAR} variable
+ * substitution, two-layer merge (home dir + CWD), env var overrides,
+ * and runtime overrides.
+ *
+ * Load order (lowest to highest priority):
+ *   1. Default values (hardcoded)
+ *   2. Home dir config (~/.agent-core/config.json)
+ *   3. CWD config (./agent-core.json)
+ *   4. AGENT_CORE_* environment variables
+ *   5. Runtime overrides (passed programmatically)
+ *
+ * Reference: OpenCode model -- JSON + Zod + {env:} substitution.
+ */
+import { z } from 'zod';
+import * as fs from 'fs';
+import * as path from 'path';
+import * as os from 'os';
+import { getLogger } from './logger';
+
+function log() { return getLogger(); }
+
+// ============================================================================
+// Schema
+// ============================================================================
+
+const ProviderConfigSchema = z.object({
+  apiKey: z.string().optional(),
+  baseURL: z.string().optional(),
+  model: z.string().optional(),
+});
+
+export const ConfigSchema = z.object({
+  // Active provider name (e.g. "venus", "timi")
+  provider: z.string().optional(),
+
+  // Per-provider settings
+  providers: z.record(z.string(), ProviderConfigSchema.optional()).optional(),
+
+  // Model override (takes priority over provider's default model)
+  model: z.string().optional(),
+
+  // Tool policies
+  tools: z.object({
+    approval: z.enum(['always', 'auto', 'never']).optional(),
+    exclude: z.array(z.string()).optional(),
+  }).optional(),
+
+  // MCP servers (deferred to Phase 5, schema validated only)
+  mcpServers: z.record(z.string(), z.object({
+    command: z.string(),
+    args: z.array(z.string()).optional(),
+    env: z.record(z.string(), z.string()).optional(),
+    timeout: z.number().optional(),
+  })).optional(),
+
+  // Context management (reserved, not wired yet)
+  context: z.object({
+    maxTokens: z.number().optional(),
+    compactThreshold: z.number().min(0).max(1).optional(),
+  }).optional(),
+
+  // Custom instructions injected into system prompt
+  instructions: z.string().optional(),
+
+  // Logging level
+  logLevel: z.enum(['debug', 'info', 'warn', 'error']).optional(),
+}).strict();
+
+export type AgentCoreConfig = z.infer<typeof ConfigSchema>;
+
+// ============================================================================
+// Defaults
+// ============================================================================
+
+export const DEFAULT_CONFIG: AgentCoreConfig = {};
+
+// ============================================================================
+// Config file names and paths
+// ============================================================================
+
+const CWD_CONFIG_FILENAME = 'agent-core.json';
+const HOME_CONFIG_DIR = '.agent-core';
+const HOME_CONFIG_FILENAME = 'config.json';
+
+// ============================================================================
+// Variable substitution
+// ============================================================================
+
+/**
+ * Replace `{env:VAR_NAME}` tokens in a string with the corresponding
+ * environment variable value. Unset variables become empty string.
+ */
+export function substituteEnvVars(text: string): string {
+  return text.replace(/\{env:([^}]+)\}/g, (_, varName: string) => {
+    return process.env[varName] || '';
+  });
+}
+
+/**
+ * Recursively walk a parsed JSON object and substitute {env:} tokens
+ * in all string values.
+ */
+function substituteDeep(obj: unknown): unknown {
+  if (typeof obj === 'string') {
+    return substituteEnvVars(obj);
+  }
+  if (Array.isArray(obj)) {
+    return obj.map(substituteDeep);
+  }
+  if (obj !== null && typeof obj === 'object') {
+    const result: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(obj as Record<string, unknown>)) {
+      result[key] = substituteDeep(value);
+    }
+    return result;
+  }
+  return obj;
+}
+
+// ============================================================================
+// File reading
+// ============================================================================
+
+/**
+ * Read and parse a JSON config file. Returns null if the file does not exist.
+ * Throws on malformed JSON.
+ */
+function readConfigFile(filePath: string): Record<string, unknown> | null {
+  if (!fs.existsSync(filePath)) {
+    return null;
+  }
+
+  const raw = fs.readFileSync(filePath, 'utf-8');
+
+  try {
+    return JSON.parse(raw) as Record<string, unknown>;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    const wrapped = new Error(
+      `Failed to parse config file "${filePath}": ${message}`,
+    );
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (wrapped as any).cause = err;
+    throw wrapped;
+  }
+}
+
+// ============================================================================
+// Deep merge
+// ============================================================================
+
+/**
+ * Deep merge two plain objects. `b` values override `a` values.
+ * Arrays are replaced, not concatenated.
+ */
+function deepMerge(
+  a: Record<string, unknown>,
+  b: Record<string, unknown>,
+): Record<string, unknown> {
+  const result: Record<string, unknown> = { ...a };
+
+  for (const key of Object.keys(b)) {
+    const aVal = a[key];
+    const bVal = b[key];
+
+    if (
+      bVal !== null &&
+      typeof bVal === 'object' &&
+      !Array.isArray(bVal) &&
+      aVal !== null &&
+      typeof aVal === 'object' &&
+      !Array.isArray(aVal)
+    ) {
+      result[key] = deepMerge(
+        aVal as Record<string, unknown>,
+        bVal as Record<string, unknown>,
+      );
+    } else {
+      result[key] = bVal;
+    }
+  }
+
+  return result;
+}
+
+// ============================================================================
+// Env var overrides
+// ============================================================================
+
+/**
+ * Apply AGENT_CORE_* environment variable overrides to a config object.
+ */
+function applyEnvOverrides(config: Record<string, unknown>): Record<string, unknown> {
+  const result = { ...config };
+
+  if (process.env.AGENT_CORE_MODEL) {
+    result.model = process.env.AGENT_CORE_MODEL;
+  }
+
+  if (process.env.AGENT_CORE_PROVIDER) {
+    result.provider = process.env.AGENT_CORE_PROVIDER;
+  }
+
+  if (process.env.AGENT_CORE_APPROVAL) {
+    const tools = (result.tools as Record<string, unknown>) || {};
+    result.tools = { ...tools, approval: process.env.AGENT_CORE_APPROVAL };
+  }
+
+  if (process.env.AGENT_CORE_LOG_LEVEL) {
+    result.logLevel = process.env.AGENT_CORE_LOG_LEVEL;
+  }
+
+  return result;
+}
+
+// ============================================================================
+// Load options
+// ============================================================================
+
+export interface LoadConfigOptions {
+  /** Override CWD (default: process.cwd()) */
+  cwd?: string;
+  /** Override home dir (default: os.homedir()) */
+  homeDir?: string;
+  /** Runtime overrides (highest priority) */
+  overrides?: Partial<AgentCoreConfig>;
+}
+
+// ============================================================================
+// loadConfig -- the main entry point
+// ============================================================================
+
+/**
+ * Load the configuration from all sources and merge them.
+ *
+ * Priority (lowest to highest):
+ *   1. DEFAULT_CONFIG
+ *   2. Home dir config (~/.agent-core/config.json)
+ *   3. CWD config (./agent-core.json)
+ *   4. AGENT_CORE_* env var overrides
+ *   5. Runtime overrides
+ *
+ * All string values undergo {env:VAR} substitution after file loading
+ * but before schema validation.
+ */
+export async function loadConfig(
+  options?: LoadConfigOptions,
+): Promise<AgentCoreConfig> {
+  const cwd = options?.cwd ?? process.cwd();
+  const homeDir = options?.homeDir ?? os.homedir();
+  const overrides = options?.overrides;
+
+  // Layer 1: defaults
+  let merged: Record<string, unknown> = { ...DEFAULT_CONFIG };
+
+  // Layer 2: home dir config
+  const homeConfigPath = path.join(homeDir, HOME_CONFIG_DIR, HOME_CONFIG_FILENAME);
+  const homeRaw = readConfigFile(homeConfigPath);
+  if (homeRaw) {
+    log().debug(`Loaded home config from ${homeConfigPath}`);
+    const homeSub = substituteDeep(homeRaw) as Record<string, unknown>;
+    merged = deepMerge(merged, homeSub);
+  }
+
+  // Layer 3: CWD config
+  const cwdConfigPath = path.join(cwd, CWD_CONFIG_FILENAME);
+  const cwdRaw = readConfigFile(cwdConfigPath);
+  if (cwdRaw) {
+    log().debug(`Loaded CWD config from ${cwdConfigPath}`);
+    const cwdSub = substituteDeep(cwdRaw) as Record<string, unknown>;
+    merged = deepMerge(merged, cwdSub);
+  }
+
+  // Layer 4: AGENT_CORE_* env var overrides
+  merged = applyEnvOverrides(merged);
+
+  // Layer 5: runtime overrides
+  if (overrides) {
+    merged = deepMerge(merged, overrides as Record<string, unknown>);
+  }
+
+  // Validate with Zod
+  const parsed = ConfigSchema.safeParse(merged);
+  if (!parsed.success) {
+    const issues = parsed.error.issues
+      .map((i) => `  - ${i.path.join('.')}: ${i.message}`)
+      .join('\n');
+    throw new Error(
+      `Invalid configuration:\n${issues}`,
+    );
+  }
+
+  return parsed.data;
+}
+
+// ============================================================================
+// Singleton management
+// ============================================================================
+
+let _config: AgentCoreConfig | null = null;
+
+/**
+ * Initialize the global config singleton.
+ * Typically called once at application startup.
+ */
+export async function resolveConfig(
+  options?: LoadConfigOptions,
+): Promise<AgentCoreConfig> {
+  _config = await loadConfig(options);
+  return _config;
+}
+
+/**
+ * Get the current config singleton.
+ * @throws Error if resolveConfig() has not been called.
+ */
+export function getConfig(): AgentCoreConfig {
+  if (_config === null) {
+    throw new Error(
+      'Configuration not loaded. Call resolveConfig() first.',
+    );
+  }
+  return _config;
+}
+
+/**
+ * Reset the config singleton (for testing).
+ */
+export function resetConfig(): void {
+  _config = null;
+}

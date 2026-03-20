@@ -9,6 +9,9 @@ dist/
 .env.local
 .env.*.local
 
+# Config files (may contain user-specific settings)
+agent-core.json
+
 # IDE
 .idea/
 .vscode/

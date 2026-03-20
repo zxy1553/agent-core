@@ -1,0 +1,21 @@
+{
+  "provider": "venus",
+  "providers": {
+    "timi": {
+      "apiKey": "{env:TIMI_API_KEY}",
+      "baseURL": "http://api.timiai.woa.com/ai_api_manage/llmproxy",
+      "model": "gpt-5.4-pro"
+    },
+    "venus": {
+      "apiKey": "{env:VENUS_API_KEY}",
+      "baseURL": "http://v2.open.venus.oa.com/llmproxy",
+      "model": "gpt-5.4"
+    }
+  },
+  "tools": {
+    "approval": "auto",
+    "exclude": []
+  },
+  "instructions": "",
+  "logLevel": "info"
+}

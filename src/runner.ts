@@ -59,6 +59,7 @@ import {
 import { truncateOutput, type TruncationOptions } from './tools/truncation';
 import { getLogger } from './logger';
 import { assemblePromptMessages, createPromptContext, discoverProjectInstructions } from './prompt';
+import { getConfig } from './config';
 
 // ============================================================================
 // Constants
@@ -102,8 +103,19 @@ function parseToolArgs(argsStr: string): Record<string, unknown> {
 
 /**
  * Determine whether a tool needs user approval.
+ * Checks config-level approval policy first, then per-tool setting.
  */
 function needsApproval(tool: ToolDefinition): boolean {
+  // Check config-level global approval policy
+  try {
+    const config = getConfig();
+    if (config.tools?.approval === 'always') return true;
+    if (config.tools?.approval === 'never') return false;
+    // 'auto' or undefined: fall through to per-tool setting
+  } catch {
+    // Config not loaded yet -- fall through to per-tool setting
+  }
+
   return tool.requiresApproval === 'always' ||
     tool.requiresApproval === 'auto';
 }
@@ -391,6 +403,19 @@ export async function runAgent(
   ensureClientInitialized();
   const provider: LLMProvider = getProvider();
 
+  // --- Read config for model, instructions, and excluded tools ---
+  let configModel: string | undefined;
+  let configInstructions: string | undefined;
+  let excludedTools: string[] = [];
+  try {
+    const appConfig = getConfig();
+    configModel = appConfig.model;
+    configInstructions = appConfig.instructions;
+    excludedTools = appConfig.tools?.exclude ?? [];
+  } catch {
+    // Config not loaded -- use defaults
+  }
+
   const {
     maxTurns = DEFAULT_RUN_OPTIONS.maxTurns,
     model,
@@ -403,8 +428,15 @@ export async function runAgent(
     truncation,
   } = options || {};
 
-  const effectiveModel = model || agent.model;
-  const llmTools = toLLMTools(agent.tools);
+  // Model priority: runtime > config > agent default
+  const effectiveModel = model || configModel || agent.model;
+
+  // Filter out excluded tools
+  const effectiveTools = excludedTools.length > 0
+    ? agent.tools.filter((t) => !excludedTools.includes(t.name))
+    : agent.tools;
+
+  const llmTools = toLLMTools(effectiveTools);
   const toolCallRecords: ToolCallRecord[] = [];
   let fullText = '';
 
@@ -420,9 +452,9 @@ export async function runAgent(
   // the user message. This follows the Codex multi-section injection model.
   if (session.turnCount === 0) {
     const projectInstructions = await discoverProjectInstructions(process.cwd());
-    const promptCtx = createPromptContext(agent.tools, {
+    const promptCtx = createPromptContext(effectiveTools, {
       projectInstructions: projectInstructions ?? undefined,
-      customInstructions: options?.customInstructions,
+      customInstructions: configInstructions || options?.customInstructions,
     });
     const promptMessages = assemblePromptMessages(agent.instructions, promptCtx);
 

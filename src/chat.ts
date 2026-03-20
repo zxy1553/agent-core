@@ -17,7 +17,7 @@ import {
   getModelDisplayList,
   getActiveModelDisplay,
 } from './client';
-import { resolveConfig, getConfig } from './config';
+import { resolveConfig } from './config';
 import type { AgentCoreConfig } from './config';
 import { createAgent } from './agent';
 import type { Agent } from './agent';

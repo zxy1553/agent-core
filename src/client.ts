@@ -14,6 +14,7 @@ import type { LLMProvider, LLMProviderConfig } from './llm';
 import { createProvider, listProviders } from './llm';
 import type { ClientConfig } from './types';
 import { getLogger } from './logger';
+import type { AgentCoreConfig } from './config';
 
 function log() { return getLogger(); }
 
@@ -364,19 +365,38 @@ export function getProviderConfig(): LLMProviderConfig {
 }
 
 /**
- * Ensure client is initialized, auto-initialize from environment if possible.
+ * Ensure client is initialized, auto-initialize from config or environment.
  *
  * Resolution order:
  *   1. If already initialized, return immediately.
- *   2. Read LLM_PROVIDER env var (default: 'timi').
- *   3. Resolve provider-specific env vars (e.g. TIMI_API_KEY, VENUS_API_KEY).
- *   4. Initialize with the resolved config.
+ *   2. If AgentCoreConfig is provided (from the config system), use its
+ *      provider/providers settings.
+ *   3. Fall back to legacy env var resolution (LLM_PROVIDER, *_API_KEY, etc.).
  *
- * @throws Error if the required API key env var is not set.
+ * @param appConfig - Optional resolved AgentCoreConfig from the config system.
+ * @throws Error if no provider config can be resolved.
  */
-export function ensureClientInitialized(): void {
+export function ensureClientInitialized(appConfig?: AgentCoreConfig): void {
   if (isInitialized) return;
 
+  // --- Try config-based initialization first ---
+  if (appConfig) {
+    const configProvider = appConfig.provider;
+    if (configProvider && appConfig.providers?.[configProvider]) {
+      const providerConf = appConfig.providers[configProvider];
+      if (providerConf?.apiKey) {
+        const clientConf: ClientConfig = {
+          apiKey: providerConf.apiKey,
+          baseURL: providerConf.baseURL || '',
+          model: appConfig.model || providerConf.model,
+        };
+        initializeClient(clientConf, configProvider);
+        return;
+      }
+    }
+  }
+
+  // --- Legacy env var resolution ---
   const providerName = resolveProviderName();
   const config = resolveEnvConfig(providerName);
 
@@ -384,10 +404,9 @@ export function ensureClientInitialized(): void {
     const mapping = PROVIDER_ENV_MAP[providerName];
     const keyEnv = mapping?.apiKeyEnv ?? `${providerName.toUpperCase()}_API_KEY`;
     throw new Error(
-      `[AgentCore] ${keyEnv} environment variable is not set. ` +
-      `Call initializeClient() or set ${keyEnv} in your environment. ` +
-      `Available providers: ${listProviders().join(', ')}. ` +
-      `Set LLM_PROVIDER env var to switch providers.`,
+      `[AgentCore] No provider configuration found. ` +
+      `Set up agent-core.json config file, or set ${keyEnv} in your environment. ` +
+      `Available providers: ${listProviders().join(', ')}.`,
     );
   }
 

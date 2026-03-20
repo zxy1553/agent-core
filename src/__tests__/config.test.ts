@@ -1,0 +1,551 @@
+/**
+ * Configuration System tests -- Feature 7
+ *
+ * TDD Red phase: all tests written before implementation.
+ * Covers AC-3.1 through AC-3.9.
+ */
+import * as path from 'path';
+import * as fs from 'fs';
+import * as os from 'os';
+
+// Module under test -- will be created in green phase
+import {
+  loadConfig,
+  resolveConfig,
+  getConfig,
+  resetConfig,
+  ConfigSchema,
+  type AgentCoreConfig,
+  DEFAULT_CONFIG,
+  substituteEnvVars,
+} from '../config';
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+/** Create a temp directory for isolated config file tests. */
+function makeTmpDir(): string {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'agent-core-config-test-'));
+}
+
+/** Write a JSON config file to a directory. */
+function writeConfig(dir: string, filename: string, content: Record<string, unknown>): void {
+  fs.writeFileSync(path.join(dir, filename), JSON.stringify(content, null, 2), 'utf-8');
+}
+
+/** Clean up a temp directory. */
+function cleanDir(dir: string): void {
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+// ---------------------------------------------------------------------------
+// AC-3.1: loadConfig() with no config file returns valid defaults
+// ---------------------------------------------------------------------------
+describe('AC-3.1: Default config when no files exist', () => {
+  let tmpDir: string;
+
+  beforeEach(() => {
+    tmpDir = makeTmpDir();
+    resetConfig();
+  });
+
+  afterEach(() => {
+    cleanDir(tmpDir);
+    resetConfig();
+  });
+
+  test('loadConfig in empty dir returns valid defaults', async () => {
+    const config = await loadConfig({ cwd: tmpDir, homeDir: tmpDir });
+
+    // Should be a valid config object
+    expect(config).toBeDefined();
+
+    // Default values
+    expect(config.provider).toBeUndefined();
+    expect(config.model).toBeUndefined();
+    expect(config.tools).toBeUndefined();
+    expect(config.instructions).toBeUndefined();
+    expect(config.mcpServers).toBeUndefined();
+    expect(config.context).toBeUndefined();
+
+    // Should pass schema validation
+    const parsed = ConfigSchema.safeParse(config);
+    expect(parsed.success).toBe(true);
+  });
+
+  test('DEFAULT_CONFIG is exported and valid', () => {
+    expect(DEFAULT_CONFIG).toBeDefined();
+    const parsed = ConfigSchema.safeParse(DEFAULT_CONFIG);
+    expect(parsed.success).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// AC-3.2: CWD config discovery and parsing; error handling
+// ---------------------------------------------------------------------------
+describe('AC-3.2: CWD config file parsing', () => {
+  let tmpDir: string;
+
+  beforeEach(() => {
+    tmpDir = makeTmpDir();
+    resetConfig();
+  });
+
+  afterEach(() => {
+    cleanDir(tmpDir);
+    resetConfig();
+  });
+
+  test('valid agent-core.json in CWD is parsed', async () => {
+    writeConfig(tmpDir, 'agent-core.json', {
+      model: 'gpt-5.4',
+      provider: 'venus',
+      tools: { approval: 'always' },
+    });
+
+    const config = await loadConfig({ cwd: tmpDir, homeDir: tmpDir });
+    expect(config.model).toBe('gpt-5.4');
+    expect(config.provider).toBe('venus');
+    expect(config.tools?.approval).toBe('always');
+  });
+
+  test('invalid JSON produces clear error', async () => {
+    // Write malformed JSON
+    fs.writeFileSync(
+      path.join(tmpDir, 'agent-core.json'),
+      '{ "model": "gpt-5.4", INVALID }',
+      'utf-8',
+    );
+
+    await expect(loadConfig({ cwd: tmpDir, homeDir: tmpDir }))
+      .rejects.toThrow(/parse|json|syntax/i);
+  });
+
+  test('unknown field triggers Zod strict error', async () => {
+    writeConfig(tmpDir, 'agent-core.json', {
+      model: 'gpt-5.4',
+      unknownField: 'should fail',
+    });
+
+    await expect(loadConfig({ cwd: tmpDir, homeDir: tmpDir }))
+      .rejects.toThrow(/unrecognized|unknown/i);
+  });
+
+  test('invalid enum value triggers Zod error', async () => {
+    writeConfig(tmpDir, 'agent-core.json', {
+      tools: { approval: 'invalid_value' },
+    });
+
+    await expect(loadConfig({ cwd: tmpDir, homeDir: tmpDir }))
+      .rejects.toThrow();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// AC-3.3: Home dir config merged with CWD config
+// ---------------------------------------------------------------------------
+describe('AC-3.3: Home dir + CWD config merge', () => {
+  let cwdDir: string;
+  let homeDir: string;
+
+  beforeEach(() => {
+    cwdDir = makeTmpDir();
+    homeDir = makeTmpDir();
+    // Home dir uses a subdirectory like ~/.agent-core/
+    fs.mkdirSync(path.join(homeDir, '.agent-core'), { recursive: true });
+    resetConfig();
+  });
+
+  afterEach(() => {
+    cleanDir(cwdDir);
+    cleanDir(homeDir);
+    resetConfig();
+  });
+
+  test('CWD config overrides home dir config', async () => {
+    // Home dir: global defaults
+    writeConfig(path.join(homeDir, '.agent-core'), 'config.json', {
+      provider: 'timi',
+      model: 'gpt-5.4-pro',
+      logLevel: 'info',
+    });
+
+    // CWD: project-level overrides
+    writeConfig(cwdDir, 'agent-core.json', {
+      model: 'claude-opus-4-6',
+    });
+
+    const config = await loadConfig({ cwd: cwdDir, homeDir });
+    // CWD wins for model
+    expect(config.model).toBe('claude-opus-4-6');
+    // Home dir value preserved for non-overlapping fields
+    expect(config.provider).toBe('timi');
+    expect(config.logLevel).toBe('info');
+  });
+
+  test('home dir config alone works when no CWD config', async () => {
+    writeConfig(path.join(homeDir, '.agent-core'), 'config.json', {
+      provider: 'venus',
+      model: 'gpt-5.4',
+    });
+
+    const config = await loadConfig({ cwd: cwdDir, homeDir });
+    expect(config.provider).toBe('venus');
+    expect(config.model).toBe('gpt-5.4');
+  });
+
+  test('nested objects are deep-merged', async () => {
+    writeConfig(path.join(homeDir, '.agent-core'), 'config.json', {
+      tools: { approval: 'auto', exclude: ['shell_exec'] },
+    });
+
+    writeConfig(cwdDir, 'agent-core.json', {
+      tools: { approval: 'always' },
+    });
+
+    const config = await loadConfig({ cwd: cwdDir, homeDir });
+    // CWD overrides approval
+    expect(config.tools?.approval).toBe('always');
+    // Home dir exclude is preserved (deep merge)
+    expect(config.tools?.exclude).toEqual(['shell_exec']);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// AC-3.4: {env:VAR} substitution
+// ---------------------------------------------------------------------------
+describe('AC-3.4: {env:VAR} variable substitution', () => {
+  let tmpDir: string;
+  const TEST_KEY = '__AGENT_CORE_TEST_API_KEY__';
+  const TEST_VALUE = 'sk-test-12345';
+
+  beforeEach(() => {
+    tmpDir = makeTmpDir();
+    process.env[TEST_KEY] = TEST_VALUE;
+    resetConfig();
+  });
+
+  afterEach(() => {
+    delete process.env[TEST_KEY];
+    cleanDir(tmpDir);
+    resetConfig();
+  });
+
+  test('substituteEnvVars replaces {env:VAR} tokens', () => {
+    const input = 'Bearer {env:__AGENT_CORE_TEST_API_KEY__}';
+    expect(substituteEnvVars(input)).toBe(`Bearer ${TEST_VALUE}`);
+  });
+
+  test('unset env var is replaced with empty string', () => {
+    const input = '{env:NONEXISTENT_VAR_12345}';
+    expect(substituteEnvVars(input)).toBe('');
+  });
+
+  test('multiple tokens in one string', () => {
+    process.env['__AGENT_CORE_TEST_B__'] = 'world';
+    const input = '{env:__AGENT_CORE_TEST_API_KEY__}:{env:__AGENT_CORE_TEST_B__}';
+    expect(substituteEnvVars(input)).toBe(`${TEST_VALUE}:world`);
+    delete process.env['__AGENT_CORE_TEST_B__'];
+  });
+
+  test('config file with {env:} tokens are resolved at load time', async () => {
+    writeConfig(tmpDir, 'agent-core.json', {
+      providers: {
+        venus: {
+          apiKey: '{env:__AGENT_CORE_TEST_API_KEY__}',
+          baseURL: 'http://example.com',
+        },
+      },
+    });
+
+    const config = await loadConfig({ cwd: tmpDir, homeDir: tmpDir });
+    expect(config.providers?.venus?.apiKey).toBe(TEST_VALUE);
+  });
+
+  test('string without {env:} tokens is unchanged', () => {
+    expect(substituteEnvVars('no tokens here')).toBe('no tokens here');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// AC-3.5: AGENT_CORE_* env var overrides
+// ---------------------------------------------------------------------------
+describe('AC-3.5: Environment variable overrides', () => {
+  let tmpDir: string;
+
+  beforeEach(() => {
+    tmpDir = makeTmpDir();
+    resetConfig();
+  });
+
+  afterEach(() => {
+    delete process.env.AGENT_CORE_MODEL;
+    delete process.env.AGENT_CORE_PROVIDER;
+    delete process.env.AGENT_CORE_APPROVAL;
+    delete process.env.AGENT_CORE_LOG_LEVEL;
+    cleanDir(tmpDir);
+    resetConfig();
+  });
+
+  test('AGENT_CORE_MODEL overrides config file model', async () => {
+    writeConfig(tmpDir, 'agent-core.json', { model: 'from-config' });
+    process.env.AGENT_CORE_MODEL = 'from-env';
+
+    const config = await loadConfig({ cwd: tmpDir, homeDir: tmpDir });
+    expect(config.model).toBe('from-env');
+  });
+
+  test('AGENT_CORE_PROVIDER overrides config file provider', async () => {
+    writeConfig(tmpDir, 'agent-core.json', { provider: 'timi' });
+    process.env.AGENT_CORE_PROVIDER = 'venus';
+
+    const config = await loadConfig({ cwd: tmpDir, homeDir: tmpDir });
+    expect(config.provider).toBe('venus');
+  });
+
+  test('AGENT_CORE_APPROVAL overrides tools.approval', async () => {
+    writeConfig(tmpDir, 'agent-core.json', { tools: { approval: 'auto' } });
+    process.env.AGENT_CORE_APPROVAL = 'always';
+
+    const config = await loadConfig({ cwd: tmpDir, homeDir: tmpDir });
+    expect(config.tools?.approval).toBe('always');
+  });
+
+  test('AGENT_CORE_LOG_LEVEL overrides logLevel', async () => {
+    writeConfig(tmpDir, 'agent-core.json', { logLevel: 'info' });
+    process.env.AGENT_CORE_LOG_LEVEL = 'debug';
+
+    const config = await loadConfig({ cwd: tmpDir, homeDir: tmpDir });
+    expect(config.logLevel).toBe('debug');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// AC-3.6: Runtime overrides take highest priority
+// ---------------------------------------------------------------------------
+describe('AC-3.6: Runtime overrides', () => {
+  let tmpDir: string;
+
+  beforeEach(() => {
+    tmpDir = makeTmpDir();
+    resetConfig();
+  });
+
+  afterEach(() => {
+    delete process.env.AGENT_CORE_MODEL;
+    cleanDir(tmpDir);
+    resetConfig();
+  });
+
+  test('runtime overrides beat both config file and env var', async () => {
+    writeConfig(tmpDir, 'agent-core.json', { model: 'from-config' });
+    process.env.AGENT_CORE_MODEL = 'from-env';
+
+    const config = await loadConfig({
+      cwd: tmpDir,
+      homeDir: tmpDir,
+      overrides: { model: 'from-runtime' },
+    });
+
+    expect(config.model).toBe('from-runtime');
+  });
+
+  test('runtime overrides deep-merge with loaded config', async () => {
+    writeConfig(tmpDir, 'agent-core.json', {
+      model: 'from-config',
+      tools: { approval: 'auto', exclude: ['shell_exec'] },
+    });
+
+    const config = await loadConfig({
+      cwd: tmpDir,
+      homeDir: tmpDir,
+      overrides: { tools: { approval: 'never' } },
+    });
+
+    expect(config.tools?.approval).toBe('never');
+    expect(config.tools?.exclude).toEqual(['shell_exec']);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// AC-3.7: resolveConfig + getConfig singleton
+// ---------------------------------------------------------------------------
+describe('AC-3.7: resolveConfig and getConfig singleton', () => {
+  let tmpDir: string;
+
+  beforeEach(() => {
+    tmpDir = makeTmpDir();
+    resetConfig();
+  });
+
+  afterEach(() => {
+    cleanDir(tmpDir);
+    resetConfig();
+  });
+
+  test('resolveConfig initializes the singleton', async () => {
+    writeConfig(tmpDir, 'agent-core.json', { model: 'test-model' });
+
+    await resolveConfig({ cwd: tmpDir, homeDir: tmpDir });
+    const config = getConfig();
+
+    expect(config.model).toBe('test-model');
+  });
+
+  test('getConfig throws before resolveConfig is called', () => {
+    expect(() => getConfig()).toThrow(/not loaded|not initialized/i);
+  });
+
+  test('resetConfig clears the singleton', async () => {
+    writeConfig(tmpDir, 'agent-core.json', { model: 'test-model' });
+    await resolveConfig({ cwd: tmpDir, homeDir: tmpDir });
+
+    resetConfig();
+    expect(() => getConfig()).toThrow(/not loaded|not initialized/i);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// AC-3.8: Config used by client (provider resolution)
+// ---------------------------------------------------------------------------
+describe('AC-3.8: Config integration with client', () => {
+  let tmpDir: string;
+
+  beforeEach(() => {
+    tmpDir = makeTmpDir();
+    resetConfig();
+  });
+
+  afterEach(() => {
+    cleanDir(tmpDir);
+    resetConfig();
+  });
+
+  test('loadConfig provides provider settings for client consumption', async () => {
+    const testApiKey = 'test-key-for-client';
+    process.env['__TEST_CLIENT_KEY__'] = testApiKey;
+
+    writeConfig(tmpDir, 'agent-core.json', {
+      provider: 'venus',
+      providers: {
+        venus: {
+          apiKey: '{env:__TEST_CLIENT_KEY__}',
+          baseURL: 'http://localhost:9999',
+          model: 'test-model',
+        },
+      },
+    });
+
+    const config = await loadConfig({ cwd: tmpDir, homeDir: tmpDir });
+
+    expect(config.provider).toBe('venus');
+    expect(config.providers?.venus?.apiKey).toBe(testApiKey);
+    expect(config.providers?.venus?.baseURL).toBe('http://localhost:9999');
+    expect(config.providers?.venus?.model).toBe('test-model');
+
+    delete process.env['__TEST_CLIENT_KEY__'];
+  });
+});
+
+// ---------------------------------------------------------------------------
+// AC-3.9: MCP server schema validation (deferred wiring)
+// ---------------------------------------------------------------------------
+describe('AC-3.9: MCP server config schema', () => {
+  let tmpDir: string;
+
+  beforeEach(() => {
+    tmpDir = makeTmpDir();
+    resetConfig();
+  });
+
+  afterEach(() => {
+    cleanDir(tmpDir);
+    resetConfig();
+  });
+
+  test('valid mcpServers config passes schema', async () => {
+    writeConfig(tmpDir, 'agent-core.json', {
+      mcpServers: {
+        myServer: {
+          command: 'node',
+          args: ['server.js'],
+          env: { PORT: '3000' },
+          timeout: 5000,
+        },
+      },
+    });
+
+    const config = await loadConfig({ cwd: tmpDir, homeDir: tmpDir });
+    expect(config.mcpServers?.myServer?.command).toBe('node');
+    expect(config.mcpServers?.myServer?.args).toEqual(['server.js']);
+  });
+
+  test('invalid mcpServers config fails schema', async () => {
+    writeConfig(tmpDir, 'agent-core.json', {
+      mcpServers: {
+        myServer: {
+          // missing required 'command' field
+          args: ['server.js'],
+        },
+      },
+    });
+
+    await expect(loadConfig({ cwd: tmpDir, homeDir: tmpDir }))
+      .rejects.toThrow();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Full priority chain test
+// ---------------------------------------------------------------------------
+describe('Full priority chain: defaults < home < CWD < env < runtime', () => {
+  let cwdDir: string;
+  let homeDir: string;
+
+  beforeEach(() => {
+    cwdDir = makeTmpDir();
+    homeDir = makeTmpDir();
+    fs.mkdirSync(path.join(homeDir, '.agent-core'), { recursive: true });
+    resetConfig();
+  });
+
+  afterEach(() => {
+    delete process.env.AGENT_CORE_MODEL;
+    cleanDir(cwdDir);
+    cleanDir(homeDir);
+    resetConfig();
+  });
+
+  test('all five layers work in correct priority', async () => {
+    // Layer 2: home dir
+    writeConfig(path.join(homeDir, '.agent-core'), 'config.json', {
+      model: 'from-home',
+      provider: 'timi',
+      logLevel: 'warn',
+    });
+
+    // Layer 3: CWD
+    writeConfig(cwdDir, 'agent-core.json', {
+      model: 'from-cwd',
+      provider: 'venus',
+    });
+
+    // Layer 4: env var
+    process.env.AGENT_CORE_MODEL = 'from-env';
+
+    // Layer 5: runtime override
+    const config = await loadConfig({
+      cwd: cwdDir,
+      homeDir,
+      overrides: { provider: 'from-runtime' },
+    });
+
+    // model: env wins over CWD over home
+    expect(config.model).toBe('from-env');
+    // provider: runtime wins over CWD over home
+    expect(config.provider).toBe('from-runtime');
+    // logLevel: only in home, not overridden
+    expect(config.logLevel).toBe('warn');
+  });
+});

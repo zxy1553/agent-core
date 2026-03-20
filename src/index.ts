@@ -143,3 +143,15 @@ export {
   createPromptContext,
 } from './prompt';
 export type { PromptContext, PromptSection } from './prompt';
+
+// Configuration system
+export {
+  loadConfig,
+  resolveConfig,
+  getConfig,
+  resetConfig,
+  substituteEnvVars,
+  ConfigSchema,
+  DEFAULT_CONFIG,
+} from './config';
+export type { AgentCoreConfig, LoadConfigOptions } from './config';
