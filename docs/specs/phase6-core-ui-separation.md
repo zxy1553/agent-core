@@ -1,5 +1,9 @@
 # Phase 6: Core-UI Separation & CLI
 
+> **SUPERSEDED** by [architecture-monorepo-separation.md](./architecture-monorepo-separation.md)
+> -- this document assumed a single src/ structure. The new architecture doc defines a
+> monorepo package split. Kept here for historical reference.
+
 > Feature IDs: 10 (Event Protocol), 11 (CLI Adapter), 12 (HTTP/SSE Adapter)
 > Priority: P7/P8 | Dependencies: Feature 5 (System Prompt Builder)
 
