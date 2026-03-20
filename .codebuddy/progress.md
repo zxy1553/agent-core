@@ -41,3 +41,12 @@
   - Exported from src/index.ts barrel
   - 24 unit tests in src/__tests__/prompt.test.ts (all passing)
   - TypeScript strict: zero errors, zero lint warnings
+
+[2026-03-20 10:38] Task ID: 15 - Parallel Tool Execution - Status: DONE
+  - Added supportsParallel?: boolean field to ToolDefinition (default: true)
+  - Tagged mutating tools (write_file, edit_file, delete_file, execute_command, apply_patch) with supportsParallel: false
+  - Implemented hybrid parallel/serial execution in runner.ts: Promise.all for parallel-safe batches, serial fallback when any tool is non-parallel-safe
+  - Results always collected in original call order regardless of execution mode
+  - 5 new tests in runner.test.ts: parallel timing, serial fallback, order preservation, single-tool serial, default-to-true behavior
+  - All 309 unit tests passing (16 suites), integration timeout is pre-existing
+  - Design reference: Codex parallel.rs RwLock model
