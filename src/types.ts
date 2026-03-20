@@ -116,6 +116,7 @@ export enum AgentStreamEventType {
   turn_complete = 'turn_complete',
   agent_updated = 'agent_updated',
   plan_update = 'plan_update',
+  status = 'status',
   error = 'error',
   web_search_call = 'web_search_call',
   done = 'done',

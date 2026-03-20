@@ -62,6 +62,7 @@ import { getLogger } from './logger';
 import { assemblePromptMessages, createPromptContext, discoverProjectInstructions } from './prompt';
 import { getConfig, type AgentCoreConfig } from './config';
 import { evaluatePermission, type PermissionRule } from './permissions';
+import { McpConnectionManager } from './mcp';
 
 // ============================================================================
 // Constants
@@ -483,6 +484,7 @@ export async function runAgent(
   const configContextWindow = appConfig?.context?.contextWindow;
   const effectiveContextWindow = runtimeContextWindow ?? configContextWindow ?? registryWindow;
   const compactThreshold = appConfig?.context?.compactThreshold ?? 0.9;
+  const pruneKeepTokens = appConfig?.context?.pruneKeepTokens ?? 40000;
   const autoCompactLimit = Math.floor(effectiveContextWindow * compactThreshold);
 
   log().debug('Context window resolved', {
@@ -492,13 +494,34 @@ export async function runAgent(
     runtimeContextWindow: runtimeContextWindow ?? '(not set)',
     effectiveContextWindow,
     compactThreshold,
+    pruneKeepTokens,
     autoCompactLimit,
   });
 
   // Filter out excluded tools
-  const effectiveTools = excludedTools.length > 0
+  let effectiveTools: ToolDefinition[] = excludedTools.length > 0
     ? agent.tools.filter((t) => !excludedTools.includes(t.name))
-    : agent.tools;
+    : [...agent.tools];
+
+  // --- MCP Tool Discovery (Feature 9) ---
+  // Initialize MCP servers and merge discovered tools with built-in tools.
+  let mcpManager: McpConnectionManager | undefined;
+  if (appConfig?.mcpServers && Object.keys(appConfig.mcpServers).length > 0) {
+    mcpManager = new McpConnectionManager();
+    try {
+      await mcpManager.initialize(appConfig.mcpServers);
+      const mcpTools = mcpManager.listAllTools();
+      if (mcpTools.length > 0) {
+        log().info(`Merged ${mcpTools.length} MCP tool(s) with ${effectiveTools.length} built-in tool(s)`);
+        effectiveTools = [...effectiveTools, ...mcpTools];
+      }
+    } catch (err) {
+      log().error('MCP initialization failed (continuing without MCP tools)', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      // MCP failure is non-fatal -- agent continues with built-in tools only
+    }
+  }
 
   const llmTools = toLLMTools(effectiveTools);
   const toolCallRecords: ToolCallRecord[] = [];
@@ -632,6 +655,40 @@ export async function runAgent(
       // Record usage and turn
       session.recordUsage(turnUsage);
       session.incrementTurn();
+
+      // --- Auto-compact trigger (Feature 6) ---
+      // After each turn, check if estimated tokens exceed the auto-compact limit.
+      // If so, run two-stage compaction: prune first, then LLM summary if needed.
+      const estimatedTokens = session.estimateTokens();
+      if (estimatedTokens > autoCompactLimit) {
+        log().info('Auto-compact triggered', {
+          estimatedTokens,
+          autoCompactLimit,
+          contextWindow: effectiveContextWindow,
+        });
+        try {
+          const compactResult = await session.autoCompact(provider, {
+            contextWindow: effectiveContextWindow,
+            compactThreshold,
+            pruneKeepTokens,
+          });
+          log().info('Auto-compact result', compactResult);
+
+          if (stream) {
+            emitEvent({
+              type: AgentStreamEventType.status,
+              message: compactResult.summarized
+                ? 'Context compacted (pruned + summarized)'
+                : compactResult.pruned
+                  ? 'Context compacted (pruned)'
+                  : 'Context compaction skipped',
+            });
+          }
+        } catch (compactErr) {
+          // Auto-compact failure should never crash the agent loop
+          log().warn('Auto-compact failed', { error: String(compactErr) });
+        }
+      }
 
       // Build the assistant message for session
       const assistantMsg: LLMMessage = {
@@ -806,7 +863,22 @@ export async function runAgent(
 
   // ---------------------------------------------------------------------------
   // Execution with retry (non-streaming) or single attempt (streaming)
+  // MCP shutdown is guaranteed via the outer finally block (AC-5.5).
   // ---------------------------------------------------------------------------
+
+  const shutdownMcp = async () => {
+    if (mcpManager) {
+      try {
+        await mcpManager.shutdown();
+      } catch (err) {
+        log().warn('MCP shutdown error (non-fatal)', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  };
+
+  try {
 
   if (stream) {
     // Streaming mode: single attempt, no retry
@@ -921,6 +993,11 @@ export async function runAgent(
     };
     await hooks?.onRunComplete?.(result);
     return result;
+  }
+
+  } finally {
+    // Ensure MCP connections are always cleaned up (AC-5.5)
+    await shutdownMcp();
   }
 }
 

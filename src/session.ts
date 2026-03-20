@@ -212,8 +212,210 @@ export class ConversationSession {
   }
 
   // -----------------------------------------------------------------------
-  // Compaction
+  // Token estimation
   // -----------------------------------------------------------------------
+
+  /**
+   * Estimate the total tokens in the current message history.
+   * Uses the bytes/4 heuristic (same as Codex).
+   */
+  estimateTokens(): number {
+    let totalBytes = 0;
+    for (const msg of this._messages) {
+      totalBytes += ConversationSession._messageBytes(msg);
+    }
+    return Math.ceil(totalBytes / 4);
+  }
+
+  /** Get byte length of a single message's content. */
+  private static _messageBytes(msg: LLMMessage): number {
+    if (typeof msg.content === 'string') {
+      return Buffer.byteLength(msg.content, 'utf8');
+    }
+    // Array of content parts
+    let bytes = 0;
+    for (const part of msg.content) {
+      if (part.text) {
+        bytes += Buffer.byteLength(part.text, 'utf8');
+      }
+    }
+    return bytes;
+  }
+
+  // -----------------------------------------------------------------------
+  // Prune (Stage 1 -- zero-cost)
+  // -----------------------------------------------------------------------
+
+  /**
+   * Prune old tool outputs to free context space (no LLM call).
+   *
+   * Walks messages in reverse. For the most recent `keepRecentTokens` worth
+   * of messages, tool outputs are kept intact. For older tool messages,
+   * content is replaced with '[pruned]'.
+   *
+   * System messages are never pruned.
+   *
+   * @param keepRecentTokens - Token budget for recent messages to protect (default: 40000)
+   * @returns Object with tokensSaved and messagesPruned counts
+   */
+  prune(keepRecentTokens: number = 40000): { tokensSaved: number; messagesPruned: number } {
+    let recentBudget = 0;
+    let tokensSaved = 0;
+    let messagesPruned = 0;
+
+    // Walk backwards to calculate which messages are "recent" (protected)
+    // We accumulate token counts from the end until we hit the keepRecentTokens budget.
+    const protectedIndices = new Set<number>();
+
+    for (let i = this._messages.length - 1; i >= 0; i--) {
+      const msg = this._messages[i];
+      // System messages are always protected
+      if (msg.role === 'system') {
+        protectedIndices.add(i);
+        continue;
+      }
+      const msgTokens = Math.ceil(ConversationSession._messageBytes(msg) / 4);
+      if (recentBudget < keepRecentTokens) {
+        recentBudget += msgTokens;
+        protectedIndices.add(i);
+      }
+    }
+
+    // Now prune unprotected tool messages
+    for (let i = 0; i < this._messages.length; i++) {
+      if (protectedIndices.has(i)) continue;
+      const msg = this._messages[i];
+      if (msg.role === 'tool' && msg.content !== '[pruned]') {
+        const oldBytes = ConversationSession._messageBytes(msg);
+        const oldTokens = Math.ceil(oldBytes / 4);
+        this._messages[i] = { ...msg, content: '[pruned]' };
+        const newTokens = Math.ceil(Buffer.byteLength('[pruned]', 'utf8') / 4);
+        tokensSaved += oldTokens - newTokens;
+        messagesPruned++;
+      }
+    }
+
+    if (messagesPruned > 0) {
+      log().info('Pruned old tool outputs', { tokensSaved, messagesPruned });
+    }
+
+    return { tokensSaved, messagesPruned };
+  }
+
+  // -----------------------------------------------------------------------
+  // Compaction (Stage 2 -- LLM summarization)
+  // -----------------------------------------------------------------------
+
+  /** Structured summary template per requirements spec. */
+  private static readonly STRUCTURED_SUMMARY_TEMPLATE = `Provide a concise but thorough summary of the conversation so far covering:
+1. Primary Goal: What the user is trying to accomplish
+2. Current Instructions/Preferences: Any rules or constraints stated
+3. Key Discoveries: Important findings about the codebase or environment
+4. Accomplished So Far: What has been done successfully
+5. Relevant Files: File paths and their purposes
+6. Current State: Where we are and what's pending
+7. Errors/Issues: Any problems encountered and their status
+
+Output only the summary, no preamble.`;
+
+  /**
+   * Two-stage auto-compaction: prune first, then LLM summarize if needed.
+   *
+   * @param provider - LLM provider for summarization (Stage 2)
+   * @param options - Compaction configuration
+   * @returns Result indicating what actions were taken
+   */
+  async autoCompact(
+    provider: LLMProvider,
+    options: {
+      contextWindow: number;
+      compactThreshold?: number;
+      pruneKeepTokens?: number;
+      keepRecentCount?: number;
+    },
+  ): Promise<{ pruned: boolean; summarized: boolean; error?: string }> {
+    const {
+      contextWindow,
+      compactThreshold = 0.9,
+      pruneKeepTokens = 40000,
+      keepRecentCount = 4,
+    } = options;
+    const limit = Math.floor(contextWindow * compactThreshold);
+
+    // Stage 1: Prune
+    const pruneResult = this.prune(pruneKeepTokens);
+    const afterPruneTokens = this.estimateTokens();
+
+    log().debug('After prune', {
+      tokensSaved: pruneResult.tokensSaved,
+      messagesPruned: pruneResult.messagesPruned,
+      estimatedTokens: afterPruneTokens,
+      limit,
+    });
+
+    // If prune brought us under the threshold, we're done
+    if (afterPruneTokens <= limit) {
+      return { pruned: true, summarized: false };
+    }
+
+    // Stage 2: LLM-based structured summary
+    log().info('Prune insufficient, starting LLM summarization', {
+      afterPruneTokens,
+      limit,
+    });
+
+    try {
+      // Separate system messages (never compacted) from the rest
+      const systemMessages = this._messages.filter((m) => m.role === 'system');
+      const nonSystemMessages = this._messages.filter((m) => m.role !== 'system');
+
+      if (nonSystemMessages.length <= keepRecentCount) {
+        return { pruned: true, summarized: false };
+      }
+
+      const oldMessages = nonSystemMessages.slice(0, -keepRecentCount);
+      const recentMessages = nonSystemMessages.slice(-keepRecentCount);
+
+      // Build summarization prompt from old messages
+      const conversationText = this._buildCompactPrompt(oldMessages);
+
+      const request: LLMRequest = {
+        model: this._config.model ?? 'gpt-4',
+        instructions: ConversationSession.STRUCTURED_SUMMARY_TEMPLATE,
+        messages: [
+          {
+            role: 'user',
+            content: `Summarize the following conversation history:\n\n${conversationText}`,
+          },
+        ],
+      };
+
+      const response = await provider.complete(request);
+      const summary = response.content;
+
+      // Rebuild messages: system messages + summary + recent messages
+      this._messages = [
+        ...systemMessages,
+        {
+          role: 'system',
+          content: `[Conversation summary]\n${summary}`,
+        },
+        ...recentMessages,
+      ];
+
+      log().info('LLM summarization complete', {
+        oldMessageCount: oldMessages.length,
+        newMessageCount: this._messages.length,
+      });
+
+      return { pruned: true, summarized: true };
+    } catch (err) {
+      // AC-2.7: LLM failure does not crash; prune result is preserved
+      const errorMsg = err instanceof Error ? err.message : String(err);
+      log().warn('LLM summarization failed, keeping pruned state', { error: errorMsg });
+      return { pruned: true, summarized: false, error: errorMsg };
+    }
+  }
 
   /**
    * Compact the conversation history by summarizing older messages.

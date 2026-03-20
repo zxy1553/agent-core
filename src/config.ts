@@ -20,6 +20,7 @@ import * as path from 'path';
 import * as os from 'os';
 import { getLogger } from './logger';
 import { PermissionRuleSchema } from './permissions';
+import { McpServerConfigSchema } from './mcp/types';
 
 function log() { return getLogger(); }
 
@@ -66,13 +67,8 @@ export const ConfigSchema = z.object({
     rules: z.array(PermissionRuleSchema).optional(),
   }).optional(),
 
-  // MCP servers (deferred to Phase 5, schema validated only)
-  mcpServers: z.record(z.string(), z.object({
-    command: z.string(),
-    args: z.array(z.string()).optional(),
-    env: z.record(z.string(), z.string()).optional(),
-    timeout: z.number().optional(),
-  })).optional(),
+  // MCP servers (stdio + streamable HTTP)
+  mcpServers: z.record(z.string(), McpServerConfigSchema).optional(),
 
   // Context management
   context: z.object({
@@ -82,6 +78,8 @@ export const ConfigSchema = z.object({
     contextWindow: z.number().positive().optional(),
     /** Override the model's max output tokens (optional, for future use). */
     maxOutputTokens: z.number().positive().optional(),
+    /** Token budget for recent messages protected from pruning (default: 40000). */
+    pruneKeepTokens: z.number().int().min(0).optional(),
   }).optional(),
 
   // Custom instructions injected into system prompt
