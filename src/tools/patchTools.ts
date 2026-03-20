@@ -22,7 +22,7 @@ import * as path from 'path';
 import { z } from 'zod';
 import { getLogger } from '../logger';
 
-const log = getLogger().child('Tool:Patch');
+function log() { return getLogger().child('Tool:Patch'); }
 
 // ---------------------------------------------------------------------------
 // Patch parser types
@@ -268,11 +268,12 @@ export const applyPatchTool: ToolDefinition = {
     cwd: z.string().describe('Working directory for resolving relative file paths. Defaults to process CWD.').optional(),
   }),
   requiresApproval: 'auto',
+  supportsParallel: false,
   execute: async (args) => {
     const { patch, cwd: cwdArg } = args as { patch: string; cwd?: string };
     const workDir = cwdArg || process.cwd();
 
-    log.info('apply_patch invoked', { workDir, patchLength: patch.length });
+log().info('apply_patch invoked', { workDir, patchLength: patch.length });
 
     try {
       const ops = parsePatch(patch);
@@ -294,7 +295,7 @@ export const applyPatchTool: ToolDefinition = {
             await fs.mkdir(dir, { recursive: true });
             await fs.writeFile(filePath, op.content + '\n', 'utf-8');
             results.push(`A ${op.path}`);
-            log.info(`apply_patch: added ${op.path}`);
+log().info(`apply_patch: added ${op.path}`);
             break;
           }
 
@@ -302,7 +303,7 @@ export const applyPatchTool: ToolDefinition = {
             try {
               await fs.unlink(filePath);
               results.push(`D ${op.path}`);
-              log.info(`apply_patch: deleted ${op.path}`);
+log().info(`apply_patch: deleted ${op.path}`);
             } catch (err) {
               const e = err as NodeJS.ErrnoException;
               if (e.code === 'ENOENT') {
@@ -349,11 +350,11 @@ export const applyPatchTool: ToolDefinition = {
               await fs.writeFile(newPath, newContent, 'utf-8');
               await fs.unlink(filePath);
               results.push(`M ${op.path} -> ${op.moveTo}`);
-              log.info(`apply_patch: moved ${op.path} -> ${op.moveTo}`);
+log().info(`apply_patch: moved ${op.path} -> ${op.moveTo}`);
             } else {
               await fs.writeFile(filePath, newContent, 'utf-8');
               results.push(`M ${op.path}`);
-              log.info(`apply_patch: updated ${op.path}`);
+log().info(`apply_patch: updated ${op.path}`);
             }
             break;
           }
@@ -363,7 +364,7 @@ export const applyPatchTool: ToolDefinition = {
       return `Success. Updated the following files:\n${results.join('\n')}`;
     } catch (err) {
       const msg = (err as Error).message;
-      log.error(`apply_patch failed: ${msg}`);
+log().error(`apply_patch failed: ${msg}`);
       return `Error: ${msg}`;
     }
   },

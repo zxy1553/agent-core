@@ -244,7 +244,16 @@ async function executeStreamTurn(
     { id: string; name: string; arguments: string }
   >();
 
+  let eventCount = 0;
+
   for await (const event of provider.stream(request)) {
+    eventCount++;
+    log().debug(`Stream event #${eventCount}: type=${event.type}`, {
+      hasContentDelta: !!event.contentDelta,
+      hasToolCall: !!event.toolCall,
+      hasToolCallDelta: !!event.toolCallDelta,
+    });
+
     switch (event.type) {
       case 'content_delta':
         if (event.contentDelta) {
@@ -336,6 +345,20 @@ async function executeStreamTurn(
         });
         break;
     }
+  }
+
+  log().debug('Stream turn finished', {
+    eventCount,
+    contentLength: turnContent.length,
+    toolCallCount: turnToolCalls.length,
+    responseId,
+  });
+
+  if (eventCount > 0 && turnContent.length === 0 && turnToolCalls.length === 0) {
+    log().warn('Stream turn received events but produced no content and no tool calls', {
+      eventCount,
+      responseId,
+    });
   }
 
   return { content: turnContent, toolCalls: turnToolCalls, responseId, usage: turnUsage };
@@ -473,7 +496,7 @@ export async function runAgent(
       // --- onBeforeTurn hook ---
       await hooks?.onBeforeTurn?.(turnCtx);
 
-      log().debug(`Turn ${turn + 1}/${maxTurns}${stream ? ' (streaming)' : ''}`);
+      log().info(`Turn ${turn + 1}/${maxTurns}${stream ? ' (streaming)' : ''}`);
       log().debug('LLM request', {
         model: request.model,
         instructions: request.instructions,
@@ -534,39 +557,93 @@ export async function runAgent(
         const toolNames = turnToolCalls.map((tc) => tc.function.name);
         log().info(`${turnToolCalls.length} tool call(s) requested: [${toolNames.join(', ')}]`);
 
-        for (const call of turnToolCalls) {
-          log().info(`  Tool: ${call.function.name}`, {
-            args: call.function.arguments,
-          });
+        // Determine whether all tools in this turn support parallel execution.
+        // Default is true (parallel-safe) when supportsParallel is not explicitly set.
+        const allSupportParallel = turnToolCalls.length > 1 && turnToolCalls.every((call) => {
+          const tool = agent.tools.find((t) => t.name === call.function.name);
+          return tool ? tool.supportsParallel !== false : true;
+        });
 
-          const record = await executeToolCall(
-            agent.tools,
-            call,
-            hooks,
-            turnCtx,
-            truncation,
+        if (allSupportParallel) {
+          // --- Parallel execution path ---
+          log().info(`  Executing ${turnToolCalls.length} tool(s) in parallel`);
+          const startTime = Date.now();
+
+          const records = await Promise.all(
+            turnToolCalls.map((call) => {
+              log().info(`  Tool: ${call.function.name}`, {
+                args: call.function.arguments,
+              });
+              return executeToolCall(agent.tools, call, hooks, turnCtx, truncation);
+            }),
           );
 
-          toolCallRecords.push(record);
+          const elapsed = Date.now() - startTime;
+          log().info(`  Parallel execution completed in ${elapsed}ms`);
 
-          // Add tool result to session
-          session.addMessage({
-            role: 'tool',
-            content: record.result,
-            toolCallId: call.id,
-          });
+          // Collect results in original order
+          for (let i = 0; i < records.length; i++) {
+            const record = records[i];
+            const call = turnToolCalls[i];
+            toolCallRecords.push(record);
 
-          if (stream) {
-            emitEvent({
-              type: AgentStreamEventType.tool_result,
-              message: `Tool ${record.toolName} returned result`,
-              data: { toolName: record.toolName, result: record.result },
+            session.addMessage({
+              role: 'tool',
+              content: record.result,
+              toolCallId: call.id,
+            });
+
+            if (stream) {
+              emitEvent({
+                type: AgentStreamEventType.tool_result,
+                message: `Tool ${record.toolName} returned result`,
+                data: { toolName: record.toolName, result: record.result },
+              });
+            }
+
+            log().info(`  Tool result: ${record.toolName} (${record.result.length} chars)`, {
+              result: record.result.substring(0, 120) + (record.result.length > 120 ? '...' : ''),
             });
           }
+        } else {
+          // --- Serial execution path (original behavior) ---
+          if (turnToolCalls.length > 1) {
+            log().info(`  Executing ${turnToolCalls.length} tool(s) serially (non-parallel-safe tool detected)`);
+          }
 
-          log().info(`  Tool result: ${record.toolName} (${record.result.length} chars)`, {
-            result: record.result.substring(0, 120) + (record.result.length > 120 ? '...' : ''),
-          });
+          for (const call of turnToolCalls) {
+            log().info(`  Tool: ${call.function.name}`, {
+              args: call.function.arguments,
+            });
+
+            const record = await executeToolCall(
+              agent.tools,
+              call,
+              hooks,
+              turnCtx,
+              truncation,
+            );
+
+            toolCallRecords.push(record);
+
+            session.addMessage({
+              role: 'tool',
+              content: record.result,
+              toolCallId: call.id,
+            });
+
+            if (stream) {
+              emitEvent({
+                type: AgentStreamEventType.tool_result,
+                message: `Tool ${record.toolName} returned result`,
+                data: { toolName: record.toolName, result: record.result },
+              });
+            }
+
+            log().info(`  Tool result: ${record.toolName} (${record.result.length} chars)`, {
+              result: record.result.substring(0, 120) + (record.result.length > 120 ? '...' : ''),
+            });
+          }
         }
 
         // Continue the loop
@@ -644,7 +721,7 @@ export async function runAgent(
         return result;
       }
 
-      log().debug('Starting streaming run');
+      log().info('Starting streaming run');
       onProgress?.('Starting streaming agent loop...');
 
       return await executeLoop();

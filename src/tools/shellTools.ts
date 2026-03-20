@@ -7,7 +7,7 @@ import { exec, ExecException } from 'child_process';
 import { z } from 'zod';
 import { getLogger } from '../logger';
 
-const log = getLogger().child('Tool:Shell');
+function log() { return getLogger().child('Tool:Shell'); }
 
 // ============================================================================
 // Constants
@@ -134,16 +134,17 @@ export const executeCommandTool: ToolDefinition = {
     command: z.string().describe('The shell command to execute'),
     cwd: z.string().describe('Working directory for the command. Use empty string for default.').default(''),
   }),
+  supportsParallel: false,
   execute: async (args) => {
     const { command, cwd } = args as { command: string; cwd?: string };
     const workDir = cwd || process.cwd();
     const timeout = DEFAULT_TIMEOUT;
 
-    log.debug(`execute_command command="${command}", cwd="${workDir}"`);
+log().debug(`execute_command command="${command}", cwd="${workDir}"`);
 
     const validationError = validateCommand(command);
     if (validationError) {
-      log.warn(`Security validation failed: ${validationError}`);
+log().warn(`Security validation failed: ${validationError}`);
       return validationError;
     }
 

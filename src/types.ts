@@ -47,6 +47,19 @@ export interface ToolDefinition {
    * Default behavior when omitted: 'never' (execute without asking).
    */
   requiresApproval?: ToolApprovalPolicy;
+
+  /**
+   * Whether this tool can be executed in parallel with other parallel-safe
+   * tools within the same turn.
+   *
+   * When all tool calls in a turn target tools with supportsParallel !== false,
+   * the runner executes them concurrently via Promise.all. If any tool has
+   * supportsParallel === false, the entire batch falls back to serial execution.
+   *
+   * Default: true (safe for read-only tools like read_file, list_dir, grep_search).
+   * Set to false for mutating tools (write_file, execute_command, apply_patch, etc.).
+   */
+  supportsParallel?: boolean;
 }
 
 /**

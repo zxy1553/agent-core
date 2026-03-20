@@ -8,7 +8,7 @@ import * as path from 'path';
 import { z } from 'zod';
 import { getLogger } from '../logger';
 
-const log = getLogger().child('Tool:FileTools');
+function log() { return getLogger().child('Tool:FileTools'); }
 
 // ============================================================================
 // Tool: read_file
@@ -27,7 +27,7 @@ export const readFileTool: ToolDefinition = {
     const { file_path, offset, limit } = args as { file_path: string; offset?: number; limit?: number };
     const startLine = offset || 1;
     const effectiveLimit = limit || 0;
-    log.debug(`read_file file_path="${file_path}", offset=${startLine}, limit=${effectiveLimit || 'all'}`);
+log().debug(`read_file file_path="${file_path}", offset=${startLine}, limit=${effectiveLimit || 'all'}`);
     try {
       if (!path.isAbsolute(file_path)) {
         return 'Error: file_path must be an absolute path';
@@ -75,6 +75,7 @@ export const writeFileTool: ToolDefinition = {
     file_path: z.string().describe('Absolute path to the file to write'),
     content: z.string().describe('Content to write to the file'),
   }),
+  supportsParallel: false,
   execute: async (args) => {
     const { file_path, content } = args as { file_path: string; content: string };
     try {
@@ -118,6 +119,7 @@ export const editFileTool: ToolDefinition = {
     new_string: z.string().describe('The string to replace old_string with'),
     replace_all: z.boolean().describe('Replace all occurrences or just the first one.').default(false),
   }),
+  supportsParallel: false,
   execute: async (args) => {
     const { file_path, old_string, new_string, replace_all } = args as {
       file_path: string; old_string: string; new_string: string; replace_all?: boolean;
@@ -172,9 +174,10 @@ export const deleteFileTool: ToolDefinition = {
     file_path: z.string().describe('Absolute path to the file or empty directory to delete'),
     recursive: z.boolean().describe('Delete non-empty directories recursively.').default(false),
   }),
+  supportsParallel: false,
   execute: async (args) => {
     const { file_path, recursive } = args as { file_path: string; recursive?: boolean };
-    const isRecursive = recursive;
+    const isRecursive = recursive ?? false;
     try {
       if (!path.isAbsolute(file_path)) {
         return 'Error: file_path must be an absolute path';
@@ -188,8 +191,10 @@ export const deleteFileTool: ToolDefinition = {
           if (entries.length > 0) {
             return `Error: Directory is not empty. Set recursive=true to delete non-empty directories: ${file_path}`;
           }
+          await fs.rmdir(file_path);
+        } else {
+          await fs.rm(file_path, { recursive: true });
         }
-        await fs.rm(file_path, { recursive: isRecursive });
         return `Successfully deleted directory: ${file_path}`;
       } else {
         await fs.unlink(file_path);

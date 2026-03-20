@@ -23,7 +23,7 @@ function createMockProvider(overrides?: {
 }): LLMProvider {
   const defaultResponse: LLMResponse = {
     id: 'resp_test_123',
-    model: 'gpt-5.2-codex',
+model: 'gpt-5.4-pro',
     content: 'Test output',
     toolCalls: [],
     finishReason: 'stop',
@@ -73,7 +73,7 @@ describe('runner', () => {
   const mockAgent: Agent = Object.freeze({
     name: 'TestAgent',
     instructions: 'Test instructions',
-    model: 'gpt-5.2-codex',
+model: 'gpt-5.4-pro',
     tools: [],
   });
 
@@ -135,7 +135,7 @@ describe('runner', () => {
       const agentWithTools: Agent = Object.freeze({
         name: 'ToolAgent',
         instructions: 'Use tools',
-        model: 'gpt-5.2-codex',
+model: 'gpt-5.4-pro',
         tools: [{
           name: 'test_tool',
           description: 'A test tool',
@@ -149,7 +149,7 @@ describe('runner', () => {
       (mockProvider.complete as jest.Mock)
         .mockResolvedValueOnce({
           id: 'resp_1',
-          model: 'gpt-5.2-codex',
+model: 'gpt-5.4-pro',
           content: '',
           toolCalls: [{
             id: 'call_1',
@@ -162,7 +162,7 @@ describe('runner', () => {
         })
         .mockResolvedValueOnce({
           id: 'resp_2',
-          model: 'gpt-5.2-codex',
+model: 'gpt-5.4-pro',
           content: 'Final answer',
           toolCalls: [],
           finishReason: 'stop',
@@ -244,6 +244,477 @@ describe('runner', () => {
       });
 
       expect(result.success).toBe(false);
+    });
+
+    it('should emit text_delta events after multi-turn tool calls (HTML file read scenario)', async () => {
+      // This test simulates the exact scenario:
+      // User: "Read my HTML report and tell me how it looks"
+      // Turn 1: LLM returns tool calls (file_exists + read_file)
+      // Turn 2: LLM returns text analysis of the file
+      const fileExistsTool = {
+        name: 'file_exists',
+        description: 'Check if a file exists',
+        parameters: z.object({ file_path: z.string() }),
+        execute: jest.fn().mockResolvedValue(JSON.stringify({ exists: true, type: 'file', size: 19908 })),
+      };
+
+      const readFileTool = {
+        name: 'read_file',
+        description: 'Read file content',
+        parameters: z.object({ file_path: z.string(), offset: z.number().optional(), limit: z.number().optional() }),
+        execute: jest.fn().mockResolvedValue('L1: <!DOCTYPE html>\nL2: <html>\nL3: <body>Report content</body></html>'),
+      };
+
+      const agentWithFileTools: Agent = Object.freeze({
+        name: 'FileAgent',
+        instructions: 'Read files when asked',
+        model: 'gpt-5.4-pro',
+        tools: [fileExistsTool, readFileTool],
+      });
+
+      // Create a provider that:
+      // Turn 1: streams tool calls (file_exists + read_file)
+      // Turn 2: streams text content
+      let streamCallCount = 0;
+      const mockProvider: LLMProvider = {
+        name: 'mock-multistream',
+        complete: jest.fn(),
+        stream: jest.fn().mockImplementation(async function* () {
+          streamCallCount++;
+          if (streamCallCount === 1) {
+            // Turn 1: tool calls
+            yield { type: 'tool_call_done' as const, toolCall: {
+              id: 'call_exists', type: 'function' as const,
+              function: { name: 'file_exists', arguments: '{"file_path":"report.html"}' },
+            }};
+            yield { type: 'tool_call_done' as const, toolCall: {
+              id: 'call_read', type: 'function' as const,
+              function: { name: 'read_file', arguments: '{"file_path":"report.html","offset":1,"limit":400}' },
+            }};
+            yield { type: 'done' as const, responseId: 'resp_turn1', usage: { inputTokens: 50, outputTokens: 20, totalTokens: 70 } };
+          } else {
+            // Turn 2: text content (the analysis)
+            yield { type: 'content_delta' as const, contentDelta: 'Your HTML report ' };
+            yield { type: 'content_delta' as const, contentDelta: 'looks great! ' };
+            yield { type: 'content_delta' as const, contentDelta: 'The structure is clean.' };
+            yield { type: 'content_done' as const };
+            yield { type: 'done' as const, responseId: 'resp_turn2', usage: { inputTokens: 100, outputTokens: 50, totalTokens: 150 } };
+          }
+        }),
+      };
+
+      cleanupClient();
+      registerProvider('mock-multistream', () => mockProvider);
+      initializeClient(
+        { apiKey: 'test-key', baseURL: 'https://test.example.com' },
+        'mock-multistream',
+      );
+
+      const events: any[] = [];
+      const result = await runAgentStream(agentWithFileTools, 'Read my HTML report', {
+        onEvent: (event: any) => events.push(event),
+      });
+
+      // Verify success
+      expect(result.success).toBe(true);
+
+      // Verify text_delta events were emitted (from Turn 2)
+      const textDeltas = events.filter((e: any) => e.type === AgentStreamEventType.text_delta);
+      expect(textDeltas.length).toBe(3);
+      expect(textDeltas[0].content).toBe('Your HTML report ');
+      expect(textDeltas[1].content).toBe('looks great! ');
+      expect(textDeltas[2].content).toBe('The structure is clean.');
+
+      // Verify tool_call events were emitted (from Turn 1)
+      const toolCallEvents = events.filter((e: any) => e.type === AgentStreamEventType.tool_call);
+      expect(toolCallEvents.length).toBe(2);
+      expect(toolCallEvents[0].data.toolName).toBe('file_exists');
+      expect(toolCallEvents[1].data.toolName).toBe('read_file');
+
+      // Verify tool_result events were emitted
+      const toolResultEvents = events.filter((e: any) => e.type === AgentStreamEventType.tool_result);
+      expect(toolResultEvents.length).toBe(2);
+
+      // Verify final output contains the full text
+      expect(result.output).toBe('Your HTML report looks great! The structure is clean.');
+
+      // Verify tool execution happened
+      expect(fileExistsTool.execute).toHaveBeenCalledWith({ file_path: 'report.html' });
+      expect(readFileTool.execute).toHaveBeenCalledWith({
+        file_path: 'report.html', offset: 1, limit: 400,
+      });
+
+      // Verify done event
+      const doneEvents = events.filter((e: any) => e.type === AgentStreamEventType.done);
+      expect(doneEvents.length).toBe(1);
+
+    // Verify lastResponseId is from the final turn
+      expect(result.lastResponseId).toBe('resp_turn2');
+
+      // Verify tool call records
+      expect(result.toolCalls).toHaveLength(2);
+      expect(result.toolCalls[0].toolName).toBe('file_exists');
+      expect(result.toolCalls[1].toolName).toBe('read_file');
+    });
+  });
+
+  // =========================================================================
+  // Parallel Tool Execution (Feature #15)
+  // =========================================================================
+
+  describe('parallel tool execution', () => {
+    it('should execute parallel-safe tools concurrently (faster than serial)', async () => {
+      // Two tools that each take ~100ms, parallel should finish in ~100ms, serial ~200ms
+      const DELAY = 100;
+      const slowToolA = {
+        name: 'slow_read_a',
+        description: 'Slow read A',
+        parameters: z.object({ input: z.string() }),
+        // supportsParallel defaults to true
+        execute: jest.fn().mockImplementation(async () => {
+          await new Promise(r => setTimeout(r, DELAY));
+          return 'result_a';
+        }),
+      };
+      const slowToolB = {
+        name: 'slow_read_b',
+        description: 'Slow read B',
+        parameters: z.object({ input: z.string() }),
+        // supportsParallel defaults to true
+        execute: jest.fn().mockImplementation(async () => {
+          await new Promise(r => setTimeout(r, DELAY));
+          return 'result_b';
+        }),
+      };
+
+      const agentWithParallelTools: Agent = Object.freeze({
+        name: 'ParallelAgent',
+        instructions: 'Use tools',
+        model: 'gpt-5.4-pro',
+        tools: [slowToolA, slowToolB],
+      });
+
+      const mockProvider = createMockProvider();
+      (mockProvider.complete as jest.Mock)
+        .mockResolvedValueOnce({
+          id: 'resp_1',
+          model: 'gpt-5.4-pro',
+          content: '',
+          toolCalls: [
+            { id: 'call_a', type: 'function', function: { name: 'slow_read_a', arguments: '{"input":"a"}' } },
+            { id: 'call_b', type: 'function', function: { name: 'slow_read_b', arguments: '{"input":"b"}' } },
+          ],
+          finishReason: 'tool_calls',
+          usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+          message: { role: 'assistant', content: '' },
+        })
+        .mockResolvedValueOnce({
+          id: 'resp_2',
+          model: 'gpt-5.4-pro',
+          content: 'Done with parallel tools',
+          toolCalls: [],
+          finishReason: 'stop',
+          usage: { inputTokens: 15, outputTokens: 10, totalTokens: 25 },
+          message: { role: 'assistant', content: 'Done with parallel tools' },
+        });
+
+      cleanupClient();
+      registerProvider('mock-parallel', () => mockProvider);
+      initializeClient(
+        { apiKey: 'test-key', baseURL: 'https://test.example.com' },
+        'mock-parallel',
+      );
+
+      const startTime = Date.now();
+      const result = await runAgent(agentWithParallelTools, 'Run both');
+      const elapsed = Date.now() - startTime;
+
+      expect(result.success).toBe(true);
+      expect(result.output).toBe('Done with parallel tools');
+      expect(result.toolCalls).toHaveLength(2);
+      expect(result.toolCalls[0].toolName).toBe('slow_read_a');
+      expect(result.toolCalls[1].toolName).toBe('slow_read_b');
+
+      // Both tools were called
+      expect(slowToolA.execute).toHaveBeenCalledWith({ input: 'a' });
+      expect(slowToolB.execute).toHaveBeenCalledWith({ input: 'b' });
+
+      // Parallel: should be closer to DELAY than 2*DELAY
+      // Use generous margin for CI: just confirm it's less than 2*DELAY + margin
+      expect(elapsed).toBeLessThan(DELAY * 2 + 50);
+    });
+
+    it('should fall back to serial when any tool has supportsParallel=false', async () => {
+      const callOrder: string[] = [];
+
+      const readTool = {
+        name: 'safe_read',
+        description: 'Safe read',
+        parameters: z.object({ input: z.string() }),
+        // supportsParallel defaults to true
+        execute: jest.fn().mockImplementation(async () => {
+          callOrder.push('safe_read');
+          return 'read_result';
+        }),
+      };
+
+      const writeTool = {
+        name: 'unsafe_write',
+        description: 'Unsafe write',
+        parameters: z.object({ input: z.string() }),
+        supportsParallel: false,
+        execute: jest.fn().mockImplementation(async () => {
+          callOrder.push('unsafe_write');
+          return 'write_result';
+        }),
+      };
+
+      const agentWithMixedTools: Agent = Object.freeze({
+        name: 'MixedAgent',
+        instructions: 'Use tools',
+        model: 'gpt-5.4-pro',
+        tools: [readTool, writeTool],
+      });
+
+      const mockProvider = createMockProvider();
+      (mockProvider.complete as jest.Mock)
+        .mockResolvedValueOnce({
+          id: 'resp_1',
+          model: 'gpt-5.4-pro',
+          content: '',
+          toolCalls: [
+            { id: 'call_1', type: 'function', function: { name: 'safe_read', arguments: '{"input":"a"}' } },
+            { id: 'call_2', type: 'function', function: { name: 'unsafe_write', arguments: '{"input":"b"}' } },
+          ],
+          finishReason: 'tool_calls',
+          usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+          message: { role: 'assistant', content: '' },
+        })
+        .mockResolvedValueOnce({
+          id: 'resp_2',
+          model: 'gpt-5.4-pro',
+          content: 'Serial done',
+          toolCalls: [],
+          finishReason: 'stop',
+          usage: { inputTokens: 15, outputTokens: 10, totalTokens: 25 },
+          message: { role: 'assistant', content: 'Serial done' },
+        });
+
+      cleanupClient();
+      registerProvider('mock-serial', () => mockProvider);
+      initializeClient(
+        { apiKey: 'test-key', baseURL: 'https://test.example.com' },
+        'mock-serial',
+      );
+
+      const result = await runAgent(agentWithMixedTools, 'Run both');
+
+      expect(result.success).toBe(true);
+      expect(result.toolCalls).toHaveLength(2);
+      // Verify serial order: safe_read called first, then unsafe_write
+      expect(callOrder).toEqual(['safe_read', 'unsafe_write']);
+    });
+
+    it('should preserve tool result order in session when executing in parallel', async () => {
+      // Tool B finishes faster than Tool A, but results should be in original order
+      const toolA = {
+        name: 'tool_a',
+        description: 'Tool A (slower)',
+        parameters: z.object({ input: z.string() }),
+        execute: jest.fn().mockImplementation(async () => {
+          await new Promise(r => setTimeout(r, 80));
+          return 'result_from_a';
+        }),
+      };
+      const toolB = {
+        name: 'tool_b',
+        description: 'Tool B (faster)',
+        parameters: z.object({ input: z.string() }),
+        execute: jest.fn().mockImplementation(async () => {
+          await new Promise(r => setTimeout(r, 10));
+          return 'result_from_b';
+        }),
+      };
+
+      const agent2: Agent = Object.freeze({
+        name: 'OrderAgent',
+        instructions: 'Use tools',
+        model: 'gpt-5.4-pro',
+        tools: [toolA, toolB],
+      });
+
+      let streamCallCount = 0;
+      const mockProvider: LLMProvider = {
+        name: 'mock-order',
+        complete: jest.fn(),
+        stream: jest.fn().mockImplementation(async function* () {
+          streamCallCount++;
+          if (streamCallCount === 1) {
+            yield { type: 'tool_call_done' as const, toolCall: {
+              id: 'call_a', type: 'function' as const,
+              function: { name: 'tool_a', arguments: '{"input":"x"}' },
+            }};
+            yield { type: 'tool_call_done' as const, toolCall: {
+              id: 'call_b', type: 'function' as const,
+              function: { name: 'tool_b', arguments: '{"input":"y"}' },
+            }};
+            yield { type: 'done' as const, responseId: 'resp_1', usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 } };
+          } else {
+            yield { type: 'content_delta' as const, contentDelta: 'Final output' };
+            yield { type: 'content_done' as const };
+            yield { type: 'done' as const, responseId: 'resp_2', usage: { inputTokens: 20, outputTokens: 10, totalTokens: 30 } };
+          }
+        }),
+      };
+
+      cleanupClient();
+      registerProvider('mock-order', () => mockProvider);
+      initializeClient(
+        { apiKey: 'test-key', baseURL: 'https://test.example.com' },
+        'mock-order',
+      );
+
+      const events: any[] = [];
+      const result = await runAgentStream(agent2, 'Run tools', {
+        onEvent: (event: any) => events.push(event),
+      });
+
+      expect(result.success).toBe(true);
+      expect(result.toolCalls).toHaveLength(2);
+
+      // Results must be in original call order (A before B) even though B finishes first
+      expect(result.toolCalls[0].toolName).toBe('tool_a');
+      expect(result.toolCalls[0].result).toBe('result_from_a');
+      expect(result.toolCalls[1].toolName).toBe('tool_b');
+      expect(result.toolCalls[1].result).toBe('result_from_b');
+
+      // tool_result events should also be in order
+      const toolResultEvents = events.filter((e: any) => e.type === AgentStreamEventType.tool_result);
+      expect(toolResultEvents).toHaveLength(2);
+      expect(toolResultEvents[0].data.toolName).toBe('tool_a');
+      expect(toolResultEvents[1].data.toolName).toBe('tool_b');
+    });
+
+    it('should use serial execution for a single tool call (no parallel needed)', async () => {
+      const singleTool = {
+        name: 'single_tool',
+        description: 'Single tool',
+        parameters: z.object({ input: z.string() }),
+        execute: jest.fn().mockResolvedValue('single_result'),
+      };
+
+      const agentSingle: Agent = Object.freeze({
+        name: 'SingleAgent',
+        instructions: 'Use tools',
+        model: 'gpt-5.4-pro',
+        tools: [singleTool],
+      });
+
+      const mockProvider = createMockProvider();
+      (mockProvider.complete as jest.Mock)
+        .mockResolvedValueOnce({
+          id: 'resp_1',
+          model: 'gpt-5.4-pro',
+          content: '',
+          toolCalls: [
+            { id: 'call_1', type: 'function', function: { name: 'single_tool', arguments: '{"input":"x"}' } },
+          ],
+          finishReason: 'tool_calls',
+          usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+          message: { role: 'assistant', content: '' },
+        })
+        .mockResolvedValueOnce({
+          id: 'resp_2',
+          model: 'gpt-5.4-pro',
+          content: 'Single done',
+          toolCalls: [],
+          finishReason: 'stop',
+          usage: { inputTokens: 15, outputTokens: 10, totalTokens: 25 },
+          message: { role: 'assistant', content: 'Single done' },
+        });
+
+      cleanupClient();
+      registerProvider('mock-single', () => mockProvider);
+      initializeClient(
+        { apiKey: 'test-key', baseURL: 'https://test.example.com' },
+        'mock-single',
+      );
+
+      const result = await runAgent(agentSingle, 'Do one thing');
+
+      expect(result.success).toBe(true);
+      expect(result.toolCalls).toHaveLength(1);
+      expect(result.toolCalls[0].toolName).toBe('single_tool');
+      expect(singleTool.execute).toHaveBeenCalledTimes(1);
+    });
+
+    it('should default supportsParallel to true for tools without the field', async () => {
+      // Both tools omit supportsParallel -- should be treated as parallel-safe
+      const toolNoField1 = {
+        name: 'no_field_1',
+        description: 'No field 1',
+        parameters: z.object({ input: z.string() }),
+        execute: jest.fn().mockImplementation(async () => {
+          await new Promise(r => setTimeout(r, 50));
+          return 'nf1';
+        }),
+      };
+      const toolNoField2 = {
+        name: 'no_field_2',
+        description: 'No field 2',
+        parameters: z.object({ input: z.string() }),
+        execute: jest.fn().mockImplementation(async () => {
+          await new Promise(r => setTimeout(r, 50));
+          return 'nf2';
+        }),
+      };
+
+      const agentDefault: Agent = Object.freeze({
+        name: 'DefaultAgent',
+        instructions: 'Use tools',
+        model: 'gpt-5.4-pro',
+        tools: [toolNoField1, toolNoField2],
+      });
+
+      const mockProvider = createMockProvider();
+      (mockProvider.complete as jest.Mock)
+        .mockResolvedValueOnce({
+          id: 'resp_1',
+          model: 'gpt-5.4-pro',
+          content: '',
+          toolCalls: [
+            { id: 'call_1', type: 'function', function: { name: 'no_field_1', arguments: '{"input":"a"}' } },
+            { id: 'call_2', type: 'function', function: { name: 'no_field_2', arguments: '{"input":"b"}' } },
+          ],
+          finishReason: 'tool_calls',
+          usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+          message: { role: 'assistant', content: '' },
+        })
+        .mockResolvedValueOnce({
+          id: 'resp_2',
+          model: 'gpt-5.4-pro',
+          content: 'Default done',
+          toolCalls: [],
+          finishReason: 'stop',
+          usage: { inputTokens: 15, outputTokens: 10, totalTokens: 25 },
+          message: { role: 'assistant', content: 'Default done' },
+        });
+
+      cleanupClient();
+      registerProvider('mock-default', () => mockProvider);
+      initializeClient(
+        { apiKey: 'test-key', baseURL: 'https://test.example.com' },
+        'mock-default',
+      );
+
+      const startTime = Date.now();
+      const result = await runAgent(agentDefault, 'Run defaults');
+      const elapsed = Date.now() - startTime;
+
+      expect(result.success).toBe(true);
+      expect(result.toolCalls).toHaveLength(2);
+      // Should execute in parallel (both 50ms each), total < 150ms
+      expect(elapsed).toBeLessThan(150);
     });
   });
 });
