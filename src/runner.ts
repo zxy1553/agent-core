@@ -61,6 +61,7 @@ import { truncateOutput, type TruncationOptions } from './tools/truncation';
 import { getLogger } from './logger';
 import { assemblePromptMessages, createPromptContext, discoverProjectInstructions } from './prompt';
 import { getConfig, type AgentCoreConfig } from './config';
+import { evaluatePermission, type PermissionRule } from './permissions';
 
 // ============================================================================
 // Constants
@@ -105,8 +106,9 @@ function parseToolArgs(argsStr: string): Record<string, unknown> {
 /**
  * Determine whether a tool needs user approval.
  * Checks config-level approval policy first, then per-tool setting.
+ * This is the fallback when no permission rule matches.
  */
-function needsApproval(tool: ToolDefinition): boolean {
+function needsApprovalFallback(tool: ToolDefinition): boolean {
   // Check config-level global approval policy
   try {
     const config = getConfig();
@@ -119,6 +121,18 @@ function needsApproval(tool: ToolDefinition): boolean {
 
   return tool.requiresApproval === 'always' ||
     tool.requiresApproval === 'auto';
+}
+
+/**
+ * Get permission rules from config, if available.
+ */
+function getPermissionRules(): PermissionRule[] | undefined {
+  try {
+    const config = getConfig();
+    return config.tools?.rules;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -147,8 +161,26 @@ async function executeToolCall(
 
   const args = parseToolArgs(call.function.arguments);
 
-  // --- Tool approval check ---
-  if (needsApproval(tool)) {
+  // --- Permission rule evaluation (Feature 13) ---
+  const rules = getPermissionRules();
+  const permissionDecision = evaluatePermission(tool.name, args, rules);
+
+  if (permissionDecision === 'deny') {
+    log().info(`Tool call denied by policy: ${tool.name}`);
+    return {
+      toolName: tool.name,
+      args,
+      result: `Tool call denied by policy: ${tool.name}`,
+      timestamp,
+      approvalStatus: 'denied',
+    };
+  }
+
+  if (permissionDecision === 'allow') {
+    // Skip approval -- rule explicitly allows this call.
+    log().debug(`Tool call auto-allowed by policy: ${tool.name}`);
+  } else if (permissionDecision === 'ask' || needsApprovalFallback(tool)) {
+    // Either a rule says 'ask', or no rule matched and the fallback says approval needed.
     if (hooks?.onToolApproval) {
       const approvalReq: ToolApprovalRequest = {
         toolName: tool.name,
@@ -214,12 +246,16 @@ async function executeToolCall(
     result = truncated.content;
   }
 
+  // Determine approval status for the record
+  const wasApprovalRequired = permissionDecision === 'ask' ||
+    (permissionDecision === null && needsApprovalFallback(tool));
+
   return {
     toolName: tool.name,
     args,
     result,
     timestamp,
-    approvalStatus: needsApproval(tool) ? 'approved' : 'not_required',
+    approvalStatus: wasApprovalRequired ? 'approved' : 'not_required',
   };
 }
 
@@ -479,7 +515,7 @@ export async function runAgent(
   // (environment, tools, project instructions, user instructions) before
   // the user message. This follows the Codex multi-section injection model.
   if (session.turnCount === 0) {
-    const projectDocMaxBytes = config.projectDocMaxBytes;
+    const projectDocMaxBytes = appConfig?.projectDocMaxBytes;
     const projectInstructions = await discoverProjectInstructions(
       process.cwd(),
       projectDocMaxBytes,

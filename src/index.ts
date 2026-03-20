@@ -169,6 +169,14 @@ export {
 } from './config';
 export type { AgentCoreConfig, ModelConfig, LoadConfigOptions } from './config';
 
+// Permission system
+export {
+  evaluatePermission,
+  matchesRule,
+  PermissionRuleSchema,
+} from './permissions';
+export type { PermissionRule, PermissionDecision } from './permissions';
+
 // Models.dev external model metadata
 export {
   initModelsDev,

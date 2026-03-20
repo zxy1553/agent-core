@@ -35,7 +35,15 @@
   },
   "tools": {
     "approval": "auto",
-    "exclude": []
+    "exclude": [],
+    "rules": [
+      { "toolName": "execute_command", "commandPrefix": "git ", "decision": "allow" },
+      { "toolName": "execute_command", "commandPrefix": ["npm test", "npm run lint"], "decision": "allow" },
+      { "toolName": "execute_command", "commandPrefix": "rm ", "decision": "deny" },
+      { "toolName": "read_file", "decision": "allow" },
+      { "toolName": "write_file", "decision": "ask" },
+      { "toolName": "*", "decision": "ask" }
+    ]
   },
   "context": {
     "contextWindow": 200000,

@@ -19,6 +19,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { getLogger } from './logger';
+import { PermissionRuleSchema } from './permissions';
 
 function log() { return getLogger(); }
 
@@ -62,6 +63,7 @@ export const ConfigSchema = z.object({
   tools: z.object({
     approval: z.enum(['always', 'auto', 'never']).optional(),
     exclude: z.array(z.string()).optional(),
+    rules: z.array(PermissionRuleSchema).optional(),
   }).optional(),
 
   // MCP servers (deferred to Phase 5, schema validated only)
