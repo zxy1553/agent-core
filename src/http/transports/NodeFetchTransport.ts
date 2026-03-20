@@ -87,11 +87,15 @@ export class NodeFetchTransport implements HttpTransport {
     // Check for error status
     const errorCode = classifyStatus(response.status);
     if (errorCode) {
+      // Read body as text first, then attempt JSON parse.
+      // This avoids consuming the body stream twice (json() + text()),
+      // which causes "Body has already been read" on some runtimes.
       let body: unknown;
+      const rawText = await response.text();
       try {
-        body = await response.json();
+        body = JSON.parse(rawText);
       } catch {
-        body = await response.text();
+        body = rawText;
       }
       throw new HttpError(
         `HTTP ${response.status}: ${response.statusText}`,
@@ -103,10 +107,15 @@ export class NodeFetchTransport implements HttpTransport {
 
     // Parse successful response as JSON
     let data: T;
+    const rawText = await response.text();
     try {
-      data = (await response.json()) as T;
+      data = JSON.parse(rawText) as T;
     } catch {
-      throw new HttpError('Failed to parse response JSON', 'PARSE_ERROR', response.status);
+      throw new HttpError(
+        `Failed to parse response JSON: ${rawText.substring(0, 200)}`,
+        'PARSE_ERROR',
+        response.status,
+      );
     }
 
     return {
@@ -148,11 +157,13 @@ export class NodeFetchTransport implements HttpTransport {
     // Check for error status
     const errorCode = classifyStatus(response.status);
     if (errorCode) {
+      // Read body as text first, then attempt JSON parse (same fix as request()).
       let body: unknown;
+      const rawText = await response.text();
       try {
-        body = await response.json();
+        body = JSON.parse(rawText);
       } catch {
-        body = await response.text();
+        body = rawText;
       }
       throw new HttpError(
         `HTTP ${response.status}: ${response.statusText}`,

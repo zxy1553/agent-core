@@ -58,7 +58,7 @@ describe('agent', () => {
 
       expect(agent.name).toBe('TestAgent');
       expect(agent.instructions).toBe('You are a test agent');
-      expect(agent.model).toBe('gpt-5.2-codex'); // DEFAULT_MODEL
+expect(agent.model).toBe('gpt-5.4-pro'); // DEFAULT_MODEL
       expect(agent.tools).toEqual([]);
     });
 

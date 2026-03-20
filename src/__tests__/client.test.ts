@@ -73,7 +73,7 @@ describe('client', () => {
 
   describe('constants', () => {
     it('should have correct DEFAULT_MODEL', () => {
-      expect(DEFAULT_MODEL).toBe('gpt-5.2-codex');
+expect(DEFAULT_MODEL).toBe('gpt-5.4-pro');
     });
 
     it('should have correct API_TIMEOUT', () => {
