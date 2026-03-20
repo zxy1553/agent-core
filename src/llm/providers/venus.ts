@@ -111,7 +111,7 @@ export class VenusProvider implements LLMProvider {
   async complete(request: LLMRequest): Promise<LLMResponse> {
     const wireRequest = this.buildRequest(request, false);
     const response = await this.httpClient.post<Record<string, unknown>>(
-      '/v1/chat/completions',
+      '/chat/completions',
       wireRequest,
       { signal: request.signal },
     );
@@ -126,7 +126,7 @@ export class VenusProvider implements LLMProvider {
   async *stream(request: LLMRequest): AsyncIterable<LLMStreamEvent> {
     const wireRequest = this.buildRequest(request, true);
     const sseStream = await this.httpClient.postStream(
-      '/v1/chat/completions',
+      '/chat/completions',
       wireRequest,
       { signal: request.signal },
     );

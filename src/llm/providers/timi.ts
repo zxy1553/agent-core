@@ -33,6 +33,9 @@ import {
   extractContentFromOutput,
   normalizeToolCalls,
 } from '../normalizer';
+import { getLogger } from '../../logger';
+
+function log() { return getLogger().child('TIMI'); }
 
 // ---------------------------------------------------------------------------
 // TIMI wire format types (Responses API style)
@@ -129,9 +132,16 @@ export class TIMIProvider implements LLMProvider {
       name: string;
       arguments: string;
     }>();
+    // Shared mutable state for parseSSEEvent so it can track cross-event
+    // concerns (deduplication, whether deltas were already emitted, etc.).
+    const streamState = {
+      emittedToolCallIds: new Set<string>(),
+      hasEmittedContentDelta: false,
+      emittedDone: false,
+    };
 
     for await (const sseEvent of sseStream) {
-      const events = this.parseSSEEvent(sseEvent, toolCallAccumulator);
+      const events = this.parseSSEEvent(sseEvent, toolCallAccumulator, streamState);
 
       for (const event of events) {
         // Capture metadata for the final 'done' event
@@ -143,13 +153,33 @@ export class TIMIProvider implements LLMProvider {
       }
     }
 
-    // Always emit a final 'done' event
-    yield {
-      type: 'done',
-      finishReason,
-      usage,
-      responseId,
-    };
+    // Flush any remaining accumulated tool calls that didn't receive a "done" event
+    for (const [, acc] of toolCallAccumulator) {
+      if (acc.name) {
+        yield {
+          type: 'tool_call_done' as const,
+          toolCall: {
+            id: acc.id || `call_${Date.now()}`,
+            type: 'function' as const,
+            function: {
+              name: acc.name,
+              arguments: acc.arguments,
+            },
+          },
+        };
+      }
+    }
+    toolCallAccumulator.clear();
+
+    // Emit a final 'done' event only if response.completed didn't already emit one.
+    if (!streamState.emittedDone) {
+      yield {
+        type: 'done',
+        finishReason,
+        usage,
+        responseId,
+      };
+    }
   }
 
   // -----------------------------------------------------------------------
@@ -317,6 +347,11 @@ export class TIMIProvider implements LLMProvider {
   private parseSSEEvent(
     sseEvent: SSEEvent,
     toolCallAccumulator: Map<number, { id: string; name: string; arguments: string }>,
+    state: {
+      emittedToolCallIds: Set<string>;
+      hasEmittedContentDelta: boolean;
+      emittedDone: boolean;
+    },
   ): LLMStreamEvent[] {
     const events: LLMStreamEvent[] = [];
 
@@ -335,6 +370,7 @@ export class TIMIProvider implements LLMProvider {
       case 'response.output_text.delta': {
         const delta = String((data as { delta?: string }).delta ?? '');
         if (delta) {
+          state.hasEmittedContentDelta = true;
           events.push({ type: 'content_delta', contentDelta: delta });
         }
         break;
@@ -362,19 +398,32 @@ export class TIMIProvider implements LLMProvider {
       }
 
       // --- Function calls ---
+
+      // output_item.added carries the function name + call_id for tool calls.
+      // It fires *before* any argument deltas, so we seed the accumulator here.
+      case 'response.output_item.added': {
+        const item = data.item as Record<string, unknown> | undefined;
+        if (item && item.type === 'function_call') {
+          const index = Number(data.output_index ?? 0);
+          const callId = String(item.call_id ?? item.id ?? '');
+          const name = String(item.name ?? '');
+          toolCallAccumulator.set(index, { id: callId, name, arguments: '' });
+        }
+        break;
+      }
+
       case 'response.function_call_arguments.delta': {
         const index = Number(data.output_index ?? data.item_index ?? 0);
         const delta = String((data as { delta?: string }).delta ?? '');
-        const callId = String(data.call_id ?? data.item_id ?? '');
-        const name = String(data.name ?? '');
 
-        // Update accumulator
+        // The accumulator should already exist from output_item.added.
+        // If not (e.g. event ordering varies), create a fallback entry.
         if (!toolCallAccumulator.has(index)) {
+          const callId = String(data.call_id ?? data.item_id ?? '');
+          const name = String(data.name ?? '');
           toolCallAccumulator.set(index, { id: callId, name, arguments: '' });
         }
         const acc = toolCallAccumulator.get(index)!;
-        if (callId && !acc.id) acc.id = callId;
-        if (name && !acc.name) acc.name = name;
         acc.arguments += delta;
 
         events.push({
@@ -406,6 +455,8 @@ export class TIMIProvider implements LLMProvider {
               },
             },
           });
+          // Track this ID to avoid duplicates from response.completed
+          if (acc.id) state.emittedToolCallIds.add(acc.id);
           toolCallAccumulator.delete(index);
         }
         break;
@@ -426,6 +477,50 @@ export class TIMIProvider implements LLMProvider {
         const status = String(response.status ?? '');
         const usage = normalizeUsage(response.usage as Record<string, unknown>);
         const finishReason = normalizeFinishReason(status);
+
+        // Some TIMI responses include full output in the completed event
+        // without sending any prior output_text.delta events.  Extract
+        // text content + tool calls so they are not silently lost.
+        // IMPORTANT: Only emit content/tool calls that were NOT already
+        // delivered via the incremental delta event flow to avoid
+        // duplicate output.
+        if (response.output && Array.isArray(response.output)) {
+          const { content: outputContent, toolCalls: outputToolCalls } =
+            extractContentFromOutput(response.output as unknown[]);
+
+          log().debug('response.completed output extraction', {
+            hasOutput: true,
+            outputItemCount: (response.output as unknown[]).length,
+            extractedContentLength: outputContent.length,
+            extractedToolCallCount: outputToolCalls.length,
+            hasEmittedContentDelta: state.hasEmittedContentDelta,
+            willEmitContent: !!(outputContent && !state.hasEmittedContentDelta),
+            outputTypes: (response.output as unknown[]).map(
+              (item: unknown) => (item as Record<string, unknown>)?.type ?? 'unknown',
+            ),
+          });
+
+          if (outputContent && !state.hasEmittedContentDelta) {
+            events.push({ type: 'content_delta', contentDelta: outputContent });
+            events.push({ type: 'content_done' });
+          }
+
+          for (const tc of outputToolCalls) {
+            // Only emit if not already emitted via the delta flow
+            if (!state.emittedToolCallIds.has(tc.id)) {
+              events.push({ type: 'tool_call_done', toolCall: tc });
+            }
+          }
+        } else {
+          log().debug('response.completed without output array', {
+            hasOutput: !!response.output,
+            isArray: Array.isArray(response.output),
+            hasEmittedContentDelta: state.hasEmittedContentDelta,
+            responseKeys: Object.keys(response),
+          });
+        }
+
+        state.emittedDone = true;
 
         events.push({
           type: 'done',

@@ -34,9 +34,20 @@ export {
   isClientInitialized,
   cleanupClient,
   ensureClientInitialized,
+  switchProvider,
+  getAvailableProviders,
+  getProviderEnvConfig,
+  getAllProviderEnvConfigs,
+  getProviderStatus,
+  getActiveProviderName,
+  formatModelDisplay,
+  getActiveModelDisplay,
+  getModelDisplayList,
   DEFAULT_MODEL,
+  DEFAULT_PROVIDER,
   API_TIMEOUT,
 } from './client';
+export type { ProviderEnvMapping, ModelDisplayEntry } from './client';
 
 // Agent creation
 export type { Agent } from './agent';
