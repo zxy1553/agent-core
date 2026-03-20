@@ -43,5 +43,6 @@
     "maxOutputTokens": 16384
   },
   "instructions": "",
+  "projectDocMaxBytes": 32768,
   "logLevel": "info"
 }

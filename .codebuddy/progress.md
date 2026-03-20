@@ -87,3 +87,15 @@
   - Registered in tools/index.ts (allTools) and exported from index.ts barrel
   - 25 unit tests in planTool.test.ts (all passing), 24 prompt tests (all passing)
   - Design reference: Codex plan_tool.rs PlanHandler + system prompt Planning section
+
+[2026-03-20 21:53] Task ID: 14 - Project-Level Instructions (Max Bytes Budget) - Status: DONE
+  - Enhanced discoverProjectInstructions() with optional maxBytes parameter (default: 32768 = 32 KiB)
+  - Budget-based truncation: all AGENTS.md files share a single total byte budget
+  - Files read in root-to-CWD order, consuming budget sequentially
+  - Oversize files truncated at budget boundary with warning log
+  - maxBytes=0 disables project doc loading entirely
+  - Added projectDocMaxBytes to ConfigSchema in config.ts (optional, integer >= 0)
+  - Integrated in runner.ts: reads projectDocMaxBytes from config and passes to discoverProjectInstructions()
+  - Exported PROJECT_DOC_MAX_BYTES constant from index.ts
+  - 6 new tests + 24 existing tests = 30 total prompt tests (all passing)
+  - Design reference: Codex project_doc.rs read_project_docs() budget system

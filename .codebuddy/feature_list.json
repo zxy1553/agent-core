@@ -134,10 +134,10 @@
     "title": "Project-Level Instructions",
     "description": "Discover and apply project-specific instructions (AGENTS.md) by walking from CWD to repo root. Content injected into system prompt via XML tags.",
     "dependencies": [5],
-    "passes": false,
+    "passes": true,
     "priority": 5,
     "phase": "Phase 1: System Prompt Builder",
-    "requirements_doc": null
+    "requirements_doc": "docs/specs/14.md"
   },
   {
     "id": 15,
