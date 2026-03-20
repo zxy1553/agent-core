@@ -99,3 +99,16 @@
   - Exported PROJECT_DOC_MAX_BYTES constant from index.ts
   - 6 new tests + 24 existing tests = 30 total prompt tests (all passing)
   - Design reference: Codex project_doc.rs read_project_docs() budget system
+
+[2026-03-21 01:30] Task ID: 13 - Tool Permission System - Status: DONE
+  - Created src/permissions.ts: PermissionRule type, Zod schema, evaluatePermission(), matchesRule()
+  - Rule-based permission system with first-match-wins evaluation
+  - Three decisions: allow (skip approval), deny (block + error to LLM), ask (trigger approval hook)
+  - Wildcard toolName ("*") matches any tool
+  - commandPrefix matching for execute_command (string or string[] for OR matching)
+  - Updated config.ts: added rules array to tools schema (z.array(PermissionRuleSchema))
+  - Updated runner.ts: replaced needsApproval() with rule-aware flow (evaluatePermission -> fallback)
+  - Updated agent-core.example.json with rules configuration example
+  - Exported from index.ts barrel
+  - 35 unit tests in permissions.test.ts (all passing)
+  - Design reference: Codex prefix_rule pattern + Gemini CLI PolicyEngine toolName/commandPrefix

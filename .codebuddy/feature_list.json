@@ -124,10 +124,10 @@
     "title": "Tool Permission System",
     "description": "Configurable permission rules: per-tool requiresApproval (existing) + config-driven rules with toolName/commandPrefix matching. Hybrid of Codex simple policy + Gemini configurable rules.",
     "dependencies": [7],
-    "passes": false,
+    "passes": true,
     "priority": 6,
     "phase": "Phase 3: Configuration System",
-    "requirements_doc": null
+    "requirements_doc": "docs/specs/13.md"
   },
   {
     "id": 14,
