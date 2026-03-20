@@ -20,6 +20,10 @@
  */
 
 import type { LLMMessage, LLMUsage, LLMProvider, LLMRequest } from './llm';
+import * as fs from 'fs';
+import * as path from 'path';
+import * as os from 'os';
+import { getLogger } from './logger';
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -72,6 +76,31 @@ export interface SessionSnapshot {
 }
 
 // ---------------------------------------------------------------------------
+// Session list item (returned by listSessions)
+// ---------------------------------------------------------------------------
+
+export interface SessionListItem {
+  id: string;
+  model?: string;
+  messageCount: number;
+  turnCount: number;
+  updatedAt: number;
+  createdAt: number;
+  filePath: string;
+}
+
+// ---------------------------------------------------------------------------
+// Persistence snapshot (extends SessionSnapshot with updatedAt)
+// ---------------------------------------------------------------------------
+
+interface PersistedSnapshot extends SessionSnapshot {
+  updatedAt: number;
+}
+
+/** Lazy logger accessor for session module. */
+function log() { return getLogger().child('Session'); }
+
+// ---------------------------------------------------------------------------
 // ConversationSession
 // ---------------------------------------------------------------------------
 
@@ -88,6 +117,7 @@ export class ConversationSession {
   private _turnCount = 0;
   private _config: SessionConfig;
   private _metadata: Record<string, unknown> = {};
+  private _cachedSnapshotJson: string | null = null;
 
   constructor(config?: SessionConfig) {
     this.id = `session_${Date.now()}_${++sessionIdCounter}`;
@@ -338,6 +368,149 @@ export class ConversationSession {
       },
       metadata: { ...this._metadata },
     };
+  }
+
+  // -----------------------------------------------------------------------
+  // Disk Persistence (Feature #8)
+  // -----------------------------------------------------------------------
+
+  /** Default directory for session files: ~/.agent-core/sessions/ */
+  static getSessionsDir(): string {
+    return path.join(os.homedir(), '.agent-core', 'sessions');
+  }
+
+  /**
+   * Save the session to a JSON file on disk.
+   *
+   * Uses a cache to skip writing when content hasn't changed.
+   * Creates the target directory if it doesn't exist.
+   * Gracefully degrades on ENOSPC (logs warning, returns empty string).
+   *
+   * @param dir - Directory to write to (default: ~/.agent-core/sessions/)
+   * @returns The file path written, or '' if skipped/failed.
+   */
+  async saveToDisk(dir?: string): Promise<string> {
+    // Don't write empty sessions
+    if (this._messages.length === 0) {
+      return '';
+    }
+
+    const targetDir = dir || ConversationSession.getSessionsDir();
+    const filePath = path.join(targetDir, `${this.id}.json`);
+
+    // Build the snapshot and use it for cache comparison.
+    // The cache key is the snapshot WITHOUT updatedAt, so that
+    // repeated saves of unchanged content are correctly deduplicated.
+    const snapshot = this.serialize();
+    const cacheKey = JSON.stringify(snapshot);
+
+    // Cache check: skip write if content is identical
+    if (this._cachedSnapshotJson === cacheKey) {
+      return filePath;
+    }
+
+    // Add updatedAt for the persisted file
+    const persisted: PersistedSnapshot = {
+      ...snapshot,
+      updatedAt: Date.now(),
+    };
+    const json = JSON.stringify(persisted, null, 2);
+
+    try {
+      // Ensure directory exists
+      fs.mkdirSync(targetDir, { recursive: true });
+      fs.writeFileSync(filePath, json, 'utf8');
+      this._cachedSnapshotJson = cacheKey;
+      return filePath;
+    } catch (error) {
+      // ENOSPC: graceful degradation -- log warning, don't throw
+      if (
+        error instanceof Error &&
+        'code' in error &&
+        (error as NodeJS.ErrnoException).code === 'ENOSPC'
+      ) {
+        log().warn('Session persistence disabled: no space left on device');
+        return '';
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Load a session from a JSON file on disk.
+   *
+   * @param sessionId - The session ID (used as filename without .json)
+   * @param dir - Directory to read from (default: ~/.agent-core/sessions/)
+   * @returns The restored ConversationSession
+   * @throws If file not found or JSON is corrupted
+   */
+  static async loadFromDisk(
+    sessionId: string,
+    dir?: string,
+  ): Promise<ConversationSession> {
+    const targetDir = dir || ConversationSession.getSessionsDir();
+    const filePath = path.join(targetDir, `${sessionId}.json`);
+
+    if (!fs.existsSync(filePath)) {
+      throw new Error(
+        `Session "${sessionId}" not found at ${filePath}. ` +
+        `Use listSessions() to see available sessions.`,
+      );
+    }
+
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const snapshot = JSON.parse(raw) as SessionSnapshot;
+    const session = ConversationSession.resume(snapshot);
+
+    // Prime the cache so immediate saveToDisk won't rewrite
+    session._cachedSnapshotJson = null; // Will be set on next save
+
+    return session;
+  }
+
+  /**
+   * List all saved sessions, sorted by updatedAt descending (most recent first).
+   *
+   * @param dir - Directory to scan (default: ~/.agent-core/sessions/)
+   * @returns Array of SessionListItem
+   */
+  static async listSessions(dir?: string): Promise<SessionListItem[]> {
+    const targetDir = dir || ConversationSession.getSessionsDir();
+
+    if (!fs.existsSync(targetDir)) {
+      return [];
+    }
+
+    const files = fs.readdirSync(targetDir).filter((f) => f.endsWith('.json'));
+    const items: SessionListItem[] = [];
+
+    for (const file of files) {
+      try {
+        const filePath = path.join(targetDir, file);
+        const raw = fs.readFileSync(filePath, 'utf8');
+        const data = JSON.parse(raw) as PersistedSnapshot;
+
+        // Validate minimum required fields
+        if (!data.id || !data.version) continue;
+
+        items.push({
+          id: data.id,
+          model: data.config?.model,
+          messageCount: data.messages?.length ?? 0,
+          turnCount: data.turnCount ?? 0,
+          updatedAt: data.updatedAt ?? data.createdAt ?? 0,
+          createdAt: data.createdAt ?? 0,
+          filePath,
+        });
+      } catch {
+        // Skip malformed files silently
+        continue;
+      }
+    }
+
+    // Sort by updatedAt descending (most recent first)
+    items.sort((a, b) => b.updatedAt - a.updatedAt);
+    return items;
   }
 
   /** Restore a session from a snapshot. */

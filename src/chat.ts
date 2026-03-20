@@ -7,19 +7,18 @@
  * Usage:
  *   npm run chat
  */
-import * as dotenv from 'dotenv';
 import * as readline from 'readline';
 import {
   ensureClientInitialized,
-  getActiveProviderName,
   getProviderConfig,
-  getProviderStatus,
   getAvailableProviders,
   switchProvider,
   switchModel,
   getModelDisplayList,
   getActiveModelDisplay,
 } from './client';
+import { resolveConfig, getConfig } from './config';
+import type { AgentCoreConfig } from './config';
 import { createAgent } from './agent';
 import type { Agent } from './agent';
 import { runAgent } from './runner';
@@ -29,14 +28,12 @@ import { searchTools } from './tools/searchTools';
 import { patchTools } from './tools/patchTools';
 import type { RunOptions, AgentStreamEvent } from './types';
 import { AgentStreamEventType } from './types';
+import { ConversationSession } from './session';
 import { configureLogger, getLogger } from './logger';
-
-// Load environment variables FIRST -- before anything that might read process.env
-dotenv.config();
 
 // Configure logger as early as possible -- console silent, file output active.
 // This MUST run before any module calls getLogger(), so we do it at the top
-// level right after dotenv.config().
+// level. Log level can be overridden by config later.
 configureLogger({
   level: (process.env.LOG_LEVEL as 'debug' | 'info' | 'warn' | 'error') || 'info',
   consoleLevel: 'silent',
@@ -60,6 +57,16 @@ function printModelList(): void {
     const marker = m.active ? ' *' : '';
     const status = m.configured ? '' : ' [not configured]';
     console.log(`    ${i + 1}) ${m.display}${marker}${status}`);
+  });
+}
+
+/**
+ * Create a new ConversationSession for the current model.
+ */
+function buildSession(): ConversationSession {
+  const config = getProviderConfig();
+  return new ConversationSession({
+    model: config.model,
   });
 }
 
@@ -93,16 +100,55 @@ Working directory: ${process.cwd()}`,
 }
 
 async function main(): Promise<void> {
-  // Auto-initialize from env vars (LLM_PROVIDER, *_API_KEY, *_BASE_URL, *_MODEL)
+  // Load config system (replaces dotenv)
+  let appConfig: AgentCoreConfig;
   try {
-    ensureClientInitialized();
+    appConfig = await resolveConfig();
+    log().info('Configuration loaded', {
+      provider: appConfig.provider,
+      model: appConfig.model,
+      logLevel: appConfig.logLevel,
+    });
+
+    // Re-configure logger if config specifies a log level
+    if (appConfig.logLevel) {
+      configureLogger({
+        level: appConfig.logLevel,
+        consoleLevel: 'silent',
+      });
+    }
+  } catch (err) {
+    log().error('Failed to load configuration', { error: String(err) });
+    console.error('Configuration error:', err instanceof Error ? err.message : String(err));
+    console.log('');
+    console.log('Hint: create agent-core.json in your project directory.');
+    console.log('See docs/specs/phase3-configuration.md for the schema.');
+    process.exit(1);
+  }
+
+  // Auto-initialize from config (with env var fallback)
+  try {
+    ensureClientInitialized(appConfig);
   } catch (err) {
     log().error('Failed to initialize LLM provider', { error: String(err) });
     console.error(err instanceof Error ? err.message : String(err));
     console.log('');
-    console.log('Hint: set LLM_PROVIDER and the matching API key env var in .env');
+    console.log('Hint: set up provider config in agent-core.json or set API key env vars.');
     console.log(`  Available providers: ${getAvailableProviders().join(', ')}`);
     process.exit(1);
+  }
+
+  // --- Parse CLI flags: --resume <id> / --resume-last ---
+  const cliArgs = process.argv.slice(2);
+  let resumeSessionId: string | undefined;
+  let resumeLast = false;
+  for (let i = 0; i < cliArgs.length; i++) {
+    if (cliArgs[i] === '--resume' && cliArgs[i + 1]) {
+      resumeSessionId = cliArgs[i + 1];
+      i++;
+    } else if (cliArgs[i] === '--resume-last') {
+      resumeLast = true;
+    }
   }
 
   console.log('========================================');
@@ -114,10 +160,39 @@ async function main(): Promise<void> {
   console.log('');
 
   let agent = buildAgent();
+  let session: ConversationSession;
+
+  // --- Resume session from disk if requested ---
+  if (resumeSessionId) {
+    try {
+      session = await ConversationSession.loadFromDisk(resumeSessionId);
+      console.log(`  [Resumed session: ${session.id} (${session.messageCount} messages, ${session.turnCount} turns)]`);
+    } catch (err) {
+      console.error(`  Failed to resume session "${resumeSessionId}": ${err instanceof Error ? err.message : String(err)}`);
+      console.log('  Starting a new session instead.');
+      session = buildSession();
+    }
+  } else if (resumeLast) {
+    try {
+      const sessions = await ConversationSession.listSessions();
+      if (sessions.length > 0) {
+        session = await ConversationSession.loadFromDisk(sessions[0].id);
+        console.log(`  [Resumed last session: ${session.id} (${session.messageCount} messages, ${session.turnCount} turns)]`);
+      } else {
+        console.log('  No saved sessions found. Starting new.');
+        session = buildSession();
+      }
+    } catch (err) {
+      console.error(`  Failed to resume last session: ${err instanceof Error ? err.message : String(err)}`);
+      session = buildSession();
+    }
+  } else {
+    session = buildSession();
+  }
 
   console.log(`Agent created with ${allTools.length} tools.`);
   console.log('Type your message. "exit" to quit. "reset" to start new conversation.');
-  console.log('Commands: /model  /switch');
+  console.log('Commands: /model  /switch  /sessions');
   console.log('----------------------------------------\n');
 
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -130,6 +205,17 @@ async function main(): Promise<void> {
       if (!trimmed) { ask(); return; }
 
       if (trimmed.toLowerCase() === 'exit' || trimmed.toLowerCase() === 'quit') {
+        // Auto-save before exit
+        if (session.messageCount > 0) {
+          try {
+            const saved = await session.saveToDisk();
+            if (saved) {
+              console.log(`  [Session saved: ${session.id}]`);
+            }
+          } catch (err) {
+            log().warn('Failed to save session on exit', { error: String(err) });
+          }
+        }
         console.log('Goodbye!');
         rl.close();
         process.exit(0);
@@ -137,6 +223,7 @@ async function main(): Promise<void> {
 
       if (trimmed.toLowerCase() === 'reset') {
         lastResponseId = undefined;
+        session = buildSession();
         console.log('[Conversation reset]\n');
         ask();
         return;
@@ -147,6 +234,28 @@ async function main(): Promise<void> {
         console.log(`  Current: ${getActiveModelDisplay()}`);
         console.log('');
         printModelList();
+        console.log('');
+        ask();
+        return;
+      }
+
+      // -- /sessions: list saved sessions
+      if (trimmed.toLowerCase() === '/sessions') {
+        try {
+          const sessions = await ConversationSession.listSessions();
+          if (sessions.length === 0) {
+            console.log('  No saved sessions.');
+          } else {
+            console.log(`  Saved sessions (${sessions.length}):`);
+            for (const s of sessions.slice(0, 20)) {
+              const date = new Date(s.updatedAt).toLocaleString();
+              const current = s.id === session.id ? ' (current)' : '';
+              console.log(`    ${s.id}  ${s.model || 'unknown'}  ${s.messageCount} msgs  ${date}${current}`);
+            }
+          }
+        } catch (err) {
+          console.error(`  Failed to list sessions: ${err instanceof Error ? err.message : String(err)}`);
+        }
         console.log('');
         ask();
         return;
@@ -189,7 +298,6 @@ async function main(): Promise<void> {
               agent = buildAgent();
               lastResponseId = undefined;
               console.log(`  [Switched to ${getActiveModelDisplay()}]`);
-              console.log('  [Conversation reset]');
               console.log('');
             } catch (err) {
               console.error(`  Failed to switch: ${err instanceof Error ? err.message : String(err)}`);
@@ -214,8 +322,7 @@ async function main(): Promise<void> {
             switchModel(selected.provider, selected.model);
             agent = buildAgent();
             lastResponseId = undefined;
-            console.log(`  [Switched to ${getActiveModelDisplay()}]`);
-            console.log('  [Conversation reset]\n');
+            console.log(`  [Switched to ${getActiveModelDisplay()}]\n`);
           } catch (err) {
             console.error(`  Failed to switch: ${err instanceof Error ? err.message : String(err)}`);
             console.log('');
@@ -230,8 +337,7 @@ async function main(): Promise<void> {
           switchProvider(target);
           agent = buildAgent();
           lastResponseId = undefined;
-          console.log(`  [Switched to ${getActiveModelDisplay()}]`);
-          console.log('  [Conversation reset]\n');
+          console.log(`  [Switched to ${getActiveModelDisplay()}]\n`);
         } catch (err) {
           console.error(`  Failed to switch: ${err instanceof Error ? err.message : String(err)}`);
           console.log('');
@@ -281,6 +387,7 @@ async function main(): Promise<void> {
           maxTurns: 15,
           previousResponseId: lastResponseId,
           stream: true,
+          session,
           onEvent,
         };
 
@@ -305,6 +412,13 @@ async function main(): Promise<void> {
             });
           }
           if (result.lastResponseId) lastResponseId = result.lastResponseId;
+
+          // Auto-save session to disk after each successful turn
+          try {
+            await session.saveToDisk();
+          } catch (err) {
+            log().warn('Failed to auto-save session', { error: String(err) });
+          }
         } else {
           console.error(`\nError: ${result.error?.message || 'Unknown error'}`);
         }
