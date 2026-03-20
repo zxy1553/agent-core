@@ -11,7 +11,7 @@
 import type { FinishReason, LLMUsage, LLMToolCall } from './types';
 import { getLogger } from '../logger';
 
-const log = getLogger().child('LLM:Normalizer');
+function log() { return getLogger().child('LLM:Normalizer'); }
 
 // ---------------------------------------------------------------------------
 // Null / undefined cleaning
@@ -104,7 +104,7 @@ export function normalizeFinishReason(raw: string | null | undefined): FinishRea
   }
 
   // Anything else: treat as stop to prevent loops
-  log.warn(`Unknown finish_reason "${raw}", treating as "stop"`);
+log().warn(`Unknown finish_reason "${raw}", treating as "stop"`);
   return 'stop';
 }
 

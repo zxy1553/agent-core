@@ -4,7 +4,7 @@ import http, { IncomingMessage, ServerResponse, Server } from 'http';
 import { URL } from 'url';
 import { getLogger } from '../logger';
 
-const log = getLogger().child('HTTPAdapter');
+function log() { return getLogger().child('HTTPAdapter'); }
 
 /**
  * HTTP Adapter - REST API interface
@@ -151,7 +151,7 @@ export class HTTPAdapter extends BaseAdapter {
 
   private log(message: string): void {
     if (this.options.enableLogging) {
-      log.info(message);
+log().info(message);
     }
   }
 

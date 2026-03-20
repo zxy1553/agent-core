@@ -11,7 +11,7 @@ import * as path from 'path';
 import { z } from 'zod';
 import { getLogger } from '../logger';
 
-const log = getLogger().child('Tool:Search');
+function log() { return getLogger().child('Tool:Search'); }
 
 // ---------------------------------------------------------------------------
 // Shared helpers
@@ -148,7 +148,7 @@ export const grepSearchTool: ToolDefinition = {
     };
 
     const searchDir = dir_path || process.cwd();
-    log.debug(`grep_search pattern="${pattern}" dir="${searchDir}" include="${include || '*'}" case=${case_sensitive}`);
+log().debug(`grep_search pattern="${pattern}" dir="${searchDir}" include="${include || '*'}" case=${case_sensitive}`);
 
     try {
       if (dir_path && !path.isAbsolute(dir_path)) {
@@ -279,7 +279,7 @@ export const searchFilesTool: ToolDefinition = {
     };
 
     const searchDir = dir_path || process.cwd();
-    log.debug(`search_files pattern="${pattern}" dir="${searchDir}" case=${case_sensitive}`);
+log().debug(`search_files pattern="${pattern}" dir="${searchDir}" case=${case_sensitive}`);
 
     try {
       if (dir_path && !path.isAbsolute(dir_path)) {

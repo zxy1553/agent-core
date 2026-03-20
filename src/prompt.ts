@@ -25,7 +25,7 @@ import type { ToolDefinition } from './types';
 import { zodToJsonSchema } from './types';
 import { getLogger } from './logger';
 
-const log = getLogger().child('Prompt');
+function log() { return getLogger().child('Prompt'); }
 
 // ============================================================================
 // Types
@@ -192,7 +192,7 @@ export async function discoverProjectInstructions(
             parts.push(content);
           }
         } catch (err) {
-          log.warn(`Failed to read ${candidate}`, { error: String(err) });
+log().warn(`Failed to read ${candidate}`, { error: String(err) });
         }
       }
     }
@@ -200,7 +200,7 @@ export async function discoverProjectInstructions(
     if (parts.length === 0) return null;
     return parts.join('\n\n');
   } catch (err) {
-    log.error('Error discovering project instructions', { error: String(err) });
+log().error('Error discovering project instructions', { error: String(err) });
     return null;
   }
 }

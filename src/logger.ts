@@ -29,8 +29,10 @@ export interface LogEntry {
 }
 
 export interface LoggerOptions {
-  /** Minimum level to output. Default: 'info' */
+  /** Minimum level to output (applies to file; also applies to console unless consoleLevel is set). Default: 'info' */
   level?: LogLevel;
+  /** Minimum level for console output. Default: same as level */
+  consoleLevel?: LogLevel;
   /** Write JSON logs to file. Default: true in non-test env */
   fileOutput?: boolean;
   /** Directory for log files. Default: 'logs' relative to project root */
@@ -61,11 +63,43 @@ const LEVEL_COLORS: Record<string, string> = {
 const RESET = '\x1b[0m';
 
 // ---------------------------------------------------------------------------
+// Timezone Helpers
+// ---------------------------------------------------------------------------
+
+/**
+ * Return an ISO-8601-style timestamp string in local time (UTC+8 for Asia/Shanghai).
+ * Example: "2026-03-19T22:29:21.989+08:00"
+ */
+function localISOString(date: Date = new Date()): string {
+  const offset = -date.getTimezoneOffset(); // minutes east of UTC
+  const sign = offset >= 0 ? '+' : '-';
+  const absOff = Math.abs(offset);
+  const hh = String(Math.floor(absOff / 60)).padStart(2, '0');
+  const mm = String(absOff % 60).padStart(2, '0');
+
+  const pad = (n: number, len = 2) => String(n).padStart(len, '0');
+  return (
+    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
+    `T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}` +
+    `.${pad(date.getMilliseconds(), 3)}${sign}${hh}:${mm}`
+  );
+}
+
+/**
+ * Return local date string "YYYY-MM-DD" for log file naming.
+ */
+function localDateString(date: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+// ---------------------------------------------------------------------------
 // Logger Implementation
 // ---------------------------------------------------------------------------
 
 export class Logger {
   private level: LogLevel;
+  private consoleLevel: LogLevel;
   private namespace: string;
   private fileOutput: boolean;
   private logDir: string;
@@ -76,6 +110,7 @@ export class Logger {
   constructor(namespace: string = 'AgentCore', options: LoggerOptions = {}) {
     this.namespace = namespace;
     this.level = options.level ?? (process.env.LOG_LEVEL as LogLevel) ?? 'info';
+    this.consoleLevel = options.consoleLevel ?? (process.env.CONSOLE_LOG_LEVEL as LogLevel) ?? this.level;
     this.fileOutput = options.fileOutput ?? (process.env.NODE_ENV !== 'test');
     this.logDir = options.logDir ?? path.resolve(process.cwd(), 'logs');
     this.color = options.color ?? true;
@@ -110,6 +145,7 @@ export class Logger {
   child(subNamespace: string): Logger {
     const child = new Logger(`${this.namespace}:${subNamespace}`, {
       level: this.level,
+      consoleLevel: this.consoleLevel,
       fileOutput: this.fileOutput,
       logDir: this.logDir,
       color: this.color,
@@ -140,12 +176,16 @@ export class Logger {
   // -- Private --------------------------------------------------------------
 
   private _log(level: LogLevel, message: string, data?: Record<string, unknown>): void {
-    if (LEVEL_PRIORITY[level] < LEVEL_PRIORITY[this.level]) {
+    const levelPriority = LEVEL_PRIORITY[level];
+    const shouldConsole = levelPriority >= LEVEL_PRIORITY[this.consoleLevel];
+    const shouldFile = this.fileOutput && levelPriority >= LEVEL_PRIORITY[this.level];
+
+    if (!shouldConsole && !shouldFile) {
       return;
     }
 
     const entry: LogEntry = {
-      timestamp: new Date().toISOString(),
+      timestamp: localISOString(),
       level,
       namespace: this.namespace,
       message,
@@ -153,11 +193,13 @@ export class Logger {
       ...(data ? { data } : {}),
     };
 
-    // Console output
-    this._writeConsole(entry);
+    // Console output (respects consoleLevel)
+    if (shouldConsole) {
+      this._writeConsole(entry);
+    }
 
-    // File output
-    if (this.fileOutput) {
+    // File output (respects level)
+    if (shouldFile) {
       this._writeFile(entry);
     }
   }
@@ -208,7 +250,7 @@ export class Logger {
 
   private _openFileStream(): void {
     try {
-      const date = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
+      const date = localDateString();
       const logFile = path.join(this.logDir, `agent-core-${date}.jsonl`);
       this.fileStream = fs.createWriteStream(logFile, { flags: 'a' });
       this.fileStream.on('error', () => {

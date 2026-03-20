@@ -3,7 +3,7 @@ import type { Agent } from '../agent';
 import * as readline from 'readline';
 import { getLogger } from '../logger';
 
-const log = getLogger().child('CLIAdapter');
+function log() { return getLogger().child('CLIAdapter'); }
 
 /**
  * CLI Adapter - Interactive command-line interface
@@ -73,7 +73,7 @@ export class CLIAdapter extends BaseAdapter {
       } catch (error) {
         const err = error instanceof Error ? error : new Error(String(error));
         this.emitEvent({ type: 'error', timestamp: new Date(), error: err });
-        log.error('Request error', { error: err.message });
+log().error('Request error', { error: err.message });
       }
 
       return this.repl();
@@ -82,7 +82,7 @@ export class CLIAdapter extends BaseAdapter {
 
   private log(message: string): void {
     if (this.options.enableLogging) {
-      log.info(message);
+log().info(message);
     }
   }
 
