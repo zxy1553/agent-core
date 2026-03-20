@@ -50,3 +50,15 @@
   - 5 new tests in runner.test.ts: parallel timing, serial fallback, order preservation, single-tool serial, default-to-true behavior
   - All 309 unit tests passing (16 suites), integration timeout is pre-existing
   - Design reference: Codex parallel.rs RwLock model
+
+[2026-03-20 20:40] Task ID: 8 - Session Persistence - Status: DONE
+  - Added saveToDisk(), loadFromDisk(), listSessions(), getSessionsDir() to ConversationSession
+  - JSON file persistence at ~/.agent-core/sessions/<id>.json
+  - Write cache optimization: skips disk write when snapshot unchanged (Gemini-CLI pattern)
+  - ENOSPC graceful degradation: logs warning, continues without persistence
+  - Auto-save in chat.ts after each successful runAgent call
+  - Save on exit (exit/quit command)
+  - CLI flags: --resume <id>, --resume-last
+  - /sessions slash command to list saved sessions
+  - 16 unit tests in session-persistence.test.ts (all passing)
+  - Design reference: Gemini-CLI ChatRecordingService JSON overwrite + cache model

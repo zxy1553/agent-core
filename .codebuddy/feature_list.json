@@ -74,7 +74,7 @@
     "title": "Session Persistence",
     "description": "JSON file persistence for sessions at ~/.agent-core/sessions/<id>.json. Save, load, list, resume conversations across restarts.",
     "dependencies": [],
-    "passes": false,
+    "passes": true,
     "priority": 5,
     "phase": "Phase 4: Session Persistence",
     "requirements_doc": "docs/specs/phase4-session-persistence.md"
