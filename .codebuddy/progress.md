@@ -376,3 +376,30 @@
   - Created docs/specs/47.md requirements document
   - 49 unit tests in modes.test.ts (all passing), 150 relevant tests passing, 0 lint errors
   - Reference: Codex CollaborationMode + plan.md/execute.md, Gemini CLI plan.toml + ApprovalMode
+
+[2026-03-22 21:25] Task ID: 12 - HTTP/SSE Adapter Upgrade - Status: DONE
+  - Complete rewrite of src/adapters/http.ts: CoreEvent-driven HTTP server with SSE streaming
+  - CoreEventEmitter integration: adapter owns emitter, subscribes for SSE broadcast
+  - GET /events: SSE stream with CoreEventEnvelope as JSON data lines
+  - POST /message: accepts user message, returns requestId, runs agent in background
+  - POST /approval: resolves pending tool approval via promise pattern
+  - POST /interrupt: aborts current run via AbortController
+  - GET /session and POST /session/new: session info and reset
+  - Last-Event-ID reconnection: circular event buffer (default 256)
+  - Multiple SSE clients: Set-based tracking, broadcast to all, disconnect cleanup
+  - CORS headers on all responses, OPTIONS preflight handling
+  - No external framework dependency -- Node.js built-in http module only
+  - 18 unit tests in http-adapter.test.ts (all passing), 0 lint errors
+
+[2026-03-22 21:35] Task ID: 44 - Headless / Non-Interactive Mode - Status: DONE
+  - New module: src/headless.ts -- pure-logic headless runner (no process.exit, fully testable)
+  - parseHeadlessArgs(): CLI flag parser for --prompt/-p, --output-format/-o, --model/-m, --yolo/-y
+  - runHeadless(): executes single prompt with auto-approval, returns structured HeadlessResult
+  - Three output formats: text (plain response), json (structured with usage/toolCalls), stream-json (JSONL events)
+  - Auto-approval: all tools auto-approved in headless mode (hooks.onToolApproval always returns approved)
+  - Exit codes: 0 = success, 1 = agent error
+  - Stdin piping support: combinePromptAndStdin() and readStdin() utilities
+  - CoreEventEmitter integration for stream-json format event broadcasting
+  - Usage tracking integration via session.getUsageSummary()
+  - 28 unit tests in headless.test.ts (all passing), 1066 total tests, 0 lint errors
+  - Reference: Gemini CLI nonInteractiveCli.ts + headless.md, Codex `codex exec PROMPT`
