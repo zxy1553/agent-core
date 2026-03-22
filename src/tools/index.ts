@@ -60,6 +60,22 @@ export {
 } from './multiEditTool';
 export type { EditOperation } from './multiEditTool';
 
+// Web fetch tools
+export {
+  webFetchTool,
+  webFetchTools,
+  fetchUrlContent,
+  validateUrl,
+  normalizeGitHubUrl,
+  convertHtmlToMarkdown,
+  extractTextFromHtml,
+  MAX_RESPONSE_SIZE,
+  MAX_CONTENT_LENGTH,
+  DEFAULT_TIMEOUT_MS,
+  MAX_TIMEOUT_MS,
+} from './webFetchTool';
+export type { WebFetchFormat, WebFetchParams } from './webFetchTool';
+
 // Truncation utilities
 export {
   truncateOutput,
@@ -79,8 +95,9 @@ import { searchTools } from './searchTools';
 import { patchTools } from './patchTools';
 import { planTools } from './planTool';
 import { multiEditTools } from './multiEditTool';
+import { webFetchTools } from './webFetchTool';
 
 /**
  * All built-in tools combined
  */
-export const allTools = [...fileTools, ...shellTools, ...searchTools, ...patchTools, ...planTools, ...multiEditTools];
+export const allTools = [...fileTools, ...shellTools, ...searchTools, ...patchTools, ...planTools, ...multiEditTools, ...webFetchTools];

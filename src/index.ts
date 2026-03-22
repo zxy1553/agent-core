@@ -99,6 +99,18 @@ export {
   multiEditFileTool,
   applyEditsToContent,
   multiEditTools,
+  // Web fetch tools
+  webFetchTool,
+  webFetchTools,
+  fetchUrlContent,
+  validateUrl,
+  normalizeGitHubUrl,
+  convertHtmlToMarkdown,
+  extractTextFromHtml,
+  MAX_RESPONSE_SIZE,
+  MAX_CONTENT_LENGTH,
+  DEFAULT_TIMEOUT_MS,
+  MAX_TIMEOUT_MS,
   // Security helpers
   COMMAND_WHITELIST,
   COMMAND_BLACKLIST,
@@ -116,6 +128,7 @@ export {
 export type { TruncationOptions, TruncationResult } from './tools';
 export type { PlanItem, StepStatus, UpdatePlanArgs } from './tools';
 export type { EditOperation } from './tools';
+export type { WebFetchFormat, WebFetchParams } from './tools';
 
 // LLM provider layer
 export type {
