@@ -140,3 +140,15 @@
   - Updated agent-core.example.json with stdio + streamable-http + disabled server examples
   - 51 unit tests in mcpClient.test.ts (all passing)
   - Design reference: OpenCode MCP manager + Codex transport enum + Gemini CLI tool merging
+
+[2026-03-22 15:45] Task ID: 34 - Multi-Edit Tool - Status: DONE
+  - Created src/tools/multiEditTool.ts: multi_edit_file tool with atomic rollback
+  - Accepts array of {old_string, new_string, replace_all} edit operations
+  - Sequential application: each edit operates on the result of the previous
+  - Atomic rollback: if any edit fails, original file content is preserved
+  - File creation support: empty old_string on first edit creates new file with parent dirs
+  - Pure applyEditsToContent() function exported for reuse/testing
+  - Registered in tools/index.ts (allTools) and exported from index.ts barrel
+  - supportsParallel: false (mutating tool)
+  - 20 unit tests in multiEditTool.test.ts (all passing)
+  - Design reference: OpenCode multiedit tool, Codex apply_patch multi-hunk editing

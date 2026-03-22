@@ -287,7 +287,7 @@
     "passes": false,
     "priority": 5,
     "phase": "Phase 7: Intelligence",
-    "requirements_doc": null
+    "requirements_doc": "docs/specs/29.md"
   },
   {
     "id": 30,
@@ -297,7 +297,7 @@
     "passes": false,
     "priority": 5,
     "phase": "Phase 7: Intelligence",
-    "requirements_doc": null
+    "requirements_doc": "docs/specs/30.md"
   },
   {
     "id": 31,
@@ -334,10 +334,10 @@
     "title": "Multi-Edit Tool",
     "description": "Apply multiple edits to a single file atomically. Accept array of {old_string, new_string} pairs, apply sequentially, validate no conflicts. More efficient than repeated single-edit calls. Ref: opencode multiedit tool, codex patch-based editing.",
     "dependencies": [4],
-    "passes": false,
+    "passes": true,
     "priority": 5,
     "phase": "Phase 7: Intelligence",
-    "requirements_doc": null
+    "requirements_doc": "docs/specs/34.md"
   },
   {
     "id": 35,
