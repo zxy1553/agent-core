@@ -448,3 +448,18 @@
   - Backward compatible: existing isImageFile(), SUPPORTED_IMAGE_EXTENSIONS unchanged
   - 89 unit tests in modality.test.ts (all passing), 0 lint errors
   - Reference: Codex modality classification, Gemini CLI file type detection
+
+[2026-03-22 23:40] Task ID: 52 - Session Sharing / Export - Status: DONE
+  - New module: src/export.ts -- session export in JSON and Markdown formats
+  - exportSessionJSON(): produces structured JSON with session metadata, usage, messages, tool call summary
+  - exportSessionMarkdown(): produces human-readable transcript with role headers, tool details, usage summary
+  - MarkdownExportOptions: includeToolDetails, includeThinking, maxToolOutputLength, includeUsage
+  - writeExportFile(): writes content to file with correct extension (.json/.md)
+  - generateExportFilename(): creates default filename from session ID prefix
+  - Tool call summary extraction: counts per tool, sorted by frequency
+  - Integration: /export slash command in cli.ts with format and filename arguments
+  - Usage: /export [json|md] [filename] -- exports to current working directory
+  - Empty session handling: informative message, no file created
+  - Created docs/specs/52.md requirements document
+  - 20 unit tests in export.test.ts (all passing), 0 lint errors
+  - Reference: OpenCode export.ts + transcript.ts

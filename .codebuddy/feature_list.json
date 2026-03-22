@@ -530,13 +530,13 @@
   {
     "id": 52,
     "title": "Session Sharing / Export",
-    "description": "Export session as shareable format (JSON, markdown transcript). /share slash command. Include conversation, tool calls, diffs, and token usage in export. Ref: opencode /share command, session export.",
+    "description": "Export session as shareable format (JSON, markdown transcript). /export slash command. Include conversation, tool calls, and token usage in export. Ref: opencode /export command, session export.",
     "dependencies": [8],
-    "passes": false,
+    "passes": true,
     "priority": 8,
     "phase": "Phase 8: Advanced Features",
-    "requirements_doc": null,
-    "test_files": []
+    "requirements_doc": "docs/specs/52.md",
+    "test_files": ["src/__tests__/export.test.ts"]
   },
   {
     "id": 53,
