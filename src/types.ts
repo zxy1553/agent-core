@@ -402,6 +402,13 @@ export interface RunOptions<TContext = unknown> {
   customInstructions?: string;
 
   /**
+   * Collaboration mode for this run (Feature 47).
+   * Overrides the config-level mode setting.
+   * Valid values: 'plan', 'code', 'execute'. Default: 'code'.
+   */
+  mode?: string;
+
+  /**
    * Override the context window size (tokens) for this run.
    * Highest priority -- takes precedence over config file and model registry.
    * Used by auto-compact to determine when to trigger context compaction.

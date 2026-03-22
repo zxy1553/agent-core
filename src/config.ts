@@ -121,6 +121,9 @@ export const ConfigSchema = z.object({
 
   // Logging level
   logLevel: z.enum(['debug', 'info', 'warn', 'error']).optional(),
+
+  // Collaboration mode (Feature 47)
+  mode: z.enum(['plan', 'code', 'execute']).optional(),
 }).strict();
 
 export type AgentCoreConfig = z.infer<typeof ConfigSchema>;
@@ -265,6 +268,10 @@ function applyEnvOverrides(config: Record<string, unknown>): Record<string, unkn
 
   if (process.env.AGENT_CORE_LOG_LEVEL) {
     result.logLevel = process.env.AGENT_CORE_LOG_LEVEL;
+  }
+
+  if (process.env.AGENT_CORE_MODE) {
+    result.mode = process.env.AGENT_CORE_MODE;
   }
 
   return result;

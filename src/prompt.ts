@@ -121,6 +121,8 @@ export interface PromptContext {
   userMemory?: string;
   /** Discovered skills (Feature 16) */
   skills?: SkillDefinition[];
+  /** Collaboration mode instructions (Feature 47) */
+  modeInstructions?: string;
 }
 
 // ============================================================================
@@ -429,6 +431,15 @@ export function assemblePromptMessages(
         priority: 28,  // After memory guidelines, before project instructions
       });
     }
+  }
+
+  // Collaboration mode instructions (Feature 47, priority 5 -- before everything)
+  if (ctx.modeInstructions && ctx.modeInstructions.trim().length > 0) {
+    sections.push({
+      tag: 'collaboration_mode',
+      content: ctx.modeInstructions,
+      priority: 5,
+    });
   }
 
   // Sort by priority and emit as user messages

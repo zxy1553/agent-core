@@ -70,6 +70,7 @@ import { LintRunner, isFileEditingTool, formatLintErrors } from './lint';
 import type { DetailedUsage } from './usage';
 import { retryWithBackoff, ToolFailureTracker, DEFAULT_RETRY_OPTIONS } from './retry';
 import { initIgnoreManager } from './ignore';
+import { getMode, getModePermissionRules } from './modes';
 
 // ============================================================================
 // Constants
@@ -132,13 +133,23 @@ function needsApprovalFallback(tool: ToolDefinition): boolean {
 }
 
 /**
- * Get permission rules from config, if available.
+ * Get permission rules from config, combined with mode overrides (Feature 47).
+ *
+ * Mode permission overrides are prepended to user-defined rules,
+ * leveraging first-match-wins semantics to enforce mode constraints.
  */
-function getPermissionRules(): PermissionRule[] | undefined {
+function getPermissionRules(modeId?: string): PermissionRule[] | undefined {
   try {
     const config = getConfig();
-    return config.tools?.rules;
+    const userRules = config.tools?.rules;
+    if (modeId) {
+      return getModePermissionRules(modeId, userRules);
+    }
+    return userRules;
   } catch {
+    if (modeId) {
+      return getModePermissionRules(modeId);
+    }
     return undefined;
   }
 }
@@ -153,6 +164,7 @@ async function executeToolCall(
   hooks: RunHooks | undefined,
   turnCtx: TurnContext,
   truncationOptions?: TruncationOptions,
+  modeId?: string,
 ): Promise<ToolCallRecord> {
   const tool = tools.find((t) => t.name === call.function.name);
   const timestamp = Date.now();
@@ -169,8 +181,8 @@ async function executeToolCall(
 
   const args = parseToolArgs(call.function.arguments);
 
-  // --- Permission rule evaluation (Feature 13) ---
-  const rules = getPermissionRules();
+  // --- Permission rule evaluation (Feature 13 + 47) ---
+  const rules = getPermissionRules(modeId);
   const permissionDecision = evaluatePermission(tool.name, args, rules);
 
   if (permissionDecision === 'deny') {
@@ -518,7 +530,14 @@ export async function runAgent(
     hooks,
     truncation,
     contextWindow: runtimeContextWindow,
+    mode: runtimeMode,
   } = options || {};
+
+  // --- Collaboration Mode (Feature 47) ---
+  // Priority: RunOptions.mode > config.mode > default ('code')
+  const effectiveModeId = runtimeMode ?? appConfig?.mode ?? 'code';
+  const activeMode = getMode(effectiveModeId);
+  log().info('Collaboration mode', { mode: activeMode.id, name: activeMode.name });
 
   // Model priority: runtime > config > agent default
   const effectiveModel = model || configModel || agent.model;
@@ -624,6 +643,7 @@ export async function runAgent(
       projectInstructions: projectInstructions ?? undefined,
       customInstructions: configInstructions || options?.customInstructions,
       skills: skills.length > 0 ? skills : undefined,
+      modeInstructions: activeMode.instructions || undefined,
     });
     const promptMessages = assemblePromptMessages(agent.instructions, promptCtx);
 
@@ -847,7 +867,7 @@ export async function runAgent(
               log().info(`  Tool: ${call.function.name}`, {
                 args: call.function.arguments,
               });
-              return executeToolCall(effectiveTools, call, hooks, turnCtx, truncation);
+              return executeToolCall(effectiveTools, call, hooks, turnCtx, truncation, activeMode.id);
             }),
           );
 
@@ -931,6 +951,7 @@ export async function runAgent(
               hooks,
               turnCtx,
               truncation,
+              activeMode.id,
             );
 
             toolCallRecords.push(record);
