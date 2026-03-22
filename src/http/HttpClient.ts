@@ -15,7 +15,6 @@ import type {
   HttpResponse,
   HttpClientOptions,
   SSEEvent,
-  HttpMethod,
   RequestConfig,
 } from './types';
 import { HttpError } from './types';

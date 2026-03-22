@@ -21,7 +21,6 @@ import type {
   LLMResponse,
   LLMStreamEvent,
   LLMMessage,
-  LLMToolCall,
   LLMToolDefinition,
   LLMUsage,
   FinishReason,
@@ -31,7 +30,6 @@ import {
   normalizeFinishReason,
   normalizeUsage,
   extractContentFromOutput,
-  normalizeToolCalls,
 } from '../normalizer';
 import { getLogger } from '../../logger';
 

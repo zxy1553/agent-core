@@ -47,14 +47,12 @@ import type { Agent } from './agent';
 import { getProvider, ensureClientInitialized, getModelContextWindow } from './client';
 import { initModelsDev } from './models-dev';
 import { zodToJsonSchema } from './types';
-import { formatError } from './utils';
 import { ConversationSession } from './session';
 import {
   classifyError,
   LLMError,
   AbortError,
   MaxTurnsExceededError,
-  ToolApprovalDeniedError,
   ToolExecutionError,
 } from './errors';
 import { truncateOutput, type TruncationOptions } from './tools/truncation';
@@ -64,7 +62,7 @@ import { getConfig, type AgentCoreConfig } from './config';
 import { evaluatePermission, type PermissionRule } from './permissions';
 import { McpConnectionManager } from './mcp';
 import { TurnDiffTracker } from './diffTracker';
-import { LintRunner, isFileEditingTool, formatLintErrors, type LintConfig } from './lint';
+import { LintRunner, isFileEditingTool, formatLintErrors } from './lint';
 import type { DetailedUsage } from './usage';
 import { retryWithBackoff, ToolFailureTracker, DEFAULT_RETRY_OPTIONS } from './retry';
 
@@ -311,7 +309,7 @@ async function executeStreamTurn(
   emitEvent: (event: AgentStreamEvent) => void,
 ): Promise<StreamTurnResult> {
   let turnContent = '';
-  let turnToolCalls: LLMToolCall[] = [];
+  const turnToolCalls: LLMToolCall[] = [];
   let responseId = '';
   let turnUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
 
@@ -674,8 +672,8 @@ export async function runAgent(
       // --- Execute the turn ---
       let turnContent: string;
       let turnToolCalls: LLMToolCall[];
-      let turnResponseId: string = '';
-      let turnUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+      let turnResponseId: string;
+      let turnUsage: { inputTokens: number; outputTokens: number; totalTokens: number };
 
       if (stream) {
         // Streaming path

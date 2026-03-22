@@ -22,7 +22,6 @@ import type {
   LLMResponse,
   LLMStreamEvent,
   LLMMessage,
-  LLMToolCall,
   LLMToolDefinition,
   LLMUsage,
   FinishReason,
@@ -32,7 +31,6 @@ import {
   normalizeFinishReason,
   normalizeUsage,
   extractContentFromChoices,
-  normalizeToolCalls,
 } from '../normalizer';
 
 // ---------------------------------------------------------------------------
@@ -155,7 +153,7 @@ export class VenusProvider implements LLMProvider {
     }
 
     // Emit completed tool calls that may not have had an explicit "done"
-    for (const [index, acc] of toolCallAccumulator) {
+    for (const [_index, acc] of toolCallAccumulator) {
       yield {
         type: 'tool_call_done',
         toolCall: {
@@ -421,7 +419,7 @@ export class VenusProvider implements LLMProvider {
 
       // If finish reason is tool_calls, flush accumulated tool calls
       if (finishReason === 'tool_calls') {
-        for (const [index, acc] of toolCallAccumulator) {
+        for (const [_index, acc] of toolCallAccumulator) {
           events.push({
             type: 'tool_call_done',
             toolCall: {
