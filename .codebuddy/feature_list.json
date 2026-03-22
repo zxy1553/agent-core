@@ -392,8 +392,8 @@
     "passes": false,
     "priority": 8,
     "phase": "Phase 8: Advanced Features",
-    "requirements_doc": null,
-    "test_files": []
+    "requirements_doc": "docs/specs/37.md",
+    "test_files": ["src/__tests__/checkpoint.test.ts"]
   },
   {
     "id": 38,
@@ -403,8 +403,8 @@
     "passes": false,
     "priority": 8,
     "phase": "Phase 8: Advanced Features",
-    "requirements_doc": null,
-    "test_files": []
+    "requirements_doc": "docs/specs/38.md",
+    "test_files": ["src/__tests__/agents.test.ts"]
   },
   {
     "id": 39,
