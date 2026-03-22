@@ -12,6 +12,7 @@ import {
   buildToolDescriptions,
   discoverProjectInstructions,
   assemblePromptMessages,
+  BEHAVIORAL_GUIDELINES,
   type PromptContext,
 } from '../prompt';
 import type { ToolDefinition } from '../types';
@@ -110,6 +111,39 @@ describe('assemblePromptMessages', () => {
       expect(['system', 'user']).toContain(msg.role);
       expect(typeof msg.content).toBe('string');
     }
+  });
+
+  it('should include behavioral guidelines section', () => {
+    const ctx = makePromptContext();
+    const messages = assemblePromptMessages('base', ctx);
+    const allContent = messages.map((m) => m.content).join('\n');
+
+    expect(allContent).toContain('<behavioral_guidelines>');
+    expect(allContent).toContain('</behavioral_guidelines>');
+    expect(allContent).toContain('Proactive Problem-Solving');
+  });
+
+  it('should include behavioral guidelines even without tools or custom instructions', () => {
+    const ctx = makePromptContext({ tools: [], customInstructions: undefined });
+    const messages = assemblePromptMessages('base', ctx);
+    const allContent = messages.map((m) => m.content).join('\n');
+
+    expect(allContent).toContain('<behavioral_guidelines>');
+    expect(allContent).toContain('Observe-Propose-Confirm');
+  });
+
+  it('should place behavioral guidelines after environment_context and before available_tools', () => {
+    const tools = [makeMockTool('test_tool', 'A tool')];
+    const ctx = makePromptContext({ tools });
+    const messages = assemblePromptMessages('base', ctx);
+    const allContent = messages.map((m) => m.content).join('\n');
+
+    const envIdx = allContent.indexOf('<environment_context>');
+    const behavioralIdx = allContent.indexOf('<behavioral_guidelines>');
+    const toolsIdx = allContent.indexOf('<available_tools>');
+
+    expect(envIdx).toBeLessThan(behavioralIdx);
+    expect(behavioralIdx).toBeLessThan(toolsIdx);
   });
 });
 
