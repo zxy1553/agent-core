@@ -1,11 +1,15 @@
 /**
- * File Ignore System -- Feature 51
+ * File Ignore System -- Feature 51 (simplified)
  *
- * Centralized .agentignore support with gitignore-compatible syntax.
+ * Pattern sources (in order):
+ * 1. Hardcoded: .git/ (always ignored, the only hardcoded rule)
+ * 2. .gitignore (read by default if present)
+ * 3. .agentignore (agent-specific rules, gitignore syntax)
+ *
  * Uses the `ignore` npm package for pattern matching.
  *
  * Architecture:
- * - IgnoreManager: loads patterns from .agentignore + defaults + config
+ * - IgnoreManager: loads patterns from .git/ hardcode + .gitignore + .agentignore
  * - checkIgnored(): helper for tools to quickly check a path
  * - Singleton management: initIgnoreManager / getIgnoreManager / resetIgnoreManager
  *
@@ -25,47 +29,8 @@ function log() { return getLogger().child('Ignore'); }
 /** Default filename for the agent ignore file. */
 export const AGENTIGNORE_FILENAME = '.agentignore';
 
-/** Directories that are always ignored by default. */
-export const DEFAULT_IGNORED_DIRS: readonly string[] = [
-  'node_modules',
-  'bower_components',
-  '.pnpm-store',
-  'vendor',
-  '.npm',
-  'dist',
-  'build',
-  'out',
-  '.next',
-  'target',
-  'bin',
-  'obj',
-  '.git',
-  '.hg',
-  '.svn',
-  '.vscode',
-  '.idea',
-  '.turbo',
-  '.output',
-  '.sst',
-  '.cache',
-  '.webkit-cache',
-  '__pycache__',
-  '.pytest_cache',
-  'mypy_cache',
-  '.history',
-  '.gradle',
-  'coverage',
-  '.nyc_output',
-];
-
-/** File patterns that are always ignored by default. */
-export const DEFAULT_IGNORED_FILE_PATTERNS: readonly string[] = [
-  '*.swp',
-  '*.swo',
-  '*.pyc',
-  '.DS_Store',
-  'Thumbs.db',
-];
+/** The only hardcoded ignore rule -- .git/ is never useful for an agent. */
+const HARDCODED_PATTERNS: readonly string[] = ['.git/'];
 
 // ============================================================================
 // IgnoreManager Options
@@ -74,21 +39,6 @@ export const DEFAULT_IGNORED_FILE_PATTERNS: readonly string[] = [
 export interface IgnoreManagerOptions {
   /** Project root directory. Paths are resolved relative to this. */
   projectRoot: string;
-
-  /** Master toggle. When false, isIgnored() always returns false. Default: true. */
-  enabled?: boolean;
-
-  /**
-   * List of ignore file names to parse (relative to projectRoot).
-   * Default: ['.agentignore'].
-   */
-  customIgnoreFiles?: string[];
-
-  /** Additional patterns to add programmatically. Default: []. */
-  extraPatterns?: string[];
-
-  /** Whether to also respect .gitignore. Default: false. */
-  respectGitignore?: boolean;
 }
 
 // ============================================================================
@@ -99,28 +49,19 @@ export interface IgnoreManagerOptions {
  * Centralized file ignore system.
  *
  * Loads patterns from:
- * 1. Built-in default directory/file patterns
- * 2. .agentignore (or custom ignore files)
- * 3. Extra patterns from config/runtime
+ * 1. Hardcoded: .git/ (the only built-in rule)
+ * 2. .gitignore (always read if present)
+ * 3. .agentignore (always read if present)
  *
  * Provides isIgnored(path) for all tools to check before file access.
  */
 export class IgnoreManager {
   private readonly projectRoot: string;
-  private readonly enabled: boolean;
-  private readonly customIgnoreFiles: string[];
-  private readonly extraPatterns: string[];
-  private readonly respectGitignore: boolean;
   private ig: Ignore;
   private patterns: string[];
 
   constructor(options: IgnoreManagerOptions) {
     this.projectRoot = path.resolve(options.projectRoot);
-    this.enabled = options.enabled !== false; // default true
-    this.customIgnoreFiles = options.customIgnoreFiles ?? [AGENTIGNORE_FILENAME];
-    this.extraPatterns = options.extraPatterns ?? [];
-    this.respectGitignore = options.respectGitignore ?? false;
-
     this.ig = ignore();
     this.patterns = [];
     this.loadPatterns();
@@ -134,37 +75,22 @@ export class IgnoreManager {
     this.ig = ignore();
     this.patterns = [];
 
-    // 1. Default directory patterns (as "dirname/" to match the directory)
-    const dirPatterns = DEFAULT_IGNORED_DIRS.map(d => `${d}/`);
-    this.ig.add(dirPatterns);
-    this.patterns.push(...dirPatterns);
+    // 1. Hardcoded: .git/ only
+    this.ig.add([...HARDCODED_PATTERNS]);
+    this.patterns.push(...HARDCODED_PATTERNS);
 
-    // 2. Default file patterns
-    this.ig.add([...DEFAULT_IGNORED_FILE_PATTERNS]);
-    this.patterns.push(...DEFAULT_IGNORED_FILE_PATTERNS);
-
-    // 3. .gitignore (if enabled)
-    if (this.respectGitignore) {
-      const gitignorePatterns = this.readIgnoreFile('.gitignore');
-      if (gitignorePatterns.length > 0) {
-        this.ig.add(gitignorePatterns);
-        this.patterns.push(...gitignorePatterns);
-      }
+    // 2. .gitignore (always read if present)
+    const gitignorePatterns = this.readIgnoreFile('.gitignore');
+    if (gitignorePatterns.length > 0) {
+      this.ig.add(gitignorePatterns);
+      this.patterns.push(...gitignorePatterns);
     }
 
-    // 4. Custom ignore files (.agentignore by default)
-    for (const fileName of this.customIgnoreFiles) {
-      const filePatterns = this.readIgnoreFile(fileName);
-      if (filePatterns.length > 0) {
-        this.ig.add(filePatterns);
-        this.patterns.push(...filePatterns);
-      }
-    }
-
-    // 5. Extra patterns from config/runtime
-    if (this.extraPatterns.length > 0) {
-      this.ig.add([...this.extraPatterns]);
-      this.patterns.push(...this.extraPatterns);
+    // 3. .agentignore (always read if present)
+    const agentignorePatterns = this.readIgnoreFile(AGENTIGNORE_FILENAME);
+    if (agentignorePatterns.length > 0) {
+      this.ig.add(agentignorePatterns);
+      this.patterns.push(...agentignorePatterns);
     }
 
     log().debug(`Loaded ${this.patterns.length} ignore patterns for ${this.projectRoot}`);
@@ -203,10 +129,6 @@ export class IgnoreManager {
    * @returns true if the path matches ignore rules, false otherwise.
    */
   isIgnored(filePath: string): boolean {
-    if (!this.enabled) {
-      return false;
-    }
-
     if (!filePath || typeof filePath !== 'string') {
       return false;
     }
@@ -258,13 +180,6 @@ export class IgnoreManager {
   }
 
   /**
-   * Whether the ignore system is enabled.
-   */
-  isEnabled(): boolean {
-    return this.enabled;
-  }
-
-  /**
    * The project root this manager was initialized with.
    */
   getProjectRoot(): string {
@@ -282,10 +197,6 @@ export class IgnoreManager {
  * @returns null if allowed, or an error message string if ignored.
  */
 export function checkIgnored(manager: IgnoreManager, filePath: string): string | null {
-  if (!manager.isEnabled()) {
-    return null;
-  }
-
   if (manager.isIgnored(filePath)) {
     // Build a user-friendly relative path for the error message
     let displayPath = filePath;
@@ -298,7 +209,7 @@ export function checkIgnored(manager: IgnoreManager, filePath: string): string |
       // keep original
     }
 
-    return `Error: Access denied -- path '${displayPath}' is ignored by .agentignore rules.`;
+    return `Error: Access denied -- path '${displayPath}' is ignored by ignore rules (.gitignore / .agentignore).`;
   }
 
   return null;
