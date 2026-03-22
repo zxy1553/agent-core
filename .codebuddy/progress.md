@@ -334,3 +334,14 @@
   - Extension-to-modality mapping table and detectModality() classifier
   - Helper functions: isTextFile, isBinaryFile, isDocumentFile, canInjectDirectly
   - Depends on Feature 46 (Multimodal Input)
+
+[2026-03-22 21:09] Task ID: 16 - Custom Prompts / Skills - Status: DONE
+  - New module: src/skills.ts -- skill data model, YAML frontmatter parsing, directory discovery, prompt rendering
+  - SKILL.md format with YAML frontmatter (name + description) and markdown body
+  - Discovery tiers: extra dirs (config) < user (~/.agent-core/skills/) < project (.agent-core/skills/)
+  - Higher-precedence skills override lower-precedence by name
+  - Rendered as <available_skills> XML section in system prompt (priority 28)
+  - Integration: prompt.ts (PromptContext.skills field + section injection), runner.ts (discovery call), config.ts (skills.enabled + skills.directories)
+  - Added js-yaml dependency for robust YAML frontmatter parsing with simple fallback
+  - 35 unit tests in skills.test.ts (all passing), 971 total tests passing, 0 lint errors
+  - Reference: Codex skills/loader.rs + render.rs, Gemini CLI skillLoader.ts + skillManager.ts + snippets.ts
