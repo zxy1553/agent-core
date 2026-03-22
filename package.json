@@ -22,10 +22,12 @@
   "license": "MIT",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.27.1",
+    "diff": "^8.0.3",
     "zod": "^4.0.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@types/diff": "^7.0.2",
     "@types/jest": "^29.5.0",
     "@types/node": "^20.0.0",
     "dotenv": "^17.3.1",
