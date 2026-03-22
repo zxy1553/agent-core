@@ -403,3 +403,37 @@
   - Usage tracking integration via session.getUsageSummary()
   - 28 unit tests in headless.test.ts (all passing), 1066 total tests, 0 lint errors
   - Reference: Gemini CLI nonInteractiveCli.ts + headless.md, Codex `codex exec PROMPT`
+
+[2026-03-22 23:21] Task ID: 43 - Hooks / Lifecycle Events - Status: DONE
+  - Created docs/specs/43.md with full specification
+  - RunHooks interface: onBeforeTurn, onAfterTurn, onBeforeToolExec, onAfterToolExec, onToolApproval, onRunComplete
+  - createEventBridge() in src/events.ts bridges hooks to CoreEventEmitter
+  - Updated feature_list.json: passes=true, requirements_doc, test_files
+  - Reference: Gemini CLI hook system, OpenCode plugin event system
+
+[2026-03-22 23:21] Misc - Terminal Issue Resolved - Status: DONE
+  - Removed PowerShell chaining restriction from AGENTS.md
+  - PowerShell 7+ now supports `&&` and `||` operators natively
+  - Rule "> **PowerShell**: Do NOT chain with `&&` or `||`. Execute one command at a time." removed
+
+[2026-03-22 23:26] Task ID: 53 - Formatter Integration - Status: REGISTERED
+  - Created docs/specs/53.md requirements document
+  - Auto-run code formatter after file edits, before lint check
+  - Built-in formatters: prettier, biome, ruff, gofmt, rustfmt, shfmt, dart, clang-format
+  - Configurable formatter commands per file extension
+  - Depends on Task 30 (Lint-after-Edit) - already completed
+
+[2026-03-22 23:30] Task ID: 45 - Custom Commands - Status: DONE
+  - New module: src/commands.ts -- command discovery, parsing, and rendering
+  - CommandDefinition interface: name, description, prompt, model, autoExecute, sourcePath
+  - JSON frontmatter parsing in Markdown files (--- delimited)
+  - Discovery tiers: user (~/.agent-core/commands/) < project (.agent-core/commands/)
+  - Project commands override user commands by name
+  - Template placeholders: $ARGUMENTS, $CWD, $DATE, $USER
+  - renderCommandPrompt(): replaces placeholders, appends args if no $ARGUMENTS placeholder
+  - getAvailablePlaceholders(): returns list of supported placeholders
+  - Integration: cli.ts loads commands at startup, merges with built-in slash commands
+  - Name validation: lowercase letters, numbers, hyphens only
+  - Graceful error handling: invalid JSON frontmatter returns null, read errors return null
+  - 19 unit tests in commands.test.ts (all passing), 0 lint errors
+  - Reference: OpenCode .opencode/commands/*.md, Gemini CLI custom commands via extensions

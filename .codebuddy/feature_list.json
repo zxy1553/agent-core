@@ -361,7 +361,8 @@
     "phase": "Phase 7: Intelligence",
     "requirements_doc": "docs/specs/33.md",
     "test_files": ["src/__tests__/memoryTool.test.ts"]
-  }  {
+  },
+  {
     "id": 34,
     "title": "Multi-Edit Tool",
     "description": "Apply multiple edits to a single file atomically. Accept array of {old_string, new_string} pairs, apply sequentially, validate no conflicts. More efficient than repeated single-edit calls. Ref: opencode multiedit tool, codex patch-based editing.",
@@ -426,16 +427,17 @@
     "phase": "Phase 7: Intelligence",
     "requirements_doc": "docs/specs/42.md",
     "test_files": ["src/__tests__/webSearchTool.test.ts"]
-  }  {
+  },
+  {
     "id": 43,
     "title": "Hooks / Lifecycle Events",
     "description": "Extensible lifecycle hook system: BeforeTool/AfterTool, BeforeAgent/AfterAgent, BeforeModel/AfterModel, SessionStart/SessionEnd, PreCompress, Notification. Allows injecting custom behavior (audit, PII filtering, logging, context injection) without modifying source. Ref: gemini-cli hook system, opencode plugin event system (tool.execute.before/after, session.*, message.*, file.*, permission.*).",
     "dependencies": [10],
-    "passes": false,
+    "passes": true,
     "priority": 7,
     "phase": "Phase 7: Intelligence",
-    "requirements_doc": null,
-    "test_files": []
+    "requirements_doc": "docs/specs/43.md",
+    "test_files": ["src/__tests__/events.test.ts"]
   },
   {
     "id": 44,
@@ -453,11 +455,11 @@
     "title": "Custom Commands",
     "description": "User-defined reusable prompt templates as slash commands. Discover from .agent-core/commands/*.md with JSON frontmatter. Support $ARGUMENTS templating, per-command agent/model override. Lighter than Skills for daily repetitive operations. Ref: opencode .opencode/commands/*.md, gemini-cli custom commands via extensions.",
     "dependencies": [7, 11],
-    "passes": false,
+    "passes": true,
     "priority": 7,
     "phase": "Phase 7: Intelligence",
-    "requirements_doc": null,
-    "test_files": []
+    "requirements_doc": "docs/specs/45.md",
+    "test_files": ["src/__tests__/commands.test.ts"]
   },
   {
     "id": 46,
@@ -511,7 +513,7 @@
     "passes": false,
     "priority": 8,
     "phase": "Phase 8: Advanced Features",
-    "requirements_doc": null,
+    "requirements_doc": "docs/specs/50.md",
     "test_files": []
   },
   {
@@ -524,7 +526,8 @@
     "phase": "Phase 3: Configuration System",
     "requirements_doc": "docs/specs/51.md",
     "test_files": ["src/__tests__/ignore.test.ts"]
-  }  {
+  },
+  {
     "id": 52,
     "title": "Session Sharing / Export",
     "description": "Export session as shareable format (JSON, markdown transcript). /share slash command. Include conversation, tool calls, diffs, and token usage in export. Ref: opencode /share command, session export.",
@@ -543,7 +546,7 @@
     "passes": false,
     "priority": 7,
     "phase": "Phase 7: Intelligence",
-    "requirements_doc": null,
+    "requirements_doc": "docs/specs/53.md",
     "test_files": []
   },
   {
