@@ -103,11 +103,11 @@
     "title": "Core-UI Event Protocol",
     "description": "Typed CoreEvent/CoreSubmission discriminated unions for core-UI communication. Bridge RunHooks to event emissions. Replace generic AdapterEvent.",
     "dependencies": [5],
-    "passes": false,
+    "passes": true,
     "priority": 7,
     "phase": "Phase 6: Core-UI Separation",
-    "requirements_doc": "docs/specs/phase6-core-ui-separation.md",
-    "test_files": []
+    "requirements_doc": "docs/specs/10.md",
+    "test_files": ["src/__tests__/events.test.ts"]
   },
   {
     "id": 11,
@@ -524,10 +524,9 @@
     "passes": false,
     "priority": 6,
     "phase": "Phase 3: Configuration System",
-    "requirements_doc": null,
-    "test_files": []
-  },
-  {
+    "requirements_doc": "docs/specs/51.md",
+    "test_files": ["src/__tests__/ignore.test.ts"]
+  }  {
     "id": 52,
     "title": "Session Sharing / Export",
     "description": "Export session as shareable format (JSON, markdown transcript). /share slash command. Include conversation, tool calls, diffs, and token usage in export. Ref: opencode /share command, session export.",

@@ -239,3 +239,15 @@
   - Updated defineTool helper in agent.ts to accept ToolResultInput return type
   - 22 tests (17 unit + 5 integration) in toolResult.test.ts, all 711 unit tests passing, 0 lint errors
   - Design reference: Gemini CLI explicit llmContent/returnDisplay split + OpenCode auto-truncation + Codex structured content
+
+[2026-03-22 19:45] Task ID: 10 - Core-UI Event Protocol - Status: COMPLETE
+  - Created src/events.ts: CoreEvent discriminated union (19 event types), CoreSubmission union (4 types)
+  - CoreEventEmitter class: typed pub-sub with global and type-filtered subscriptions, once() promise API
+  - CoreEventEnvelope: wraps events with seq, timestamp, correlationId metadata
+  - createEventBridge(): factory that translates RunHooks + AgentStreamEvent into CoreEvent emissions
+  - Replaced AdapterEvent with CoreEvent in adapters/base.ts, adapters/cli.ts, adapters/http.ts
+  - AdapterEvent kept as deprecated type alias for backward compatibility
+  - Error isolation: throwing handlers do not prevent delivery to other handlers
+  - Exported all types and classes from index.ts barrel (19 event types, 4 submission types, emitter, bridge)
+  - 40 unit tests in events.test.ts (all passing), 0 lint errors
+  - Design reference: Codex protocol.rs SQ/EQ pattern + Gemini CLI ServerGeminiStreamEvent union + OpenCode Event emitter
