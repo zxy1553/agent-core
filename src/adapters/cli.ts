@@ -1,4 +1,5 @@
-import { BaseAdapter, AdapterOptions, AdapterEvent } from './base';
+import { BaseAdapter, AdapterOptions } from './base';
+import type { CoreEvent } from '../events';
 import type { Agent } from '../agent';
 import * as readline from 'readline';
 import { getLogger } from '../logger';
@@ -63,16 +64,16 @@ export class CLIAdapter extends BaseAdapter {
       }
 
       try {
-        this.emitEvent({ type: 'request', timestamp: new Date(), data: trimmed });
+        this.emitEvent({ type: 'status', message: trimmed });
         
         const result = await this.runAgentRequest(trimmed);
         
-        this.emitEvent({ type: 'response', timestamp: new Date(), data: result });
+        this.emitEvent({ type: 'run_complete', result });
         
         process.stdout.write('\n' + result.output + '\n');
       } catch (error) {
         const err = error instanceof Error ? error : new Error(String(error));
-        this.emitEvent({ type: 'error', timestamp: new Date(), error: err });
+        this.emitEvent({ type: 'error', message: err.message, error: err });
 log().error('Request error', { error: err.message });
       }
 
@@ -86,7 +87,7 @@ log().info(message);
     }
   }
 
-  private emitEvent(event: AdapterEvent): void {
+  private emitEvent(event: CoreEvent): void {
     if (this.options.onEvent) {
       this.options.onEvent(event);
     }

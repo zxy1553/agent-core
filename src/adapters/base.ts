@@ -1,5 +1,6 @@
 import type { Agent } from '../agent';
 import type { AgentRunResult, RunOptions } from '../types';
+import type { CoreEvent } from '../events';
 import { runAgent } from '../runner';
 
 /**
@@ -102,17 +103,14 @@ export interface AdapterOptions {
   onError?: (error: Error) => void;
 
   /**
-   * Custom event handler
+   * Custom event handler.
+   * Receives CoreEvent from the event protocol (Feature 10).
    */
-  onEvent?: (event: AdapterEvent) => void;
+  onEvent?: (event: CoreEvent) => void;
 }
 
 /**
- * Adapter event types
+ * @deprecated Use CoreEvent from '../events' instead.
+ * Kept temporarily for backward compatibility during migration.
  */
-export interface AdapterEvent {
-  type: 'request' | 'response' | 'error' | 'stream';
-  timestamp: Date;
-  data?: any;
-  error?: Error;
-}
+export type AdapterEvent = CoreEvent;

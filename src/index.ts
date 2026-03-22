@@ -271,3 +271,42 @@ export type {
   UsagePricing,
   UsageSummary,
 } from './usage';
+
+// Core-UI Event Protocol (Feature #10)
+export {
+  CoreEventEmitter,
+  createEventBridge,
+} from './events';
+export type {
+  CoreEvent,
+  CoreEventEnvelope,
+  CoreEventHandler,
+  TypedCoreEventHandler,
+  CoreSubmission,
+  EventBridge,
+  // Individual event types
+  TurnStartEvent,
+  TurnCompleteEvent,
+  ContentDeltaEvent,
+  ContentDoneEvent,
+  ThinkingDeltaEvent,
+  ToolCallStartEvent,
+  ToolCallDoneEvent,
+  ToolApprovalRequestEvent,
+  PlanUpdateEvent,
+  CompactionStartEvent,
+  CompactionDoneEvent,
+  UsageEvent,
+  TurnDiffEvent,
+  LintErrorEvent,
+  RunStartEvent,
+  RunCompleteEvent,
+  RunErrorEvent,
+  StatusEvent,
+  ErrorEvent,
+  // Submission types
+  UserMessageSubmission,
+  ApprovalResponseSubmission,
+  InterruptSubmission,
+  SessionConfigureSubmission,
+} from './events';

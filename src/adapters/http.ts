@@ -1,4 +1,5 @@
-import { BaseAdapter, AdapterOptions, AdapterEvent } from './base';
+import { BaseAdapter, AdapterOptions } from './base';
+import type { CoreEvent } from '../events';
 import type { Agent } from '../agent';
 import http, { IncomingMessage, ServerResponse, Server } from 'http';
 import { URL } from 'url';
@@ -38,7 +39,7 @@ export class HTTPAdapter extends BaseAdapter {
       });
 
       this.server.on('error', (error) => {
-        this.emitEvent({ type: 'error', timestamp: new Date(), error });
+        this.emitEvent({ type: 'error', message: error.message, error });
         if (!this.running) {
           reject(error);
         }
@@ -109,11 +110,11 @@ export class HTTPAdapter extends BaseAdapter {
           return;
         }
 
-        this.emitEvent({ type: 'request', timestamp: new Date(), data: input });
+        this.emitEvent({ type: 'status', message: `Request: ${input}` });
 
         const result = await this.runAgentRequest(input, options);
 
-        this.emitEvent({ type: 'response', timestamp: new Date(), data: result });
+        this.emitEvent({ type: 'run_complete', result });
 
         this.sendJSON(res, 200, result);
         return;
@@ -124,7 +125,7 @@ export class HTTPAdapter extends BaseAdapter {
 
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error));
-      this.emitEvent({ type: 'error', timestamp: new Date(), error: err });
+      this.emitEvent({ type: 'error', message: err.message, error: err });
       this.sendJSON(res, 500, { error: err.message });
     }
   }
@@ -155,7 +156,7 @@ log().info(message);
     }
   }
 
-  private emitEvent(event: AdapterEvent): void {
+  private emitEvent(event: CoreEvent): void {
     if (this.options.onEvent) {
       this.options.onEvent(event);
     }

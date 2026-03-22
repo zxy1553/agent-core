@@ -1,5 +1,7 @@
 // Base adapter
-export { AgentAdapter, BaseAdapter, AdapterOptions, AdapterEvent } from './base';
+export { AgentAdapter, BaseAdapter, AdapterOptions } from './base';
+/** @deprecated Use CoreEvent from '../events' instead. */
+export { AdapterEvent } from './base';
 
 // CLI adapter
 export { CLIAdapter, CLIAdapterOptions, createCLIAdapter } from './cli';
