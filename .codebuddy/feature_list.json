@@ -521,7 +521,7 @@
     "title": "File Ignore (.agentignore)",
     "description": "Control which files/directories the agent cannot access. .agentignore file with gitignore-style glob patterns. Enforced at tool level (read_file, grep_search, list_directory all respect ignore rules). Security and privacy foundation. Ref: gemini-cli .geminiignore, opencode .gitignore + custom ignore respect.",
     "dependencies": [4],
-    "passes": false,
+    "passes": true,
     "priority": 6,
     "phase": "Phase 3: Configuration System",
     "requirements_doc": "docs/specs/51.md",

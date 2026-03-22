@@ -240,6 +240,21 @@
   - 22 tests (17 unit + 5 integration) in toolResult.test.ts, all 711 unit tests passing, 0 lint errors
   - Design reference: Gemini CLI explicit llmContent/returnDisplay split + OpenCode auto-truncation + Codex structured content
 
+[2026-03-22 19:50] Task ID: 51 - File Ignore (.agentignore) - Status: COMPLETE
+  - Created src/ignore.ts: IgnoreManager class, checkIgnored/checkIgnoredGlobal helpers, singleton management
+  - Uses `ignore` npm package for battle-tested gitignore-compatible pattern matching
+  - Default patterns: 30 ignored directories + 5 file patterns (merged from opencode + agent-core sets)
+  - .agentignore file support: comments, negation (!), globs (*, **, ?), directory-only (/), root-anchored (/)
+  - Config integration: ignore.enabled, ignore.respectGitignore, ignore.customIgnoreFiles, ignore.extraPatterns
+  - Integrated into all file tools: read_file, write_file, edit_file, delete_file, list_dir, file_exists
+  - Integrated into search tools: grep_search and search_files (replaces hardcoded IGNORED_DIRS with IgnoreManager)
+  - Integrated into patch tools: apply_patch checks each file operation against ignore rules
+  - Integrated into multi-edit: multi_edit_file checks before reading file
+  - Runner initialization: initIgnoreManager() called at runAgent() start with config-driven options
+  - Singleton pattern: getIgnoreManagerSafe() returns null when not initialized (tools gracefully degrade)
+  - 32 unit tests in ignore.test.ts, all 783 unit tests passing (31 suites), 0 lint errors
+  - Design reference: Gemini CLI IgnoreFileParser + `ignore` npm package, Aider .aiderignore + pathspec
+
 [2026-03-22 19:45] Task ID: 10 - Core-UI Event Protocol - Status: COMPLETE
   - Created src/events.ts: CoreEvent discriminated union (19 event types), CoreSubmission union (4 types)
   - CoreEventEmitter class: typed pub-sub with global and type-filtered subscriptions, once() promise API
