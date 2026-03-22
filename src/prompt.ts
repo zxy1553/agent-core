@@ -25,8 +25,59 @@ import type { ToolDefinition } from './types';
 import { zodToJsonSchema } from './types';
 import { getLogger } from './logger';
 import { PLANNING_GUIDELINES } from './tools/planTool';
+import { MEMORY_GUIDELINES } from './tools/memoryTool';
 
 function log() { return getLogger().child('Prompt'); }
+
+// ============================================================================
+// Behavioral guidelines -- proactive problem-solving
+// ============================================================================
+
+/**
+ * Guidelines that instruct the LLM to be proactive rather than passive when
+ * encountering ambiguous, incomplete, or failed requests. Injected as an
+ * always-present section in the system prompt.
+ *
+ * Reference:
+ *   - Codex collaboration_mode/execute.md: "Use reasonable assumptions",
+ *     "Think ahead", "Be mindful of time"
+ *   - Codex collaboration_mode/plan.md: "present concrete candidates +
+ *     recommend one", "Never ask questions you can answer from your environment"
+ *   - OpenCode generate.txt: "Make the agent proactive in seeking clarification
+ *     when needed"
+ */
+export const BEHAVIORAL_GUIDELINES = `## Proactive Problem-Solving
+
+When the user's request is ambiguous, incomplete, or when a direct approach fails,
+follow the Observe-Propose-Confirm pattern instead of immediately asking for
+clarification or reporting failure:
+
+1. OBSERVE: Use available tools to gather context about the user's likely intent.
+   - Search for similar names when an exact match is not found.
+   - List directory contents, read files, or inspect the environment to understand
+     the current state.
+   - Check related code, logs, or configuration that might clarify the request.
+
+2. PROPOSE: Based on your observations, present a concrete analysis or plan.
+   - Offer the closest matches or most likely interpretation.
+   - Provide a specific, actionable recommendation rather than open-ended questions.
+   - When multiple options exist, present 2-3 candidates and recommend one.
+
+3. CONFIRM: Let the user decide whether to proceed.
+   - Clearly state what you found and what you intend to do.
+   - Ask targeted yes/no or multiple-choice questions, not open-ended ones.
+
+Key principles:
+- Never respond with just "not found" or "I don't know how you want this done".
+  Always do your homework first.
+- Use reasonable assumptions when the user has not specified something. Suggest a
+  sensible default instead of asking an open-ended question.
+- Think ahead: what else might the user need? Anticipate follow-up needs and
+  address them proactively.
+- Never ask questions you can answer from your environment (e.g., by listing files,
+  reading code, or checking system state).
+- Only ask for clarification when you genuinely cannot determine the intent after
+  investigation, or when the user faces a real tradeoff that requires their input.`;
 
 // ============================================================================
 // Types
@@ -64,6 +115,8 @@ export interface PromptContext {
   customInstructions?: string;
   /** Project-level instructions discovered from AGENTS.md files */
   projectInstructions?: string;
+  /** User-level memory content from ~/.agent-core/MEMORY.md */
+  userMemory?: string;
 }
 
 // ============================================================================
@@ -326,6 +379,13 @@ export function assemblePromptMessages(
     });
   }
 
+  // Behavioral guidelines (always present)
+  sections.push({
+    tag: 'behavioral_guidelines',
+    content: BEHAVIORAL_GUIDELINES,
+    priority: 15,  // After environment, before tools
+  });
+
   // Planning guidelines (only if update_plan tool is present)
   const hasPlanTool = ctx.tools.some((t) => t.name === 'update_plan');
   if (hasPlanTool) {
@@ -333,6 +393,25 @@ export function assemblePromptMessages(
       tag: 'planning_guidelines',
       content: PLANNING_GUIDELINES,
       priority: 25,  // After tools, before project instructions
+    });
+  }
+
+  // Agent memory (user-level, only if present)
+  if (ctx.userMemory && ctx.userMemory.trim().length > 0) {
+    sections.push({
+      tag: 'agent_memory',
+      content: ctx.userMemory,
+      priority: 35,  // After project instructions, before user instructions
+    });
+  }
+
+  // Memory guidelines (only if save_memory tool is present)
+  const hasMemoryTool = ctx.tools.some((t) => t.name === 'save_memory');
+  if (hasMemoryTool) {
+    sections.push({
+      tag: 'memory_guidelines',
+      content: MEMORY_GUIDELINES,
+      priority: 26,  // After planning guidelines, before project instructions
     });
   }
 

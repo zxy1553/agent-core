@@ -90,6 +90,39 @@ export {
 } from './webFetchTool';
 export type { WebFetchFormat, WebFetchParams } from './webFetchTool';
 
+// Web search tools
+export {
+  webSearchTool,
+  webSearchTools,
+  performSearch,
+  formatSearchResponse,
+  resolveSearchProvider,
+  TavilySearchProvider,
+  DEFAULT_MAX_RESULTS,
+  MAX_MAX_RESULTS,
+} from './webSearchTool';
+export type {
+  SearchResult,
+  SearchResponse,
+  SearchOptions,
+  SearchProvider,
+} from './webSearchTool';
+
+// Memory tools
+export {
+  saveMemoryTool,
+  memoryTools,
+  readUserMemory,
+  getUserMemoryFilePath,
+  getProjectMemoryFilePath,
+  readMemoryFile,
+  writeMemoryEntry,
+  computeNewContent,
+  MEMORY_GUIDELINES,
+  MEMORY_SECTION_HEADER,
+  USER_MEMORY_MAX_BYTES,
+} from './memoryTool';
+
 // Truncation utilities
 export {
   truncateOutput,
@@ -111,8 +144,10 @@ import { planTools } from './planTool';
 import { multiEditTools } from './multiEditTool';
 import { webFetchTools } from './webFetchTool';
 import { viewImageTools } from './viewImageTool';
+import { webSearchTools } from './webSearchTool';
+import { memoryTools } from './memoryTool';
 
 /**
  * All built-in tools combined
  */
-export const allTools = [...fileTools, ...shellTools, ...searchTools, ...patchTools, ...planTools, ...multiEditTools, ...webFetchTools, ...viewImageTools];
+export const allTools = [...fileTools, ...shellTools, ...searchTools, ...patchTools, ...planTools, ...multiEditTools, ...webFetchTools, ...viewImageTools, ...webSearchTools, ...memoryTools];
