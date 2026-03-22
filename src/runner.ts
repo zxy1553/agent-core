@@ -28,6 +28,7 @@ import type {
   LLMRequest,
   LLMResponse,
   LLMMessage,
+  LLMContentPart,
   LLMToolDefinition,
   LLMToolCall,
 } from './llm';
@@ -482,7 +483,7 @@ async function executeStreamTurn(
  */
 export async function runAgent(
   agent: Agent,
-  input: string,
+  input: string | LLMContentPart[],
   options?: RunOptions,
 ): Promise<AgentRunResult> {
   ensureClientInitialized();
@@ -576,12 +577,9 @@ export async function runAgent(
 
   // --- File Ignore System (Feature 51) ---
   // Initialize the global IgnoreManager so all tools can check ignore rules.
+  // Reads .gitignore + .agentignore from project root. Only .git/ is hardcoded.
   initIgnoreManager({
     projectRoot: process.cwd(),
-    enabled: appConfig?.ignore?.enabled !== false, // default: true
-    respectGitignore: appConfig?.ignore?.respectGitignore ?? false,
-    customIgnoreFiles: appConfig?.ignore?.customIgnoreFiles,
-    extraPatterns: appConfig?.ignore?.extraPatterns,
   });
 
   // --- Diff Tracking (Feature 29) ---
@@ -876,6 +874,12 @@ export async function runAgent(
               toolFailureTracker.recordSuccess(record.toolName);
             }
 
+            // --- Image injection from view_image tool (Feature 46) ---
+            if (record.structuredResult?.metadata?.imageMessage) {
+              const imageMsg = record.structuredResult.metadata.imageMessage as LLMMessage;
+              session.addMessage(imageMsg);
+            }
+
             session.addMessage({
               role: 'tool',
               content: toolContent,
@@ -943,6 +947,12 @@ export async function runAgent(
               }
             } else {
               toolFailureTracker.recordSuccess(record.toolName);
+            }
+
+            // --- Image injection from view_image tool (Feature 46) ---
+            if (record.structuredResult?.metadata?.imageMessage) {
+              const imageMsg = record.structuredResult.metadata.imageMessage as LLMMessage;
+              session.addMessage(imageMsg);
             }
 
             session.addMessage({
@@ -1080,7 +1090,10 @@ export async function runAgent(
   // --- Unified retry for both streaming and non-streaming (Feature 32) ---
   const runWithRetry = async (): Promise<AgentRunResult> => {
     log().info(`${stream ? 'Streaming' : 'Non-streaming'} run starting`);
-    log().info(`Input: "${input.substring(0, 100)}${input.length > 100 ? '...' : ''}"`);
+    const inputPreview = typeof input === 'string'
+      ? `${input.substring(0, 100)}${input.length > 100 ? '...' : ''}`
+      : `[multipart: ${input.length} part(s)]`;
+    log().info(`Input: "${inputPreview}"`);
 
     return await retryWithBackoff(
       () => executeLoop(),
@@ -1159,7 +1172,7 @@ export async function runAgent(
  */
 export async function runAgentStream(
   agent: Agent,
-  input: string,
+  input: string | LLMContentPart[],
   options?: RunOptions,
 ): Promise<AgentRunResult> {
   return runAgent(agent, input, { ...options, stream: true });

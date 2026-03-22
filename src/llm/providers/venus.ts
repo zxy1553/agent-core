@@ -50,9 +50,16 @@ interface ChatCompletionsRequest {
   stream_options?: { include_usage?: boolean };
 }
 
+/** A single part inside a multipart content array (Chat Completions format). */
+interface ChatContentPart {
+  type: 'text' | 'image_url';
+  text?: string;
+  image_url?: { url: string; detail?: string };
+}
+
 interface ChatMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
-  content: string | null;
+  content: string | null | ChatContentPart[];
   name?: string;
   tool_calls?: ChatToolCall[];
   tool_call_id?: string;
@@ -261,15 +268,44 @@ export class VenusProvider implements LLMProvider {
           })),
         });
       } else {
-        const content = typeof msg.content === 'string'
-          ? msg.content
-          : msg.content.map((p) => p.text ?? '').join('');
-
-        messages.push({
-          role: msg.role as 'system' | 'user' | 'assistant',
-          content,
-          name: msg.name,
-        });
+        // Regular message -- may be plain text or multipart (text + images)
+        if (typeof msg.content === 'string') {
+          messages.push({
+            role: msg.role as 'system' | 'user' | 'assistant',
+            content: msg.content,
+            name: msg.name,
+          });
+        } else {
+          // Check if any part is non-text (image_url)
+          const hasNonText = msg.content.some((p) => p.type !== 'text');
+          if (!hasNonText) {
+            // All text -- join into a single string for simplicity
+            messages.push({
+              role: msg.role as 'system' | 'user' | 'assistant',
+              content: msg.content.map((p) => p.text ?? '').join(''),
+              name: msg.name,
+            });
+          } else {
+            // Multipart content with image(s) -- emit Chat Completions content array
+            const parts: ChatContentPart[] = msg.content.map((p) => {
+              if (p.type === 'image_url' && p.imageUrl) {
+                return {
+                  type: 'image_url' as const,
+                  image_url: {
+                    url: p.imageUrl.url,
+                    detail: p.imageUrl.detail,
+                  },
+                };
+              }
+              return { type: 'text' as const, text: p.text ?? '' };
+            });
+            messages.push({
+              role: msg.role as 'system' | 'user' | 'assistant',
+              content: parts,
+              name: msg.name,
+            });
+          }
+        }
       }
     }
 

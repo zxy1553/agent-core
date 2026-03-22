@@ -68,6 +68,12 @@ export {
 } from './multiEditTool';
 export type { EditOperation } from './multiEditTool';
 
+// View image tools
+export {
+  viewImageTool,
+  viewImageTools,
+} from './viewImageTool';
+
 // Web fetch tools
 export {
   webFetchTool,
@@ -104,8 +110,9 @@ import { patchTools } from './patchTools';
 import { planTools } from './planTool';
 import { multiEditTools } from './multiEditTool';
 import { webFetchTools } from './webFetchTool';
+import { viewImageTools } from './viewImageTool';
 
 /**
  * All built-in tools combined
  */
-export const allTools = [...fileTools, ...shellTools, ...searchTools, ...patchTools, ...planTools, ...multiEditTools, ...webFetchTools];
+export const allTools = [...fileTools, ...shellTools, ...searchTools, ...patchTools, ...planTools, ...multiEditTools, ...webFetchTools, ...viewImageTools];

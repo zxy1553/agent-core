@@ -53,8 +53,15 @@ interface TIMIResponsesRequest {
   previous_response_id?: string;
 }
 
+/** A single part inside a multipart content array (Responses API format). */
+interface TIMIContentPart {
+  type: 'input_text' | 'input_image';
+  text?: string;
+  image_url?: string;
+}
+
 type TIMIInputItem =
-  | { role: 'user'; content: string }
+  | { role: 'user'; content: string | TIMIContentPart[] }
   | { role: 'assistant'; content: string }
   | { role: 'system'; content: string }
   | { type: 'function_call'; call_id: string; name: string; arguments: string }
@@ -260,15 +267,41 @@ export class TIMIProvider implements LLMProvider {
           });
         }
       } else {
-        // Regular message
-        const content = typeof msg.content === 'string'
-          ? msg.content
-          : msg.content.map(p => p.text ?? '').join('');
-
-        items.push({
-          role: msg.role as 'user' | 'assistant' | 'system',
-          content,
-        });
+        // Regular message -- may be plain text or multipart (text + images)
+        if (typeof msg.content === 'string') {
+          items.push({
+            role: msg.role as 'user' | 'assistant' | 'system',
+            content: msg.content,
+          });
+        } else if (msg.role === 'user') {
+          // Check if any part is non-text (image_url)
+          const hasNonText = msg.content.some((p) => p.type !== 'text');
+          if (!hasNonText) {
+            // All text -- join into a single string
+            items.push({
+              role: 'user',
+              content: msg.content.map((p) => p.text ?? '').join(''),
+            });
+          } else {
+            // Multipart content with image(s) -- emit Responses API content array
+            const parts: TIMIContentPart[] = msg.content.map((p) => {
+              if (p.type === 'image_url' && p.imageUrl) {
+                return {
+                  type: 'input_image' as const,
+                  image_url: p.imageUrl.url,
+                };
+              }
+              return { type: 'input_text' as const, text: p.text ?? '' };
+            });
+            items.push({ role: 'user', content: parts });
+          }
+        } else {
+          // Non-user roles (assistant, system) -- always flatten to string
+          items.push({
+            role: msg.role as 'assistant' | 'system',
+            content: msg.content.map((p) => p.text ?? '').join(''),
+          });
+        }
       }
     }
 
