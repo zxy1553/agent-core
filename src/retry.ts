@@ -284,14 +284,14 @@ export class ToolFailureTracker {
     const count = (this.consecutiveFailures.get(toolName) ?? 0) + 1;
     this.consecutiveFailures.set(toolName, count);
 
-    log().debug('[Feature 32] Tool failure recorded', {
+    log().debug('Tool failure recorded', {
       tool: toolName,
       consecutiveFailures: count,
       threshold: this.threshold,
     });
 
     if (count >= this.threshold) {
-      log().warn('[Feature 32] Dead-letter threshold reached', {
+      log().warn('Dead-letter threshold reached', {
         tool: toolName,
         consecutiveFailures: count,
         threshold: this.threshold,

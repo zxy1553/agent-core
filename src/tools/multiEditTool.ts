@@ -109,7 +109,7 @@ export const multiEditFileTool: ToolDefinition = {
       edits: EditOperation[];
     };
 
-    log().info(`[Feature 34] multi_edit_file invoked`, {
+    log().info('multi_edit_file invoked', {
       filePath: file_path,
       editCount: edits.length,
     });
@@ -117,7 +117,7 @@ export const multiEditFileTool: ToolDefinition = {
     try {
       // Validate absolute path
       if (!path.isAbsolute(file_path)) {
-        log().warn('[Feature 34] Rejected: not an absolute path', { file_path });
+        log().warn('Rejected: not an absolute path', { file_path });
         return 'Error: file_path must be an absolute path';
       }
 
@@ -153,7 +153,7 @@ export const multiEditFileTool: ToolDefinition = {
       const result = applyEditsToContent(originalContent, edits);
 
       if (!result.success) {
-        log().info('[Feature 34] Edit failed -- rollback (no changes written)', {
+        log().info('Edit failed, rolling back (no changes written)', {
           filePath: file_path,
           failedEditIndex: result.failedEditIndex,
           error: result.errorMessage,
@@ -172,7 +172,7 @@ export const multiEditFileTool: ToolDefinition = {
       const byteSize = Buffer.byteLength(result.content, 'utf-8');
       const editLabel = edits.length === 1 ? '1 edit' : `${edits.length} edits`;
 
-      log().info(`[Feature 34] Successfully applied ${editLabel}`, {
+      log().info(`Successfully applied ${editLabel}`, {
         filePath: file_path,
         editCount: edits.length,
         isCreation,

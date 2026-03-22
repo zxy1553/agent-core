@@ -36,13 +36,15 @@ import type {
   AgentStreamEvent,
   ToolCallRecord,
   ToolDefinition,
+  ToolResult,
   RunOptions,
   RunHooks,
   TurnContext,
   TurnResult,
   ToolApprovalRequest,
 } from './types';
-import { AgentStreamEventType } from './types';
+import { AgentStreamEventType, ToolErrorType } from './types';
+import { normalizeToolResult } from './tools/toolResult';
 import type { Agent } from './agent';
 import { getProvider, ensureClientInitialized, getModelContextWindow } from './client';
 import { initModelsDev } from './models-dev';
@@ -220,57 +222,64 @@ async function executeToolCall(
     }
   }
 
-  // --- Execute ---
-  let result: string;
+  // --- Execute & normalize to ToolResult (Feature 35) ---
+  let structured: ToolResult;
   try {
-    result = await tool.execute(args);
+    const rawResult = await tool.execute(args);
+    structured = normalizeToolResult(rawResult);
   } catch (err) {
     const execError = new ToolExecutionError(tool.name, err, { toolArgs: args });
-    result = execError.message;
+    structured = {
+      llmContent: execError.message,
+      error: { message: execError.message, type: ToolErrorType.EXECUTION_FAILED },
+    };
   }
 
-  // --- onAfterToolExec hook ---
+  // --- onAfterToolExec hook (operates on llmContent string for backward compat) ---
   if (hooks?.onAfterToolExec) {
-    const transformed = await hooks.onAfterToolExec(tool.name, args, result, turnCtx);
+    const transformed = await hooks.onAfterToolExec(tool.name, args, structured.llmContent, turnCtx);
     if (typeof transformed === 'string') {
-      result = transformed;
+      structured = { ...structured, llmContent: transformed };
     }
   }
 
+  // Convenience alias for the string path (truncation, lint, etc.)
+  let result = structured.llmContent;
+
   // --- Lint-after-edit (Feature 30) ---
-  if (isFileEditingTool(tool.name) && !result.startsWith('Error')) {
+  if (isFileEditingTool(tool.name) && !structured.error) {
     try {
       const config = getConfig();
       const lintConfig = config.lint;
       if (lintConfig?.enabled) {
-        log().info('[Feature 30] Lint-after-edit triggered', {
+        log().info('Running lint after edit', {
           tool: tool.name,
           command: lintConfig.command ?? 'npx tsc --noEmit',
         });
         const lintRunner = new LintRunner();
         const lintResult = await lintRunner.run(lintConfig);
         if (!lintResult.success && lintResult.output) {
-          log().info('[Feature 30] Lint errors detected -- appending to tool result', {
+          log().info('Lint errors detected after edit', {
             tool: tool.name,
             exitCode: lintResult.exitCode,
             outputLength: lintResult.output.length,
           });
           result += formatLintErrors(lintResult.output);
         } else {
-          log().info('[Feature 30] Lint passed (no errors)', { tool: tool.name });
+          log().info('Lint passed after edit', { tool: tool.name });
         }
       } else {
-        log().debug('[Feature 30] Lint-after-edit disabled (lint.enabled is not true)');
+        log().debug('Lint-after-edit skipped (not enabled)');
       }
     } catch {
       // Config not loaded or lint error -- do not crash the agent loop
-      log().debug('[Feature 30] Lint-after-edit skipped (config not available)');
+      log().debug('Lint-after-edit skipped (config not available)');
     }
-  } else if (isFileEditingTool(tool.name)) {
-    log().debug('[Feature 30] Lint-after-edit skipped (tool returned error)');
+  } else if (isFileEditingTool(tool.name) && structured.error) {
+    log().debug('Lint-after-edit skipped (tool returned error)');
   }
 
-  // --- Output truncation ---
+  // --- Output truncation (applied to llmContent) ---
   const truncated = truncateOutput(result, truncationOptions);
   if (truncated.truncated) {
     log().debug('Tool output truncated', {
@@ -280,6 +289,7 @@ async function executeToolCall(
       removedBytes: truncated.removedBytes,
     });
     result = truncated.content;
+    structured = { ...structured, llmContent: result };
   }
 
   // Determine approval status for the record
@@ -292,6 +302,7 @@ async function executeToolCall(
     result,
     timestamp,
     approvalStatus: wasApprovalRequired ? 'approved' : 'not_required',
+    structuredResult: structured,
   };
 }
 
@@ -571,7 +582,7 @@ export async function runAgent(
     initialDelayMs: appConfig?.retry?.initialDelayMs ?? DEFAULT_RETRY_OPTIONS.initialDelayMs,
     maxDelayMs: appConfig?.retry?.maxDelayMs ?? DEFAULT_RETRY_OPTIONS.maxDelayMs,
   };
-  log().info('[Feature 32] Retry config', retryConfig);
+  log().info('Retry config', retryConfig);
 
   // --- Dead-letter tool failure tracker (Feature 32) ---
   const toolFailureTracker = new ToolFailureTracker();
@@ -713,8 +724,7 @@ export async function runAgent(
       const usageSummary = session.getUsageSummary();
       const lastTurnUsage = session.getLastTurnUsage();
       if (lastTurnUsage) {
-        log().info('[Feature 27] Turn usage recorded', {
-          turn: turn + 1,
+        log().info(`Turn ${turn + 1} usage`, {
           inputTokens: lastTurnUsage.usage.inputTokens,
           outputTokens: lastTurnUsage.usage.outputTokens,
           totalTokens: lastTurnUsage.usage.totalTokens,
@@ -831,21 +841,24 @@ export async function runAgent(
             const call = turnToolCalls[i];
             toolCallRecords.push(record);
 
-            // Dead-letter tracking (Feature 32)
+            // Dead-letter tracking (Feature 32) -- now uses structured error (Feature 35)
             let toolContent = record.result;
-            const isToolError = record.result.startsWith('Tool "') && record.result.includes('failed:');
+            const isToolError = !!record.structuredResult?.error ||
+              (record.result.startsWith('Tool "') && record.result.includes('failed:'));
             if (isToolError) {
               const deadLetterWarning = toolFailureTracker.recordFailure(record.toolName);
               if (deadLetterWarning) {
-                log().warn('[Feature 32] Dead-letter warning emitted', {
+                log().warn('Tool reached dead-letter threshold', {
                   tool: record.toolName,
                   consecutiveFailures: toolFailureTracker.getFailureCount(record.toolName),
+                  errorType: record.structuredResult?.error?.type,
                 });
                 toolContent = `${record.result}\n\n${deadLetterWarning}`;
               } else {
-                log().debug('[Feature 32] Tool failure tracked', {
+                log().debug('Tool failure tracked', {
                   tool: record.toolName,
                   consecutiveFailures: toolFailureTracker.getFailureCount(record.toolName),
+                  errorType: record.structuredResult?.error?.type,
                 });
               }
             } else {
@@ -862,12 +875,18 @@ export async function runAgent(
               emitEvent({
                 type: AgentStreamEventType.tool_result,
                 message: `Tool ${record.toolName} returned result`,
-                data: { toolName: record.toolName, result: record.result },
+                data: {
+                  toolName: record.toolName,
+                  result: record.result,
+                  displayContent: record.structuredResult?.displayContent,
+                  errorType: record.structuredResult?.error?.type,
+                },
               });
             }
 
             log().info(`  Tool result: ${record.toolName} (${record.result.length} chars)`, {
               result: record.result.substring(0, 120) + (record.result.length > 120 ? '...' : ''),
+              hasStructuredError: !!record.structuredResult?.error,
             });
           }
         } else {
@@ -891,21 +910,24 @@ export async function runAgent(
 
             toolCallRecords.push(record);
 
-            // Dead-letter tracking (Feature 32)
+            // Dead-letter tracking (Feature 32) -- now uses structured error (Feature 35)
             let toolContent = record.result;
-            const isToolError = record.result.startsWith('Tool "') && record.result.includes('failed:');
+            const isToolError = !!record.structuredResult?.error ||
+              (record.result.startsWith('Tool "') && record.result.includes('failed:'));
             if (isToolError) {
               const deadLetterWarning = toolFailureTracker.recordFailure(record.toolName);
               if (deadLetterWarning) {
-                log().warn('[Feature 32] Dead-letter warning emitted', {
+                log().warn('Tool reached dead-letter threshold', {
                   tool: record.toolName,
                   consecutiveFailures: toolFailureTracker.getFailureCount(record.toolName),
+                  errorType: record.structuredResult?.error?.type,
                 });
                 toolContent = `${record.result}\n\n${deadLetterWarning}`;
               } else {
-                log().debug('[Feature 32] Tool failure tracked', {
+                log().debug('Tool failure tracked', {
                   tool: record.toolName,
                   consecutiveFailures: toolFailureTracker.getFailureCount(record.toolName),
+                  errorType: record.structuredResult?.error?.type,
                 });
               }
             } else {
@@ -922,12 +944,18 @@ export async function runAgent(
               emitEvent({
                 type: AgentStreamEventType.tool_result,
                 message: `Tool ${record.toolName} returned result`,
-                data: { toolName: record.toolName, result: record.result },
+                data: {
+                  toolName: record.toolName,
+                  result: record.result,
+                  displayContent: record.structuredResult?.displayContent,
+                  errorType: record.structuredResult?.error?.type,
+                },
               });
             }
 
             log().info(`  Tool result: ${record.toolName} (${record.result.length} chars)`, {
               result: record.result.substring(0, 120) + (record.result.length > 120 ? '...' : ''),
+              hasStructuredError: !!record.structuredResult?.error,
             });
           }
         }
@@ -945,11 +973,10 @@ export async function runAgent(
           const changedFiles = diffTracker.getChangedFiles();
           const allDiffs = diffTracker.getDiff();
           const unifiedDiff = diffTracker.getUnifiedDiff();
-          log().info(`[Feature 29] Turn diff: ${changedFiles.length} file(s) changed`, {
-            turn: turn + 1,
+          log().info(`Turn ${turn + 1} diff: ${changedFiles.length} file(s) changed`, {
             files: allDiffs.map((d) => ({ path: d.filePath, change: d.changeType })),
           });
-          log().debug('[Feature 29] Unified diff output', {
+          log().debug('Unified diff output', {
             diffLength: unifiedDiff?.length ?? 0,
             diff: unifiedDiff?.substring(0, 500),
           });
@@ -959,7 +986,7 @@ export async function runAgent(
             data: { changedFiles, unifiedDiff },
           });
         } else {
-          log().debug('[Feature 29] No file changes detected this turn', { turn: turn + 1 });
+          log().debug('No file changes detected this turn', { turn: turn + 1 });
         }
 
         // Continue the loop

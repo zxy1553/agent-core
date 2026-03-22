@@ -136,7 +136,7 @@ export class LintRunner {
 
               // Non-zero exit code (lint errors found)
               const exitCode = error.code ?? -1;
-              log().info('[Feature 30] Lint command returned errors', { command, exitCode, outputLength: output.length });
+              log().info('Lint command returned errors', { command, exitCode, outputLength: output.length });
               resolve({
                 success: false,
                 output,
@@ -146,7 +146,7 @@ export class LintRunner {
             }
 
             // Success (exit code 0)
-            log().info('[Feature 30] Lint command passed', { command, outputLength: output.length });
+            log().info('Lint command passed', { command, outputLength: output.length });
             resolve({
               success: true,
               output,
