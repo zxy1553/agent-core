@@ -277,3 +277,24 @@
   - Registered view_image in tools/index.ts allTools array
   - 28 unit tests in multimodal.test.ts (all passing), 0 lint errors, 0 regressions
   - Design reference: Codex view_image tool + inject_response_items pattern, Chat Completions image_url content part spec, Responses API input_image content item spec
+
+[2026-03-22 20:50] Task ID: 11 - CLI Adapter Rewrite - Status: COMPLETE
+  - Complete rewrite of src/adapters/cli.ts: CoreEvent-driven REPL replacing old bare-bones readline adapter
+  - CoreEventEmitter integration: adapter owns emitter, subscribes for all rendering, passes via bridge to runAgent
+  - Streaming rendering: content_delta written to stdout in real-time, content_done adds newline
+  - Thinking rendering: thinking_delta displayed with dim/italic visual distinction prefix
+  - Tool progress: tool_call_start shows "running..." with args summary, tool_call_done shows duration
+  - Tool approval UI: renders tool name + args, prompts y/n for user decision
+  - 7 slash commands: /help, /new, /resume [id], /model, /compact, /sessions, /exit
+  - Ctrl+C handling: single press during active run interrupts via AbortController, double press at idle exits
+  - Plan update rendering: shows [x]/[>]/[ ] checklist from plan_update events
+  - Usage rendering: shows token count and cost from usage events
+  - Turn diff rendering: lists changed files from turn_diff events
+  - Error routing: error + run_error events to stderr, lint_error events to stderr
+  - Compaction events: compaction_start/compaction_done rendered with token counts
+  - Session integration: auto-save after each turn, /new resets session, /resume loads from disk
+  - Testable via injectable writer interfaces (stdout/stderr) -- no real TTY needed
+  - No external TUI dependencies -- raw readline + ANSI escape codes only
+  - Created docs/specs/11.md requirements document
+  - 35 unit tests in cli-adapter.test.ts (all passing), 0 lint errors, 909 total tests passing
+  - Design reference: Codex debug-client REPL + Gemini CLI streaming render + OpenCode slash commands
