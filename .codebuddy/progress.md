@@ -311,3 +311,19 @@
   - Environment config: SEARCH_PROVIDER, TAVILY_API_KEY, SEARXNG_URL (future) in .env.example
   - Created docs/specs/42.md requirements document
   - 40 unit tests in webSearchTool.test.ts (all passing), 0 lint errors, 909 total tests passing
+
+[2026-03-22 20:52] Task ID: 54 - E2E Test Infrastructure (TestRig + InteractiveRun) - Status: DONE
+  - Created src/test-utils/test-rig.ts: InteractiveRun class (PTY wrapper) + TestRig class (test lifecycle)
+  - InteractiveRun: type(), sendKeys(), sendText(), sendLine(), expectText(), expectExit(), kill(), clearOutput()
+  - TestRig: setup(), createFile(), readFile(), fileExists(), runInteractive(), runCommand(), run(), cleanup()
+  - Built-in stripAnsi() function (ANSI escape code removal, avoids ESM-only strip-ansi dependency)
+  - Built-in poll() utility for polling-based assertions with configurable timeout and interval
+  - Uses @lydell/node-pty@1.1.0 for cross-platform PTY allocation (same as Gemini CLI)
+  - Temp directory isolation per test with auto-cleanup (respects KEEP_OUTPUT env var)
+  - Auto-writes agent-core.json config to temp dir with configurable overrides
+  - Added e2e project to jest.config.js (matches __tests__/e2e/**/*.test.ts, 120s timeout)
+  - Added test:e2e script to package.json (jest --selectProjects e2e --forceExit)
+  - Created src/__tests__/e2e/agent-session.test.ts: placeholder E2E test demonstrating usage pattern
+  - Barrel export from src/test-utils/index.ts
+  - 27 unit tests in test-rig.test.ts (all passing), 0 lint errors
+  - Design reference: Gemini CLI packages/test-utils/src/test-rig.ts InteractiveRun/TestRig pattern

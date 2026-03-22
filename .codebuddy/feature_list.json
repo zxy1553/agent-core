@@ -551,7 +551,7 @@
     "title": "E2E Test Infrastructure (TestRig + InteractiveRun)",
     "description": "Reusable PTY-based test harness for end-to-end CLI testing. InteractiveRun wraps node-pty with type/sendKeys/expectText/expectExit. TestRig manages temp dirs, config files, process lifecycle. Ref: gemini-cli test-rig.ts.",
     "dependencies": [],
-    "passes": false,
+    "passes": true,
     "priority": 6,
     "phase": "Phase 7: Intelligence",
     "requirements_doc": "docs/specs/54.md",
