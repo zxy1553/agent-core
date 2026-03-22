@@ -354,15 +354,14 @@
   {
     "id": 33,
     "title": "Memory / Notepad Tool",
-    "description": "Save and recall information across sessions. Project-level memory store (~/.agent-core/memory/<project-hash>.json). read_memory/write_memory tools. Auto-inject relevant memories into system prompt. Ref: gemini-cli save_memory tool, aider .aider.memory.",
-    "dependencies": [8],
+    "description": "save_memory tool with dual scope: user-level (~/.agent-core/MEMORY.md) for cross-project preferences, project-level (AGENTS.md ## Agent Memories) for project facts. LLM chooses scope. User-level auto-injected into system prompt. Ref: gemini-cli save_memory tool.",
+    "dependencies": [5, 14],
     "passes": false,
     "priority": 7,
     "phase": "Phase 7: Intelligence",
-    "requirements_doc": null,
-    "test_files": []
-  },
-  {
+    "requirements_doc": "docs/specs/33.md",
+    "test_files": ["src/__tests__/memoryTool.test.ts"]
+  }  {
     "id": 34,
     "title": "Multi-Edit Tool",
     "description": "Apply multiple edits to a single file atomically. Accept array of {old_string, new_string} pairs, apply sequentially, validate no conflicts. More efficient than repeated single-edit calls. Ref: opencode multiedit tool, codex patch-based editing.",
@@ -420,15 +419,14 @@
   {
     "id": 42,
     "title": "Web Search Grounding",
-    "description": "Google/Bing search integration for real-time information grounding. Search tool that returns snippets + URLs, optionally auto-fetch top results. Ref: gemini-cli google_web_search.",
-    "dependencies": [],
+    "description": "Web search integration for real-time information grounding. Provider-agnostic SearchProvider interface with Tavily (default) and SearXNG backends. Search tool that returns snippets + URLs + optional answer summary. Ref: gemini-cli google_web_search, DeerFlow multi-engine approach.",
+    "dependencies": [31],
     "passes": false,
     "priority": 7,
     "phase": "Phase 7: Intelligence",
-    "requirements_doc": null,
+    "requirements_doc": "docs/specs/42.md",
     "test_files": []
-  },
-  {
+  }  {
     "id": 43,
     "title": "Hooks / Lifecycle Events",
     "description": "Extensible lifecycle hook system: BeforeTool/AfterTool, BeforeAgent/AfterAgent, BeforeModel/AfterModel, SessionStart/SessionEnd, PreCompress, Notification. Allows injecting custom behavior (audit, PII filtering, logging, context injection) without modifying source. Ref: gemini-cli hook system, opencode plugin event system (tool.execute.before/after, session.*, message.*, file.*, permission.*).",
@@ -466,11 +464,11 @@
     "title": "Multimodal Input (Image/PDF)",
     "description": "Support image and PDF input in conversations. view_image tool for reading images (base64 injection, resize for token efficiency). Image paste from clipboard. PDF text extraction. Ref: codex view_image tool + image paste + base64 injection + resize, gemini-cli multimodal from PDFs/images/sketches.",
     "dependencies": [],
-    "passes": false,
+    "passes": true,
     "priority": 7,
     "phase": "Phase 7: Intelligence",
-    "requirements_doc": null,
-    "test_files": []
+    "requirements_doc": "docs/specs/46.md",
+    "test_files": ["src/__tests__/multimodal.test.ts"]
   },
   {
     "id": 47,

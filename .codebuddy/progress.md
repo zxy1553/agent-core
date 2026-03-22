@@ -266,3 +266,14 @@
   - Exported all types and classes from index.ts barrel (19 event types, 4 submission types, emitter, bridge)
   - 40 unit tests in events.test.ts (all passing), 0 lint errors
   - Design reference: Codex protocol.rs SQ/EQ pattern + Gemini CLI ServerGeminiStreamEvent union + OpenCode Event emitter
+
+[2026-03-22 20:45] Task ID: 46 - Multimodal Input (Image) - Status: COMPLETE
+  - Scope: text + image only (no PDF/DOCX/video -- those are not multimodal)
+  - Fixed Venus provider: extended ChatMessage to support ChatContentPart[], convertMessages now emits image_url content parts instead of discarding them
+  - Fixed TIMI provider: extended TIMIInputItem to support TIMIContentPart[], convertMessages now emits input_image content parts for Responses API
+  - Created src/fileMedia.ts: isImageFile, getMimeType, fileToDataUrl, fileToImageContentPart, SUPPORTED_IMAGE_EXTENSIONS (no external dependencies)
+  - Created src/tools/viewImageTool.ts: view_image tool reads local image, encodes as base64 data URL, returns structured ToolResult with imageMessage metadata for runner injection
+  - Extended runner input: runAgent now accepts string | LLMContentPart[], both parallel and serial execution paths inject imageMessage from view_image tool metadata
+  - Registered view_image in tools/index.ts allTools array
+  - 28 unit tests in multimodal.test.ts (all passing), 0 lint errors, 0 regressions
+  - Design reference: Codex view_image tool + inject_response_items pattern, Chat Completions image_url content part spec, Responses API input_image content item spec
