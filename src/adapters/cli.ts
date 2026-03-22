@@ -782,6 +782,64 @@ export class CLIAdapter extends BaseAdapter {
         },
       },
       {
+        name: '/export',
+        description: 'Export session as JSON or Markdown (usage: /export [json|md] [filename])',
+        handler: async (args: string) => {
+          const parts = args.trim().split(/\s+/);
+          const formatArg = parts[0]?.toLowerCase();
+          const customFilename = parts.slice(1).join('_');
+
+          // Parse format
+          let format: 'json' | 'md' = 'json';
+          if (formatArg === 'md' || formatArg === 'markdown') {
+            format = 'md';
+          } else if (formatArg && formatArg !== 'json') {
+            // Unknown format, treat as filename
+            this._writeln(
+              `  ${this._style(ANSI.yellow, 'Unknown format')}: ${formatArg}. Use 'json' or 'md'.`,
+            );
+            return true;
+          }
+
+          // Check if session has content
+          if (this._session.messageCount === 0) {
+            this._writeln('  No messages to export. Session is empty.');
+            return true;
+          }
+
+          try {
+            // Import export functions
+            const {
+              exportSessionJSON,
+              exportSessionMarkdown,
+              writeExportFile,
+              generateExportFilename,
+            } = await import('../export');
+
+            // Generate content
+            const content =
+              format === 'json'
+                ? exportSessionJSON(this._session)
+                : exportSessionMarkdown(this._session);
+
+            // Determine filename
+            const filename = customFilename || generateExportFilename(this._session);
+
+            // Write file
+            const filePath = await writeExportFile(content, filename, format);
+            const displayPath = this._style(ANSI.green, filePath);
+
+            this._writeln(`  Session exported to: ${displayPath}`);
+            this._writeln(`  Format: ${format.toUpperCase()}, Messages: ${this._session.messageCount}`);
+          } catch (err) {
+            this._writeln(
+              `  ${this._style(ANSI.red, 'Failed to export')}: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          }
+          return true;
+        },
+      },
+      {
         name: '/exit',
         description: 'Exit the REPL',
         handler: () => {

@@ -67,10 +67,16 @@ import { evaluatePermission, type PermissionRule } from './permissions';
 import { McpConnectionManager } from './mcp';
 import { TurnDiffTracker } from './diffTracker';
 import { LintRunner, isFileEditingTool, formatLintErrors } from './lint';
+import { isFileFormattingTool, formatFile } from './formatter';
 import type { DetailedUsage } from './usage';
 import { retryWithBackoff, ToolFailureTracker, DEFAULT_RETRY_OPTIONS } from './retry';
 import { initIgnoreManager } from './ignore';
 import { getMode, getModePermissionRules } from './modes';
+import {
+  ModelAvailabilityService,
+  createFallbackHandler,
+  type ModelFallbackEvent,
+} from './fallback';
 
 // ============================================================================
 // Constants
@@ -260,6 +266,49 @@ async function executeToolCall(
 
   // Convenience alias for the string path (truncation, lint, etc.)
   let result = structured.llmContent;
+
+  // --- Formatter Integration (Feature 53) ---
+  // Run formatter BEFORE lint check so lint sees properly formatted code
+  if (isFileFormattingTool(tool.name) && !structured.error) {
+    try {
+      const config = getConfig();
+      const formatterConfig = config.formatter;
+      // Default to enabled if not explicitly disabled
+      const formatterEnabled = formatterConfig?.enabled !== false;
+      if (formatterEnabled) {
+        // Extract file path from tool arguments
+        const filePath = args.path || args.filePath || args.file;
+        if (typeof filePath === 'string') {
+          log().info('Running formatter after edit', { tool: tool.name, file: filePath });
+          const formatResult = await formatFile(filePath);
+          if (!formatResult.success && formatResult.formatterName !== 'none') {
+            log().warn('Formatter failed (non-blocking)', {
+              tool: tool.name,
+              formatter: formatResult.formatterName,
+              exitCode: formatResult.exitCode,
+              output: formatResult.output.substring(0, 200),
+            });
+            // Formatter failure is non-blocking -- just log a warning
+            // The LLM can see the unformatted code and decide what to do
+          } else if (formatResult.success && formatResult.formatterName !== 'none') {
+            log().info('Formatter succeeded', {
+              tool: tool.name,
+              formatter: formatResult.formatterName,
+            });
+          }
+        } else {
+          log().debug('Formatter skipped (no file path in args)', { tool: tool.name });
+        }
+      } else {
+        log().debug('Formatter skipped (disabled)');
+      }
+    } catch {
+      // Config not loaded or formatter error -- do not crash the agent loop
+      log().debug('Formatter skipped (config not available)');
+    }
+  } else if (isFileFormattingTool(tool.name) && structured.error) {
+    log().debug('Formatter skipped (tool returned error)');
+  }
 
   // --- Lint-after-edit (Feature 30) ---
   if (isFileEditingTool(tool.name) && !structured.error) {
@@ -613,6 +662,33 @@ export async function runAgent(
   };
   log().info('Retry config', retryConfig);
 
+  // --- Model Fallback (Feature 50) ---
+  const availabilityService = new ModelAvailabilityService();
+  const fallbackHandler = createFallbackHandler(
+    effectiveModel,
+    appConfig?.fallback,
+    availabilityService,
+    (event: ModelFallbackEvent) => {
+      log().info('Model fallback event', {
+        from: event.originalModel,
+        to: event.fallbackModel,
+        reason: event.reason,
+      });
+      emitEvent({
+        type: AgentStreamEventType.model_fallback,
+        message: `Switching from ${event.originalModel} to ${event.fallbackModel} due to ${event.reason}`,
+        data: event,
+      });
+    },
+  );
+  log().info('Fallback handler initialized', {
+    enabled: fallbackHandler.isEnabled(),
+    chain: fallbackHandler.getChain().map((e) => e.model),
+  });
+
+  // Track the current effective model (may change due to fallback)
+  let currentModel = effectiveModel;
+
   // --- Dead-letter tool failure tracker (Feature 32) ---
   const toolFailureTracker = new ToolFailureTracker();
 
@@ -700,7 +776,7 @@ export async function runAgent(
       const turnCtx: TurnContext = {
         turnIndex: turn,
         agentName: agent.name,
-        model: effectiveModel,
+        model: currentModel,
         toolCallCount: toolCallRecords.length,
         sessionId: session.id,
       };
@@ -708,8 +784,11 @@ export async function runAgent(
       // Reset diff tracker at the start of each turn (Feature 29)
       diffTracker.reset();
 
+      // Reset fallback sticky retry states at turn boundary (Feature 50)
+      fallbackHandler.resetTurn();
+
       const request: LLMRequest = {
-        model: effectiveModel,
+        model: currentModel,
         instructions: agent.instructions,
         messages: session.getMessagesForRequest(),
         tools: llmTools.length > 0 ? llmTools : undefined,
@@ -736,27 +815,46 @@ export async function runAgent(
       let turnResponseId: string;
       let turnUsage: { inputTokens: number; outputTokens: number; totalTokens: number };
 
-      if (stream) {
-        // Streaming path
-        const streamResult = await executeStreamTurn(provider, request, emitEvent);
-        turnContent = streamResult.content;
-        turnToolCalls = streamResult.toolCalls;
-        turnResponseId = streamResult.responseId;
-        turnUsage = streamResult.usage;
-        fullText += turnContent;
-      } else {
-        // Non-streaming path
-        const response: LLMResponse = await provider.complete(request);
-        turnContent = response.content;
-        turnToolCalls = response.toolCalls;
-        turnResponseId = response.id || '';
-        turnUsage = response.usage;
-        fullText += turnContent;
+      try {
+        if (stream) {
+          // Streaming path
+          const streamResult = await executeStreamTurn(provider, request, emitEvent);
+          turnContent = streamResult.content;
+          turnToolCalls = streamResult.toolCalls;
+          turnResponseId = streamResult.responseId;
+          turnUsage = streamResult.usage;
+          fullText += turnContent;
+        } else {
+          // Non-streaming path
+          const response: LLMResponse = await provider.complete(request);
+          turnContent = response.content;
+          turnToolCalls = response.toolCalls;
+          turnResponseId = response.id || '';
+          turnUsage = response.usage;
+          fullText += turnContent;
+        }
+      } catch (turnError) {
+        // --- Model Fallback (Feature 50) ---
+        // Check if this error should trigger a model fallback
+        const fallbackResult = fallbackHandler.handleError(turnError, currentModel);
+        if (fallbackResult.success && fallbackResult.newModel) {
+          // Update the current model and retry this turn
+          currentModel = fallbackResult.newModel;
+          log().info('Retrying turn with fallback model', {
+            newModel: currentModel,
+            reason: fallbackResult.event?.reason,
+          });
+          // Decrement turn counter to retry this turn
+          turn--;
+          continue;
+        }
+        // If fallback didn't handle it, re-throw
+        throw turnError;
       }
 
       // Record usage and turn
       session.recordUsage(turnUsage);
-      session.recordDetailedUsage(turn, effectiveModel, turnUsage as DetailedUsage);
+      session.recordDetailedUsage(turn, currentModel, turnUsage as DetailedUsage);
       session.incrementTurn();
 
       // --- Emit usage event (Feature 27) ---
