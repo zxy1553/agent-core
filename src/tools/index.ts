@@ -52,6 +52,14 @@ export {
 } from './planTool';
 export type { PlanItem, StepStatus, UpdatePlanArgs } from './planTool';
 
+// Multi-edit tools
+export {
+  multiEditFileTool,
+  applyEditsToContent,
+  multiEditTools,
+} from './multiEditTool';
+export type { EditOperation } from './multiEditTool';
+
 // Truncation utilities
 export {
   truncateOutput,
@@ -70,8 +78,9 @@ import { shellTools } from './shellTools';
 import { searchTools } from './searchTools';
 import { patchTools } from './patchTools';
 import { planTools } from './planTool';
+import { multiEditTools } from './multiEditTool';
 
 /**
  * All built-in tools combined
  */
-export const allTools = [...fileTools, ...shellTools, ...searchTools, ...patchTools, ...planTools];
+export const allTools = [...fileTools, ...shellTools, ...searchTools, ...patchTools, ...planTools, ...multiEditTools];

@@ -95,6 +95,10 @@ export {
   clearAllPlans,
   planTools,
   PLANNING_GUIDELINES,
+  // Multi-edit tools
+  multiEditFileTool,
+  applyEditsToContent,
+  multiEditTools,
   // Security helpers
   COMMAND_WHITELIST,
   COMMAND_BLACKLIST,
@@ -111,6 +115,7 @@ export {
 } from './tools';
 export type { TruncationOptions, TruncationResult } from './tools';
 export type { PlanItem, StepStatus, UpdatePlanArgs } from './tools';
+export type { EditOperation } from './tools';
 
 // LLM provider layer
 export type {
@@ -177,6 +182,19 @@ export {
 } from './permissions';
 export type { PermissionRule, PermissionDecision } from './permissions';
 
+// Lint-after-edit (Feature 30)
+export {
+  LintRunner,
+  FILE_EDITING_TOOLS,
+  isFileEditingTool,
+  formatLintErrors,
+  DEFAULT_LINT_COMMAND,
+  DEFAULT_LINT_TIMEOUT,
+  MAX_LINT_OUTPUT_LINES,
+  MAX_LINT_OUTPUT_BYTES,
+} from './lint';
+export type { LintConfig, LintResult } from './lint';
+
 // MCP Client
 export {
   McpConnectionManager,
@@ -190,6 +208,24 @@ export {
   MCP_DEFAULT_TIMEOUT,
 } from './mcp';
 export type { McpServerConfig, McpServerStatusInfo, McpToolInfo } from './mcp';
+
+// Diff Tracking (Feature 29)
+export {
+  TurnDiffTracker,
+  ZERO_HASH,
+} from './diffTracker';
+export type { FileSnapshot, FileDiff } from './diffTracker';
+
+// Retry / Error Recovery
+export {
+  retryWithBackoff,
+  computeBackoff,
+  isRetryableError,
+  sleep,
+  ToolFailureTracker,
+  DEFAULT_RETRY_OPTIONS,
+} from './retry';
+export type { RetryOptions } from './retry';
 
 // Models.dev external model metadata
 export {
@@ -207,3 +243,18 @@ export type {
   ModelsDevProvider,
   ModelsDevData,
 } from './models-dev';
+
+// Usage tracking (Feature #27)
+export {
+  normalizeUsage,
+  sumUsage,
+  calculateCost,
+  createTurnUsageRecord,
+  emptyUsage,
+} from './usage';
+export type {
+  DetailedUsage,
+  TurnUsageRecord,
+  UsagePricing,
+  UsageSummary,
+} from './usage';
