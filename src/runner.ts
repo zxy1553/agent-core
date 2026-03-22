@@ -243,21 +243,31 @@ async function executeToolCall(
       const config = getConfig();
       const lintConfig = config.lint;
       if (lintConfig?.enabled) {
-        log().debug('Running lint-after-edit', { tool: tool.name });
+        log().info('[Feature 30] Lint-after-edit triggered', {
+          tool: tool.name,
+          command: lintConfig.command ?? 'npx tsc --noEmit',
+        });
         const lintRunner = new LintRunner();
         const lintResult = await lintRunner.run(lintConfig);
         if (!lintResult.success && lintResult.output) {
-          log().info('Lint errors detected after tool edit', {
+          log().info('[Feature 30] Lint errors detected -- appending to tool result', {
             tool: tool.name,
             exitCode: lintResult.exitCode,
+            outputLength: lintResult.output.length,
           });
           result += formatLintErrors(lintResult.output);
+        } else {
+          log().info('[Feature 30] Lint passed (no errors)', { tool: tool.name });
         }
+      } else {
+        log().debug('[Feature 30] Lint-after-edit disabled (lint.enabled is not true)');
       }
     } catch {
       // Config not loaded or lint error -- do not crash the agent loop
-      log().debug('Lint-after-edit skipped (config not available)');
+      log().debug('[Feature 30] Lint-after-edit skipped (config not available)');
     }
+  } else if (isFileEditingTool(tool.name)) {
+    log().debug('[Feature 30] Lint-after-edit skipped (tool returned error)');
   }
 
   // --- Output truncation ---
@@ -561,6 +571,7 @@ export async function runAgent(
     initialDelayMs: appConfig?.retry?.initialDelayMs ?? DEFAULT_RETRY_OPTIONS.initialDelayMs,
     maxDelayMs: appConfig?.retry?.maxDelayMs ?? DEFAULT_RETRY_OPTIONS.maxDelayMs,
   };
+  log().info('[Feature 32] Retry config', retryConfig);
 
   // --- Dead-letter tool failure tracker (Feature 32) ---
   const toolFailureTracker = new ToolFailureTracker();
@@ -702,6 +713,16 @@ export async function runAgent(
       const usageSummary = session.getUsageSummary();
       const lastTurnUsage = session.getLastTurnUsage();
       if (lastTurnUsage) {
+        log().info('[Feature 27] Turn usage recorded', {
+          turn: turn + 1,
+          inputTokens: lastTurnUsage.usage.inputTokens,
+          outputTokens: lastTurnUsage.usage.outputTokens,
+          totalTokens: lastTurnUsage.usage.totalTokens,
+          reasoningTokens: lastTurnUsage.usage.reasoningTokens,
+          cacheReadTokens: lastTurnUsage.usage.cacheReadTokens,
+          cumulativeTotal: usageSummary.totalUsage.totalTokens,
+          totalCost: usageSummary.totalCost,
+        });
         emitEvent({
           type: AgentStreamEventType.usage,
           message: `Turn ${turn + 1} usage: ${lastTurnUsage.usage.totalTokens} tokens`,
@@ -816,7 +837,16 @@ export async function runAgent(
             if (isToolError) {
               const deadLetterWarning = toolFailureTracker.recordFailure(record.toolName);
               if (deadLetterWarning) {
+                log().warn('[Feature 32] Dead-letter warning emitted', {
+                  tool: record.toolName,
+                  consecutiveFailures: toolFailureTracker.getFailureCount(record.toolName),
+                });
                 toolContent = `${record.result}\n\n${deadLetterWarning}`;
+              } else {
+                log().debug('[Feature 32] Tool failure tracked', {
+                  tool: record.toolName,
+                  consecutiveFailures: toolFailureTracker.getFailureCount(record.toolName),
+                });
               }
             } else {
               toolFailureTracker.recordSuccess(record.toolName);
@@ -867,7 +897,16 @@ export async function runAgent(
             if (isToolError) {
               const deadLetterWarning = toolFailureTracker.recordFailure(record.toolName);
               if (deadLetterWarning) {
+                log().warn('[Feature 32] Dead-letter warning emitted', {
+                  tool: record.toolName,
+                  consecutiveFailures: toolFailureTracker.getFailureCount(record.toolName),
+                });
                 toolContent = `${record.result}\n\n${deadLetterWarning}`;
+              } else {
+                log().debug('[Feature 32] Tool failure tracked', {
+                  tool: record.toolName,
+                  consecutiveFailures: toolFailureTracker.getFailureCount(record.toolName),
+                });
               }
             } else {
               toolFailureTracker.recordSuccess(record.toolName);
@@ -904,13 +943,23 @@ export async function runAgent(
 
         if (diffTracker.hasChanges()) {
           const changedFiles = diffTracker.getChangedFiles();
+          const allDiffs = diffTracker.getDiff();
           const unifiedDiff = diffTracker.getUnifiedDiff();
-          log().info(`Turn diff: ${changedFiles.length} file(s) changed`);
+          log().info(`[Feature 29] Turn diff: ${changedFiles.length} file(s) changed`, {
+            turn: turn + 1,
+            files: allDiffs.map((d) => ({ path: d.filePath, change: d.changeType })),
+          });
+          log().debug('[Feature 29] Unified diff output', {
+            diffLength: unifiedDiff?.length ?? 0,
+            diff: unifiedDiff?.substring(0, 500),
+          });
           emitEvent({
             type: AgentStreamEventType.turn_diff,
             message: `${changedFiles.length} file(s) changed`,
             data: { changedFiles, unifiedDiff },
           });
+        } else {
+          log().debug('[Feature 29] No file changes detected this turn', { turn: turn + 1 });
         }
 
         // Continue the loop
