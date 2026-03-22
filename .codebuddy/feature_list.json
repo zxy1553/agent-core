@@ -314,10 +314,10 @@
     "title": "Retry / Error Recovery",
     "description": "Structured retry with exponential backoff for LLM API failures (rate limit, timeout, 5xx). Partial message recovery on stream interruption. Dead-letter handling for repeatedly failing tool calls. Ref: codex backoff, gemini-cli retry logic, opencode provider retry.",
     "dependencies": [],
-    "passes": false,
+    "passes": true,
     "priority": 4,
     "phase": "Phase 3: Configuration System",
-    "requirements_doc": null
+    "requirements_doc": "docs/specs/32.md"
   },
   {
     "id": 33,

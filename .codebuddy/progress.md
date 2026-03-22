@@ -183,3 +183,17 @@
   - supportsParallel: false (mutating tool)
   - 20 unit tests in multiEditTool.test.ts (all passing)
   - Design reference: OpenCode multiedit tool, Codex apply_patch multi-hunk editing
+
+[2026-03-22 15:50] Task ID: 27 - Token Counting / Usage Tracking - Status: DONE
+  - Created src/usage.ts: DetailedUsage, TurnUsageRecord, UsagePricing, UsageSummary types
+  - Pure functions: normalizeUsage(), sumUsage(), calculateCost(), createTurnUsageRecord(), emptyUsage()
+  - DetailedUsage extends basic LLMUsage with reasoningTokens, cacheReadTokens, cacheWriteTokens
+  - Cost calculation: per-million-token pricing model, reasoning tokens charged at output rate
+  - Safe value clamping: NaN, Infinity, negative values all clamped to 0
+  - Updated session.ts: recordDetailedUsage(), getUsageSummary(), getLastTurnUsage() methods
+  - Per-turn usage records stored in session, included in serialize/resume/fork/reset
+  - Updated types.ts: added 'usage' to AgentStreamEventType enum
+  - Updated runner.ts: emits usage event after each turn with per-turn + cumulative data
+  - Exported all types and functions from index.ts barrel
+  - 24 unit tests in usage.test.ts (all passing), 641+ total tests passing
+  - Design reference: OpenCode Session.getUsage() + Codex TokenUsage/TokenUsageInfo
