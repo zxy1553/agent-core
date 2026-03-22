@@ -423,6 +423,15 @@
   - Configurable formatter commands per file extension
   - Depends on Task 30 (Lint-after-Edit) - already completed
 
+[2026-03-22 23:35] Task ID: 53 - Formatter Integration - Status: COMPLETED
+  - Implemented src/formatter.ts with FormatterRunner class
+  - 9 built-in formatters with auto-detection via config files and dependencies
+  - Custom formatter support via config.formatter.custom
+  - Integrated into runner.ts before lint check (Feature 30)
+  - Added format_done event type to AgentStreamEventType
+  - Added formatter config section to ConfigSchema
+  - Unit tests: 20 passed
+
 [2026-03-22 23:30] Task ID: 45 - Custom Commands - Status: DONE
   - New module: src/commands.ts -- command discovery, parsing, and rendering
   - CommandDefinition interface: name, description, prompt, model, autoExecute, sourcePath

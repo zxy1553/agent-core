@@ -543,11 +543,11 @@
     "title": "Formatter Integration",
     "description": "Auto-run code formatter after file edits. Configurable formatter command per file extension (e.g., prettier for .ts/.js, black for .py). Complements #30 Lint-after-Edit. Applied before lint check. Ref: opencode auto-format after edit with configurable formatters per extension.",
     "dependencies": [30],
-    "passes": false,
+    "passes": true,
     "priority": 7,
     "phase": "Phase 7: Intelligence",
     "requirements_doc": "docs/specs/53.md",
-    "test_files": []
+    "test_files": ["src/__tests__/formatter.test.ts"]
   },
   {
     "id": 54,
