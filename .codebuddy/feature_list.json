@@ -510,11 +510,11 @@
     "title": "Model Fallback",
     "description": "Automatic model degradation strategy when primary model is rate-limited or unavailable. Configurable fallback chain (e.g., claude-sonnet -> claude-haiku, gpt-4o -> gpt-4o-mini). Transparent to user with notification. Extends #32 Retry/Error Recovery. Ref: gemini-cli rate-limit triggered auto-downgrade pro -> flash.",
     "dependencies": [32],
-    "passes": false,
+    "passes": true,
     "priority": 8,
     "phase": "Phase 8: Advanced Features",
     "requirements_doc": "docs/specs/50.md",
-    "test_files": []
+    "test_files": ["src/__tests__/fallback.test.ts"]
   },
   {
     "id": 51,

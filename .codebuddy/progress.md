@@ -463,3 +463,23 @@
   - Created docs/specs/52.md requirements document
   - 20 unit tests in export.test.ts (all passing), 0 lint errors
   - Reference: OpenCode export.ts + transcript.ts
+
+[2026-03-22 23:35] Task ID: 50 - Model Fallback - Status: DONE
+  - New module: src/fallback/ -- model availability tracking and fallback handling
+  - types.ts: ModelHealthStatus, HealthState, FallbackConfig, ModelFallbackEvent
+  - modelAvailabilityService.ts: singleton service tracking model health states
+    - Health states: healthy, terminal (quota), sticky_retry (network)
+    - selectFirstAvailable(): skips unavailable models, returns skipped list
+    - Turn-scoped reset for sticky_retry, full reset for terminal states
+  - fallbackHandler.ts: FallbackHandler class with error classification
+    - shouldTriggerFallback(): classifies errors (rate_limit, network, capacity)
+    - handleError(): returns next available model or sticky retry
+    - Event emission for user notification
+  - Integration in runner.ts:
+    - FallbackHandler and ModelAvailabilityService initialization
+    - Error handling around provider.call() with fallback logic
+    - model_fallback event emission via emit()
+  - Config schema update: fallback.enabled, fallback.chain, fallback.notifyUser
+  - AgentStreamEventType: added model_fallback event type
+  - 36 unit tests in fallback.test.ts (all passing)
+  - Reference: Gemini CLI fallback handler, OpenCode provider fallback
