@@ -78,6 +78,13 @@ import {
   createFallbackHandler,
   type ModelFallbackEvent,
 } from './fallback';
+import {
+  loadPlugins,
+  aggregatePlugins,
+  aggregatePluginSkillDirs,
+  type PluginInstance,
+  type AggregatedPluginResults,
+} from './plugins';
 
 // ============================================================================
 // Constants
@@ -577,11 +584,14 @@ export async function runAgent(
     onEvent,
     onProgress,
     session: externalSession,
-    hooks,
+    hooks: initialHooks,
     truncation,
     contextWindow: runtimeContextWindow,
     mode: runtimeMode,
   } = options || {};
+  
+  // Use hooks from options directly
+  const hooks = initialHooks;
 
   // --- Collaboration Mode (Feature 47) ---
   // Priority: RunOptions.mode > config.mode > default ('code')
@@ -639,6 +649,53 @@ export async function runAgent(
       });
       // MCP failure is non-fatal -- agent continues with built-in tools only
     }
+  }
+
+  // --- Plugin System (Feature 48) ---
+  // Load plugins and aggregate their capabilities (hooks, tools, MCP servers, env).
+  let pluginResults: AggregatedPluginResults | undefined;
+  let loadedPlugins: PluginInstance[] = [];
+  try {
+    loadedPlugins = await loadPlugins(process.cwd(), appConfig?.plugins);
+    if (loadedPlugins.length > 0) {
+      pluginResults = await aggregatePlugins(loadedPlugins, process.cwd());
+
+      // Merge plugin tools
+      if (pluginResults.tools.length > 0) {
+        log().info(`Merged ${pluginResults.tools.length} plugin tool(s)`);
+        effectiveTools = [...effectiveTools, ...pluginResults.tools];
+      }
+
+      // Merge plugin MCP servers
+      if (Object.keys(pluginResults.mcpServers).length > 0) {
+        if (!mcpManager) {
+          mcpManager = new McpConnectionManager();
+        }
+        await mcpManager.initialize(pluginResults.mcpServers);
+        const pluginMcpTools = mcpManager.listAllTools();
+        if (pluginMcpTools.length > 0) {
+          log().info(`Merged ${pluginMcpTools.length} plugin MCP tool(s)`);
+          effectiveTools = [...effectiveTools, ...pluginMcpTools];
+        }
+      }
+
+      // Apply plugin-excluded tools
+      if (pluginResults.excludeTools.size > 0) {
+        const excludeList = Array.from(pluginResults.excludeTools);
+        effectiveTools = effectiveTools.filter((t) => !excludeList.includes(t.name));
+        log().info(`Excluded ${excludeList.length} tool(s) by plugins`, { tools: excludeList });
+      }
+
+      log().info('Plugin system initialized', {
+        pluginCount: loadedPlugins.length,
+        activeCount: loadedPlugins.filter((p) => p.isActive).length,
+      });
+    }
+  } catch (err) {
+    log().error('Plugin initialization failed (continuing without plugins)', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    // Plugin failure is non-fatal -- agent continues without plugins
   }
 
   const llmTools = toLLMTools(effectiveTools);
@@ -723,15 +780,29 @@ export async function runAgent(
 
     // Discover skills (Feature 16)
     const skillsEnabled = appConfig?.skills?.enabled !== false;
-    const skills = skillsEnabled
+    let skills = skillsEnabled
       ? await discoverSkills(process.cwd(), appConfig?.skills?.directories)
       : [];
+
+    // Add plugin-bundled skills (Feature 48)
+    if (loadedPlugins.length > 0) {
+      const pluginSkillDirs = aggregatePluginSkillDirs(loadedPlugins);
+      if (pluginSkillDirs.length > 0) {
+        const pluginSkills = await discoverSkills(process.cwd(), pluginSkillDirs);
+        skills = [...skills, ...pluginSkills];
+        log().info(`Discovered ${pluginSkills.length} plugin-bundled skill(s)`);
+      }
+    }
 
     const promptCtx = createPromptContext(effectiveTools, {
       projectInstructions: projectInstructions ?? undefined,
       customInstructions: configInstructions || options?.customInstructions,
       skills: skills.length > 0 ? skills : undefined,
       modeInstructions: activeMode.instructions || undefined,
+      // Plugin context files (Feature 48)
+      pluginContext: pluginResults?.contextContents.length
+        ? pluginResults.contextContents.join('\n\n')
+        : undefined,
     });
     const promptMessages = assemblePromptMessages(agent.instructions, promptCtx);
 

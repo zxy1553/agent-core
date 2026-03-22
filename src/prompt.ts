@@ -123,6 +123,8 @@ export interface PromptContext {
   skills?: SkillDefinition[];
   /** Collaboration mode instructions (Feature 47) */
   modeInstructions?: string;
+  /** Plugin-bundled context files (Feature 48) */
+  pluginContext?: string;
 }
 
 // ============================================================================
@@ -439,6 +441,15 @@ export function assemblePromptMessages(
       tag: 'collaboration_mode',
       content: ctx.modeInstructions,
       priority: 5,
+    });
+  }
+
+  // Plugin context (Feature 48, priority 4 -- after mode, before skills)
+  if (ctx.pluginContext && ctx.pluginContext.trim().length > 0) {
+    sections.push({
+      tag: 'plugin_context',
+      content: ctx.pluginContext,
+      priority: 4,
     });
   }
 

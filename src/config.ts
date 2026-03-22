@@ -157,6 +157,18 @@ export const ConfigSchema = z.object({
     directories: z.array(z.string()).optional(),
   }).optional(),
 
+  // Plugins / Extensions (Feature 48)
+  plugins: z.object({
+    /** Enable/disable plugin system. Default: true. */
+    enabled: z.boolean().optional(),
+    /** npm packages to load as plugins. */
+    packages: z.array(z.string()).optional(),
+    /** Per-plugin settings. Key is plugin name. */
+    settings: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+    /** Additional plugin directories. */
+    directories: z.array(z.string()).optional(),
+  }).optional(),
+
   // Logging level
   logLevel: z.enum(['debug', 'info', 'warn', 'error']).optional(),
 
