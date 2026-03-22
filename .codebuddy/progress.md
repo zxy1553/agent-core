@@ -141,6 +141,23 @@
   - 51 unit tests in mcpClient.test.ts (all passing)
   - Design reference: OpenCode MCP manager + Codex transport enum + Gemini CLI tool merging
 
+[2026-03-22 15:35] Task ID: 29 - Diff Tracking per Turn - Status: DONE
+  - Created src/diffTracker.ts: TurnDiffTracker class with before/after file snapshots
+  - SHA-256 content hashing, ZERO_HASH sentinel for non-existent files
+  - snapshotBefore() / snapshotAfter() API with idempotent baseline protection
+  - getDiff(): returns FileDiff[] with changeType (created/modified/deleted/unchanged)
+  - getUnifiedDiff(): produces unified diff text via `diff` npm package (createTwoFilesPatch)
+  - getChangedFiles(): filters to actually changed paths only
+  - hasChanges() / reset() lifecycle methods
+  - extractFilePaths() static helper: extracts paths from write_file/edit_file/delete_file/apply_patch args
+  - Binary file detection (null byte scan) with "Binary files differ" fallback
+  - Integrated into runner.ts: snapshotBefore/After wrapping tool execution, turn_diff event emission
+  - Added AgentStreamEventType.turn_diff to types.ts
+  - Exported TurnDiffTracker, ZERO_HASH, FileSnapshot, FileDiff from index.ts
+  - Added `diff` + `@types/diff` dependencies
+  - 33 unit tests in diffTracker.test.ts (all passing)
+  - Design reference: Codex turn_diff_tracker.rs baseline snapshot model
+
 [2026-03-22 15:50] Task ID: 30 - Lint-after-Edit - Status: DONE
   - Created src/lint.ts: LintRunner class, FILE_EDITING_TOOLS set, formatLintErrors()
   - LintRunner executes configurable shell command (child_process.exec) with timeout + error handling

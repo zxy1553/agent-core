@@ -264,10 +264,10 @@
     "title": "Token Counting / Usage Tracking",
     "description": "Approximate token counting (tiktoken or heuristic char/4), per-turn input/output/cache token tracking, usage reporting via hooks/events. Prerequisite for context window management to know when to compact. Ref: opencode Session.getUsage(), codex telemetry, aider TokenCounter.",
     "dependencies": [],
-    "passes": false,
+    "passes": true,
     "priority": 4,
     "phase": "Phase 2: Context Window Management",
-    "requirements_doc": null
+    "requirements_doc": "docs/specs/27.md"
   },
   {
     "id": 28,
@@ -284,7 +284,7 @@
     "title": "Diff Tracking per Turn",
     "description": "Track which files changed during each agent turn via before/after snapshots. Record per-turn diffs (file path, before content hash, after content hash, unified diff). Essential for undo, auto-commit, and review. Ref: codex TurnDiffTracker, opencode file watcher.",
     "dependencies": [],
-    "passes": false,
+    "passes": true,
     "priority": 5,
     "phase": "Phase 7: Intelligence",
     "requirements_doc": "docs/specs/29.md"
