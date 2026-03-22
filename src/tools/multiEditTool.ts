@@ -10,6 +10,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import { z } from 'zod';
 import { getLogger } from '../logger';
+import { checkIgnoredGlobal } from '../ignore';
 
 function log() { return getLogger().child('Tool:MultiEdit'); }
 
@@ -120,6 +121,10 @@ export const multiEditFileTool: ToolDefinition = {
         log().warn('Rejected: not an absolute path', { file_path });
         return 'Error: file_path must be an absolute path';
       }
+
+      // Check ignore rules
+      const ignoreError = checkIgnoredGlobal(file_path);
+      if (ignoreError) return ignoreError;
 
       // Validate non-empty edits array
       if (!edits || edits.length === 0) {

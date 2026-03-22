@@ -7,6 +7,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import { z } from 'zod';
 import { getLogger } from '../logger';
+import { checkIgnoredGlobal, getIgnoreManagerSafe } from '../ignore';
 
 function log() { return getLogger().child('Tool:FileTools'); }
 
@@ -32,6 +33,9 @@ log().debug(`read_file file_path="${file_path}", offset=${startLine}, limit=${ef
       if (!path.isAbsolute(file_path)) {
         return 'Error: file_path must be an absolute path';
       }
+
+      const ignoreError = checkIgnoredGlobal(file_path);
+      if (ignoreError) return ignoreError;
 
       const content = await fs.readFile(file_path, 'utf-8');
       const lines = content.split('\n');
@@ -83,6 +87,9 @@ export const writeFileTool: ToolDefinition = {
         return 'Error: file_path must be an absolute path';
       }
 
+      const ignoreError = checkIgnoredGlobal(file_path);
+      if (ignoreError) return ignoreError;
+
       const dir = path.dirname(file_path);
       await fs.mkdir(dir, { recursive: true });
 
@@ -128,6 +135,9 @@ export const editFileTool: ToolDefinition = {
       if (!path.isAbsolute(file_path)) {
         return 'Error: file_path must be an absolute path';
       }
+
+      const ignoreError = checkIgnoredGlobal(file_path);
+      if (ignoreError) return ignoreError;
 
       const content = await fs.readFile(file_path, 'utf-8');
       if (!content.includes(old_string)) {
@@ -182,6 +192,9 @@ export const deleteFileTool: ToolDefinition = {
       if (!path.isAbsolute(file_path)) {
         return 'Error: file_path must be an absolute path';
       }
+
+      const ignoreError = checkIgnoredGlobal(file_path);
+      if (ignoreError) return ignoreError;
 
       const stat = await fs.stat(file_path);
 
@@ -269,7 +282,13 @@ export const listDirTool: ToolDefinition = {
       const entries: DirEntry[] = [];
       await collectDirEntries(dir_path, 0, maxDepth, entries);
 
-      const limitedEntries = entries.slice(0, limit);
+      // Filter out ignored entries
+      const ignoreMgr = getIgnoreManagerSafe();
+      const visibleEntries = ignoreMgr
+        ? entries.filter(e => !ignoreMgr.isIgnored(path.join(dir_path, e.name)))
+        : entries;
+
+      const limitedEntries = visibleEntries.slice(0, limit);
       const lines: string[] = [`Absolute path: ${dir_path}`];
 
       for (const entry of limitedEntries) {
@@ -281,8 +300,8 @@ export const listDirTool: ToolDefinition = {
         lines.push(`${indent}${entry.name}${suffix}`);
       }
 
-      if (entries.length > limit) {
-        lines.push(`... (${entries.length - limit} more entries)`);
+      if (visibleEntries.length > limit) {
+        lines.push(`... (${visibleEntries.length - limit} more entries)`);
       }
 
       return lines.join('\n');
@@ -312,6 +331,9 @@ export const fileExistsTool: ToolDefinition = {
       if (!path.isAbsolute(file_path)) {
         return 'Error: file_path must be an absolute path';
       }
+
+      const ignoreError = checkIgnoredGlobal(file_path);
+      if (ignoreError) return ignoreError;
 
       const stat = await fs.stat(file_path);
       return JSON.stringify({

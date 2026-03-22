@@ -21,6 +21,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import { z } from 'zod';
 import { getLogger } from '../logger';
+import { checkIgnoredGlobal } from '../ignore';
 
 function log() { return getLogger().child('Tool:Patch'); }
 
@@ -288,6 +289,10 @@ log().info('apply_patch invoked', { workDir, patchLength: patch.length });
         const filePath = path.isAbsolute(op.path)
           ? op.path
           : path.resolve(workDir, op.path);
+
+        // Check ignore rules before any file operation
+        const ignoreError = checkIgnoredGlobal(filePath);
+        if (ignoreError) return ignoreError;
 
         switch (op.type) {
           case 'add': {

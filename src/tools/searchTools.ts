@@ -10,6 +10,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import { z } from 'zod';
 import { getLogger } from '../logger';
+import { getIgnoreManagerSafe } from '../ignore';
 
 function log() { return getLogger().child('Tool:Search'); }
 
@@ -17,7 +18,9 @@ function log() { return getLogger().child('Tool:Search'); }
 // Shared helpers
 // ---------------------------------------------------------------------------
 
-/** Directories to always skip during recursive traversal. */
+/** Directories to always skip during recursive traversal.
+ * When IgnoreManager is active, these are superseded by its patterns.
+ * Kept as fallback when IgnoreManager is not initialized. */
 const IGNORED_DIRS = new Set([
   'node_modules', '.git', '.hg', '.svn', 'dist', 'build', '.next',
   '__pycache__', '.cache', '.vscode', '.idea', 'coverage', '.nyc_output',
@@ -57,11 +60,19 @@ async function walkDir(
     const relativePath = path.relative(baseDir, fullPath);
 
     if (entry.isDirectory()) {
-      if (!IGNORED_DIRS.has(entry.name)) {
+      // Use IgnoreManager if available, fall back to IGNORED_DIRS
+      const mgr = getIgnoreManagerSafe();
+      const shouldSkip = mgr
+        ? mgr.isIgnored(fullPath)
+        : IGNORED_DIRS.has(entry.name);
+      if (!shouldSkip) {
         await walkDir(fullPath, filter, maxResults, _results, baseDir);
       }
     } else if (entry.isFile()) {
-      if (!filter || filter(relativePath, entry.name)) {
+      // Check file-level ignore too
+      const mgr = getIgnoreManagerSafe();
+      const fileIgnored = mgr ? mgr.isIgnored(fullPath) : false;
+      if (!fileIgnored && (!filter || filter(relativePath, entry.name))) {
         _results.push(fullPath);
       }
     }

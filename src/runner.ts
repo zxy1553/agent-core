@@ -67,6 +67,7 @@ import { TurnDiffTracker } from './diffTracker';
 import { LintRunner, isFileEditingTool, formatLintErrors } from './lint';
 import type { DetailedUsage } from './usage';
 import { retryWithBackoff, ToolFailureTracker, DEFAULT_RETRY_OPTIONS } from './retry';
+import { initIgnoreManager } from './ignore';
 
 // ============================================================================
 // Constants
@@ -572,6 +573,16 @@ export async function runAgent(
   const llmTools = toLLMTools(effectiveTools);
   const toolCallRecords: ToolCallRecord[] = [];
   let fullText = '';
+
+  // --- File Ignore System (Feature 51) ---
+  // Initialize the global IgnoreManager so all tools can check ignore rules.
+  initIgnoreManager({
+    projectRoot: process.cwd(),
+    enabled: appConfig?.ignore?.enabled !== false, // default: true
+    respectGitignore: appConfig?.ignore?.respectGitignore ?? false,
+    customIgnoreFiles: appConfig?.ignore?.customIgnoreFiles,
+    extraPatterns: appConfig?.ignore?.extraPatterns,
+  });
 
   // --- Diff Tracking (Feature 29) ---
   const diffTracker = new TurnDiffTracker();

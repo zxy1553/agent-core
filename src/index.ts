@@ -229,6 +229,21 @@ export {
 } from './diffTracker';
 export type { FileSnapshot, FileDiff } from './diffTracker';
 
+// File Ignore System (Feature 51)
+export {
+  IgnoreManager,
+  checkIgnored,
+  checkIgnoredGlobal,
+  initIgnoreManager,
+  getIgnoreManager,
+  getIgnoreManagerSafe,
+  resetIgnoreManager,
+  DEFAULT_IGNORED_DIRS,
+  DEFAULT_IGNORED_FILE_PATTERNS,
+  AGENTIGNORE_FILENAME,
+} from './ignore';
+export type { IgnoreManagerOptions } from './ignore';
+
 // Retry / Error Recovery
 export {
   retryWithBackoff,
