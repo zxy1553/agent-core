@@ -6,8 +6,6 @@ type: always
 
 > You should always reference the implementation of codex, gemini cli, opencode, and aider in workspace to design and build this agent-core project.
 
-> **PowerShell**: Do NOT chain with `&&` or `||`. Execute one command at a time.
-
 ---
 
 ## Key Directories
@@ -39,6 +37,7 @@ type: always
 
 ### Phase 3 -- TDD Implementation
 - Red -> Green -> Refactor.
+- Run `npm run build` to check for TypeScript compilation errors.
 - Run `npm run test:unit` + `npm run lint` after changes.
 - After unit tests pass, run `npm run test:e2e` to execute end-to-end PTY tests.
 - Both unit and E2E tests must pass before proceeding to Phase 4.

@@ -492,3 +492,17 @@
   - AgentStreamEventType: added model_fallback event type
   - 36 unit tests in fallback.test.ts (all passing)
   - Reference: Gemini CLI fallback handler, OpenCode provider fallback
+
+[2026-03-22 23:42] Task ID: 38 - Agent Definitions (Declarative) - Status: DONE
+  - New module: src/agents.ts -- declarative agent definition system
+  - AgentDefinition interface: name, description, model, temperature, systemPrompt, tools, maxTurns, timeoutMinutes, mode, sourcePath
+  - AGENT_NAME_REGEX: validates agent names (lowercase letters, numbers, hyphens, underscores)
+  - parseAgentMarkdown(): parses YAML frontmatter + markdown body from agent files
+  - loadAgentsFromDirectory(): loads all agent definitions from a directory
+  - loadAllAgents(): merges agents from multiple locations with priority (user < project < config)
+  - getAgent(): retrieves a specific agent by name
+  - applyAgentConfig(): applies agent config overrides to base settings (model, temperature, tools, etc.)
+  - AgentLoadError: custom error class for agent loading failures
+  - Zod schema validation for agent definitions
+  - 33 unit tests in agents.test.ts (all passing), 0 lint errors
+  - Reference: OpenCode agent config + Gemini CLI agents/*.md format

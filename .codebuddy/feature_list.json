@@ -395,12 +395,12 @@
     "requirements_doc": "docs/specs/37.md",
     "test_files": ["src/__tests__/checkpoint.test.ts"]
   },
-  {
+{
     "id": 38,
     "title": "Agent Definitions (Declarative)",
     "description": "Define agents via config/markdown files (name, model, tools, system prompt, permissions, temperature). Not just code -- allow users to create custom agent personas without programming. Ref: opencode agent config, gemini-cli agents/*.md.",
     "dependencies": [7, 5],
-    "passes": false,
+    "passes": true,
     "priority": 8,
     "phase": "Phase 8: Advanced Features",
     "requirements_doc": "docs/specs/38.md",
