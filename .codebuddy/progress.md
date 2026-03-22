@@ -141,6 +141,20 @@
   - 51 unit tests in mcpClient.test.ts (all passing)
   - Design reference: OpenCode MCP manager + Codex transport enum + Gemini CLI tool merging
 
+[2026-03-22 15:50] Task ID: 30 - Lint-after-Edit - Status: DONE
+  - Created src/lint.ts: LintRunner class, FILE_EDITING_TOOLS set, formatLintErrors()
+  - LintRunner executes configurable shell command (child_process.exec) with timeout + error handling
+  - FILE_EDITING_TOOLS set: write_file, edit_file, apply_patch
+  - formatLintErrors() wraps output in <lint_errors> XML tags with truncation (50 lines / 4KB)
+  - Added lint section to ConfigSchema in config.ts (enabled, command, cwd, timeout)
+  - Added lint_error to AgentStreamEventType enum in types.ts
+  - Integrated into runner.ts executeToolCall(): after file-editing tool success, runs lint if enabled
+  - Lint errors appended to tool result for LLM self-correction (OpenCode pattern)
+  - Graceful degradation: command not found, timeout, config not loaded -- all handled without crashing
+  - Exported from index.ts barrel
+  - 23 unit tests in lint.test.ts (all passing), 641 total tests passing (27 suites)
+  - Design reference: Aider Linter class + OpenCode LSP diagnostics pattern
+
 [2026-03-22 15:45] Task ID: 34 - Multi-Edit Tool - Status: DONE
   - Created src/tools/multiEditTool.ts: multi_edit_file tool with atomic rollback
   - Accepts array of {old_string, new_string, replace_all} edit operations

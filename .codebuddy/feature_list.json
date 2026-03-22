@@ -294,7 +294,7 @@
     "title": "Lint-after-Edit",
     "description": "Run linter/type checker after each LLM file edit, feed errors back into conversation for self-correction. Configurable linter command per project (default: tsc --noEmit). Auto-retry up to N times. Separates agent from chatbot. Ref: aider auto-lint + auto-fix, opencode lsp tool (experimental).",
     "dependencies": [],
-    "passes": false,
+    "passes": true,
     "priority": 5,
     "phase": "Phase 7: Intelligence",
     "requirements_doc": "docs/specs/30.md"
