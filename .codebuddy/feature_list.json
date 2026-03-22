@@ -172,8 +172,8 @@
     "passes": false,
     "priority": 7,
     "phase": "Phase 7: Intelligence",
-    "requirements_doc": null,
-    "test_files": []
+    "requirements_doc": "docs/specs/16.md",
+    "test_files": ["src/__tests__/skills.test.ts"]
   },
   {
     "id": 17,
