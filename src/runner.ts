@@ -63,6 +63,10 @@ import { assemblePromptMessages, createPromptContext, discoverProjectInstruction
 import { getConfig, type AgentCoreConfig } from './config';
 import { evaluatePermission, type PermissionRule } from './permissions';
 import { McpConnectionManager } from './mcp';
+import { TurnDiffTracker } from './diffTracker';
+import { LintRunner, isFileEditingTool, formatLintErrors, type LintConfig } from './lint';
+import type { DetailedUsage } from './usage';
+import { retryWithBackoff, ToolFailureTracker, DEFAULT_RETRY_OPTIONS } from './retry';
 
 // ============================================================================
 // Constants
@@ -232,6 +236,29 @@ async function executeToolCall(
     const transformed = await hooks.onAfterToolExec(tool.name, args, result, turnCtx);
     if (typeof transformed === 'string') {
       result = transformed;
+    }
+  }
+
+  // --- Lint-after-edit (Feature 30) ---
+  if (isFileEditingTool(tool.name) && !result.startsWith('Error')) {
+    try {
+      const config = getConfig();
+      const lintConfig = config.lint;
+      if (lintConfig?.enabled) {
+        log().debug('Running lint-after-edit', { tool: tool.name });
+        const lintRunner = new LintRunner();
+        const lintResult = await lintRunner.run(lintConfig);
+        if (!lintResult.success && lintResult.output) {
+          log().info('Lint errors detected after tool edit', {
+            tool: tool.name,
+            exitCode: lintResult.exitCode,
+          });
+          result += formatLintErrors(lintResult.output);
+        }
+      }
+    } catch {
+      // Config not loaded or lint error -- do not crash the agent loop
+      log().debug('Lint-after-edit skipped (config not available)');
     }
   }
 
@@ -527,6 +554,19 @@ export async function runAgent(
   const toolCallRecords: ToolCallRecord[] = [];
   let fullText = '';
 
+  // --- Diff Tracking (Feature 29) ---
+  const diffTracker = new TurnDiffTracker();
+
+  // --- Retry config (Feature 32) ---
+  const retryConfig = {
+    maxAttempts: appConfig?.retry?.maxAttempts ?? DEFAULT_RETRY_OPTIONS.maxAttempts,
+    initialDelayMs: appConfig?.retry?.initialDelayMs ?? DEFAULT_RETRY_OPTIONS.initialDelayMs,
+    maxDelayMs: appConfig?.retry?.maxDelayMs ?? DEFAULT_RETRY_OPTIONS.maxDelayMs,
+  };
+
+  // --- Dead-letter tool failure tracker (Feature 32) ---
+  const toolFailureTracker = new ToolFailureTracker();
+
   // Session: use external or create a transient one
   const session = externalSession ?? new ConversationSession({
     model: effectiveModel,
@@ -606,6 +646,9 @@ export async function runAgent(
         sessionId: session.id,
       };
 
+      // Reset diff tracker at the start of each turn (Feature 29)
+      diffTracker.reset();
+
       const request: LLMRequest = {
         model: effectiveModel,
         instructions: agent.instructions,
@@ -654,7 +697,23 @@ export async function runAgent(
 
       // Record usage and turn
       session.recordUsage(turnUsage);
+      session.recordDetailedUsage(turn, effectiveModel, turnUsage as DetailedUsage);
       session.incrementTurn();
+
+      // --- Emit usage event (Feature 27) ---
+      const usageSummary = session.getUsageSummary();
+      const lastTurnUsage = session.getLastTurnUsage();
+      if (lastTurnUsage) {
+        emitEvent({
+          type: AgentStreamEventType.usage,
+          message: `Turn ${turn + 1} usage: ${lastTurnUsage.usage.totalTokens} tokens`,
+          data: {
+            turn: lastTurnUsage,
+            cumulative: usageSummary.totalUsage,
+            totalCost: usageSummary.totalCost,
+          },
+        });
+      }
 
       // --- Auto-compact trigger (Feature 6) ---
       // After each turn, check if estimated tokens exceed the auto-compact limit.
@@ -717,9 +776,18 @@ export async function runAgent(
         // Determine whether all tools in this turn support parallel execution.
         // Default is true (parallel-safe) when supportsParallel is not explicitly set.
         const allSupportParallel = turnToolCalls.length > 1 && turnToolCalls.every((call) => {
-          const tool = agent.tools.find((t) => t.name === call.function.name);
+          const tool = effectiveTools.find((t) => t.name === call.function.name);
           return tool ? tool.supportsParallel !== false : true;
         });
+
+        // --- Diff Tracking: snapshot before all tool calls (Feature 29) ---
+        for (const call of turnToolCalls) {
+          const beforeArgs = parseToolArgs(call.function.arguments);
+          const beforePaths = TurnDiffTracker.extractFilePaths(call.function.name, beforeArgs);
+          for (const p of beforePaths) {
+            await diffTracker.snapshotBefore(p);
+          }
+        }
 
         if (allSupportParallel) {
           // --- Parallel execution path ---
@@ -731,7 +799,7 @@ export async function runAgent(
               log().info(`  Tool: ${call.function.name}`, {
                 args: call.function.arguments,
               });
-              return executeToolCall(agent.tools, call, hooks, turnCtx, truncation);
+              return executeToolCall(effectiveTools, call, hooks, turnCtx, truncation);
             }),
           );
 
@@ -744,9 +812,21 @@ export async function runAgent(
             const call = turnToolCalls[i];
             toolCallRecords.push(record);
 
+            // Dead-letter tracking (Feature 32)
+            let toolContent = record.result;
+            const isToolError = record.result.startsWith('Tool "') && record.result.includes('failed:');
+            if (isToolError) {
+              const deadLetterWarning = toolFailureTracker.recordFailure(record.toolName);
+              if (deadLetterWarning) {
+                toolContent = `${record.result}\n\n${deadLetterWarning}`;
+              }
+            } else {
+              toolFailureTracker.recordSuccess(record.toolName);
+            }
+
             session.addMessage({
               role: 'tool',
-              content: record.result,
+              content: toolContent,
               toolCallId: call.id,
             });
 
@@ -774,7 +854,7 @@ export async function runAgent(
             });
 
             const record = await executeToolCall(
-              agent.tools,
+              effectiveTools,
               call,
               hooks,
               turnCtx,
@@ -783,9 +863,21 @@ export async function runAgent(
 
             toolCallRecords.push(record);
 
+            // Dead-letter tracking (Feature 32)
+            let toolContent = record.result;
+            const isToolError = record.result.startsWith('Tool "') && record.result.includes('failed:');
+            if (isToolError) {
+              const deadLetterWarning = toolFailureTracker.recordFailure(record.toolName);
+              if (deadLetterWarning) {
+                toolContent = `${record.result}\n\n${deadLetterWarning}`;
+              }
+            } else {
+              toolFailureTracker.recordSuccess(record.toolName);
+            }
+
             session.addMessage({
               role: 'tool',
-              content: record.result,
+              content: toolContent,
               toolCallId: call.id,
             });
 
@@ -801,6 +893,26 @@ export async function runAgent(
               result: record.result.substring(0, 120) + (record.result.length > 120 ? '...' : ''),
             });
           }
+        }
+
+        // --- Diff Tracking: snapshot after all tool calls + emit event (Feature 29) ---
+        for (const call of turnToolCalls) {
+          const afterArgs = parseToolArgs(call.function.arguments);
+          const afterPaths = TurnDiffTracker.extractFilePaths(call.function.name, afterArgs);
+          for (const p of afterPaths) {
+            await diffTracker.snapshotAfter(p);
+          }
+        }
+
+        if (diffTracker.hasChanges()) {
+          const changedFiles = diffTracker.getChangedFiles();
+          const unifiedDiff = diffTracker.getUnifiedDiff();
+          log().info(`Turn diff: ${changedFiles.length} file(s) changed`);
+          emitEvent({
+            type: AgentStreamEventType.turn_diff,
+            message: `${changedFiles.length} file(s) changed`,
+            data: { changedFiles, unifiedDiff },
+          });
         }
 
         // Continue the loop
@@ -880,110 +992,59 @@ export async function runAgent(
 
   try {
 
-  if (stream) {
-    // Streaming mode: single attempt, no retry
-    try {
-      if (signal?.aborted) {
-        emitEvent({ type: AgentStreamEventType.error, message: 'Aborted' });
-        emitEvent({ type: AgentStreamEventType.done, message: 'Stream ended (aborted)' });
-        const result: AgentRunResult = {
-          success: false, output: '', error: new AbortError(), toolCalls: [], sessionId: session.id,
-        };
-        await hooks?.onRunComplete?.(result);
-        return result;
-      }
+  // --- Unified retry for both streaming and non-streaming (Feature 32) ---
+  const runWithRetry = async (): Promise<AgentRunResult> => {
+    log().info(`${stream ? 'Streaming' : 'Non-streaming'} run starting`);
+    log().info(`Input: "${input.substring(0, 100)}${input.length > 100 ? '...' : ''}"`);
 
-      log().info('Starting streaming run');
-      onProgress?.('Starting streaming agent loop...');
+    return await retryWithBackoff(
+      () => executeLoop(),
+      {
+        ...retryConfig,
+        signal,
+        onRetry: (attempt, error, delayMs) => {
+          const msg = `Retrying agent run (attempt ${attempt + 1}/${retryConfig.maxAttempts}, waiting ${delayMs}ms): ${error.message}`;
+          log().warn(msg);
+          if (stream) {
+            emitEvent({
+              type: AgentStreamEventType.status,
+              message: `Reconnecting... attempt ${attempt + 1}/${retryConfig.maxAttempts}`,
+            });
+          }
+          onProgress?.(msg);
+        },
+      },
+    );
+  };
 
-      return await executeLoop();
-    } catch (error) {
-      log().error('Streaming error', { error: String(error) });
-      const classified = classifyError(error);
+  try {
+    return await runWithRetry();
+  } catch (error) {
+    const classified = error instanceof LLMError ? error : classifyError(error);
 
-      if (fullText.length > 0 || toolCallRecords.length > 0) {
+    // If we have partial results (especially in streaming), return them
+    if (fullText.length > 0 || toolCallRecords.length > 0) {
+      if (stream) {
         emitEvent({
           type: AgentStreamEventType.done,
           message: 'Stream completed with partial results',
         });
-        const result: AgentRunResult = {
-          success: true,
-          output: fullText || `Agent completed with ${toolCallRecords.length} tool call(s).`,
-          toolCalls: toolCallRecords,
-          sessionId: session.id,
-        };
-        await hooks?.onRunComplete?.(result);
-        return result;
       }
-
-      emitEvent({ type: AgentStreamEventType.error, message: classified.message });
-      emitEvent({ type: AgentStreamEventType.done, message: 'Stream ended with error' });
-
       const result: AgentRunResult = {
-        success: false,
-        output: '',
-        error: classified,
+        success: true,
+        output: fullText || `Agent completed with ${toolCallRecords.length} tool call(s).`,
         toolCalls: toolCallRecords,
         sessionId: session.id,
       };
       await hooks?.onRunComplete?.(result);
       return result;
     }
-  } else {
-    // Non-streaming mode: with retry
-    const maxRetries = 2;
-    let lastError: unknown;
 
-    for (let attempt = 0; attempt <= maxRetries; attempt++) {
-      try {
-        if (signal?.aborted) {
-          const result: AgentRunResult = {
-            success: false,
-            output: '',
-            error: new AbortError(),
-            toolCalls: toolCallRecords,
-            sessionId: session.id,
-          };
-          await hooks?.onRunComplete?.(result);
-          return result;
-        }
-
-        if (attempt > 0) {
-          const msg = `Retrying agent run (attempt ${attempt + 1}/${maxRetries + 1})...`;
-          log().warn(msg);
-          onProgress?.(msg);
-        }
-
-        log().info(`Input: "${input.substring(0, 100)}${input.length > 100 ? '...' : ''}"`);
-
-        return await executeLoop();
-      } catch (error) {
-        lastError = error;
-        const errorDetail = String(error);
-        log().error('Agent run error', { error: errorDetail });
-
-        const classified = classifyError(error);
-
-        if (!classified.retryable || attempt === maxRetries) {
-          const result: AgentRunResult = {
-            success: false,
-            output: '',
-            error: classified,
-            toolCalls: toolCallRecords,
-            sessionId: session.id,
-          };
-          await hooks?.onRunComplete?.(result);
-          return result;
-        }
-
-        const delay = Math.pow(2, attempt) * 1000;
-        log().info(`Waiting ${delay}ms before retry...`);
-        await new Promise((resolve) => setTimeout(resolve, delay));
-      }
+    if (stream) {
+      emitEvent({ type: AgentStreamEventType.error, message: classified.message });
+      emitEvent({ type: AgentStreamEventType.done, message: 'Stream ended with error' });
     }
 
-    // Final error fallback
-    const classified = classifyError(lastError);
     const result: AgentRunResult = {
       success: false,
       output: '',

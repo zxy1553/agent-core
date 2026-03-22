@@ -82,6 +82,29 @@ export const ConfigSchema = z.object({
     pruneKeepTokens: z.number().int().min(0).optional(),
   }).optional(),
 
+  // Retry / error recovery settings
+  retry: z.object({
+    /** Total attempts (including first). Default: 3. Range: 1-10. */
+    maxAttempts: z.number().int().min(1).max(10).optional(),
+    /** Base delay in ms before first retry. Default: 1000. */
+    initialDelayMs: z.number().int().min(0).optional(),
+    /** Maximum delay cap in ms. Default: 30000. */
+    maxDelayMs: z.number().int().min(0).optional(),
+  }).optional(),
+
+  // Lint-after-edit (Feature 30)
+  lint: z.object({
+    /** Enable lint-after-edit. Default: false (opt-in). */
+    enabled: z.boolean().optional(),
+    /** Lint command to run (project-wide, no file arguments).
+     *  Default: "npx tsc --noEmit" */
+    command: z.string().optional(),
+    /** Working directory for the lint command. Default: process.cwd() */
+    cwd: z.string().optional(),
+    /** Timeout in ms for lint command execution. Default: 30000 (30s) */
+    timeout: z.number().int().positive().optional(),
+  }).optional(),
+
   // Custom instructions injected into system prompt
   instructions: z.string().optional(),
 
