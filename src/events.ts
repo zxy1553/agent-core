@@ -156,6 +156,22 @@ export interface ErrorEvent {
   error?: Error;
 }
 
+/** Checkpoint created before file-modifying tool execution (Feature 37). */
+export interface CheckpointCreatedEvent {
+  type: 'checkpoint_created';
+  checkpointId: string;
+  label: string;
+  fileCount: number;
+}
+
+/** Checkpoint restored (Feature 37). */
+export interface CheckpointRestoredEvent {
+  type: 'checkpoint_restored';
+  checkpointId: string;
+  label: string;
+  filesRestored: number;
+}
+
 /**
  * CoreEvent -- the discriminated union of all events emitted by the core engine.
  *
@@ -184,7 +200,9 @@ export type CoreEvent =
   | RunCompleteEvent
   | RunErrorEvent
   | StatusEvent
-  | ErrorEvent;
+  | ErrorEvent
+  | CheckpointCreatedEvent
+  | CheckpointRestoredEvent;
 
 /**
  * Envelope that wraps a CoreEvent with metadata.

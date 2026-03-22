@@ -66,6 +66,7 @@ import { getConfig, type AgentCoreConfig } from './config';
 import { evaluatePermission, type PermissionRule } from './permissions';
 import { McpConnectionManager } from './mcp';
 import { TurnDiffTracker } from './diffTracker';
+import { CheckpointManager } from './checkpoint';
 import { LintRunner, isFileEditingTool, formatLintErrors } from './lint';
 import { isFileFormattingTool, formatFile } from './formatter';
 import type { DetailedUsage } from './usage';
@@ -654,6 +655,10 @@ export async function runAgent(
   // --- Diff Tracking (Feature 29) ---
   const diffTracker = new TurnDiffTracker();
 
+  // --- Checkpointing (Feature 37) ---
+  // NOTE: checkpointManager is initialized lazily after session creation (see below).
+  const checkpointingEnabled = appConfig?.checkpointing?.enabled === true;
+
   // --- Retry config (Feature 32) ---
   const retryConfig = {
     maxAttempts: appConfig?.retry?.maxAttempts ?? DEFAULT_RETRY_OPTIONS.maxAttempts,
@@ -697,6 +702,13 @@ export async function runAgent(
     model: effectiveModel,
     instructions: agent.instructions,
   });
+
+  // --- Checkpointing: initialize after session is created (Feature 37) ---
+  const checkpointManager = checkpointingEnabled
+    ? new CheckpointManager(session.id, undefined, {
+        maxCheckpoints: appConfig?.checkpointing?.maxCheckpoints,
+      })
+    : null;
 
   // --- System Prompt Builder (Feature 5) ---
   // On the first turn of a new session, inject prompt context messages
@@ -952,6 +964,51 @@ export async function runAgent(
           const beforePaths = TurnDiffTracker.extractFilePaths(call.function.name, beforeArgs);
           for (const p of beforePaths) {
             await diffTracker.snapshotBefore(p);
+          }
+        }
+
+        // --- Checkpointing: create checkpoint before file-modifying tools (Feature 37) ---
+        if (checkpointManager && session) {
+          // Collect all file paths that any tool in this turn will modify
+          const allMutatingPaths: string[] = [];
+          for (const call of turnToolCalls) {
+            const callArgs = parseToolArgs(call.function.arguments);
+            const paths = TurnDiffTracker.extractFilePaths(call.function.name, callArgs);
+            allMutatingPaths.push(...paths);
+          }
+          if (allMutatingPaths.length > 0) {
+            try {
+              const toolNames = turnToolCalls
+                .filter(c => TurnDiffTracker.extractFilePaths(c.function.name, parseToolArgs(c.function.arguments)).length > 0)
+                .map(c => c.function.name);
+              const checkpoint = await checkpointManager.create({
+                toolName: toolNames.join(', '),
+                toolArgs: { tools: toolNames, fileCount: allMutatingPaths.length },
+                filePaths: [...new Set(allMutatingPaths)],
+                session: session.serialize(),
+              });
+              if (stream) {
+                emitEvent({
+                  type: AgentStreamEventType.status,
+                  message: `Checkpoint created: ${checkpoint.label}`,
+                  data: {
+                    checkpointId: checkpoint.id,
+                    label: checkpoint.label,
+                    fileCount: checkpoint.files.length,
+                  },
+                });
+              }
+              log().info('Checkpoint created before tool execution', {
+                checkpointId: checkpoint.id,
+                label: checkpoint.label,
+                fileCount: checkpoint.files.length,
+              });
+            } catch (err) {
+              // AC-37.17: checkpoint creation failure does not block tool execution
+              log().warn('Checkpoint creation failed (non-blocking)', {
+                error: (err as Error).message,
+              });
+            }
           }
         }
 

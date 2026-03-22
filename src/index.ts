@@ -229,6 +229,18 @@ export {
 } from './diffTracker';
 export type { FileSnapshot, FileDiff } from './diffTracker';
 
+// Checkpointing (Feature 37)
+export {
+  CheckpointManager,
+} from './checkpoint';
+export type {
+  Checkpoint,
+  FileCheckpoint,
+  CheckpointCreateOptions,
+  CheckpointRestoreResult,
+  CheckpointManagerOptions,
+} from './checkpoint';
+
 // File Ignore System (Feature 51)
 export {
   IgnoreManager,
