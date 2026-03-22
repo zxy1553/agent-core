@@ -7,7 +7,8 @@
     "passes": true,
     "priority": 1,
     "phase": "Phase 0: Cleanup",
-    "requirements_doc": null
+    "requirements_doc": null,
+    "test_files": []
   },
   {
     "id": 2,
@@ -17,7 +18,8 @@
     "passes": true,
     "priority": 1,
     "phase": "Phase 0: Cleanup",
-    "requirements_doc": null
+    "requirements_doc": null,
+    "test_files": ["src/__tests__/truncation.test.ts"]
   },
   {
     "id": 3,
@@ -27,7 +29,8 @@
     "passes": true,
     "priority": 1,
     "phase": "Phase 0: Cleanup",
-    "requirements_doc": null
+    "requirements_doc": null,
+    "test_files": ["src/__tests__/logger.test.ts"]
   },
   {
     "id": 4,
@@ -37,7 +40,8 @@
     "passes": true,
     "priority": 2,
     "phase": "Phase 0: Cleanup",
-    "requirements_doc": null
+    "requirements_doc": null,
+    "test_files": ["src/__tests__/fileTools.test.ts", "src/__tests__/searchTools.test.ts", "src/__tests__/patchTools.test.ts", "src/__tests__/shellTools.test.ts"]
   },
   {
     "id": 5,
@@ -47,7 +51,8 @@
     "passes": true,
     "priority": 3,
     "phase": "Phase 1: System Prompt Builder",
-    "requirements_doc": "docs/specs/phase1-system-prompt-builder.md"
+    "requirements_doc": "docs/specs/phase1-system-prompt-builder.md",
+    "test_files": ["src/__tests__/prompt.test.ts"]
   },
   {
     "id": 6,
@@ -57,7 +62,8 @@
     "passes": true,
     "priority": 4,
     "phase": "Phase 2: Context Window Management",
-    "requirements_doc": "docs/specs/phase2-context-management.md"
+    "requirements_doc": "docs/specs/phase2-context-management.md",
+    "test_files": ["src/__tests__/context-management.test.ts"]
   },
   {
     "id": 7,
@@ -67,7 +73,8 @@
     "passes": true,
     "priority": 5,
     "phase": "Phase 3: Configuration System",
-    "requirements_doc": "docs/specs/phase3-configuration.md"
+    "requirements_doc": "docs/specs/phase3-configuration.md",
+    "test_files": ["src/__tests__/config.test.ts"]
   },
   {
     "id": 8,
@@ -77,7 +84,8 @@
     "passes": true,
     "priority": 5,
     "phase": "Phase 4: Session Persistence",
-    "requirements_doc": "docs/specs/phase4-session-persistence.md"
+    "requirements_doc": "docs/specs/phase4-session-persistence.md",
+    "test_files": ["src/__tests__/session-persistence.test.ts"]
   },
   {
     "id": 9,
@@ -87,7 +95,8 @@
     "passes": true,
     "priority": 6,
     "phase": "Phase 5: MCP Client",
-    "requirements_doc": "docs/specs/phase5-mcp-client.md"
+    "requirements_doc": "docs/specs/phase5-mcp-client.md",
+    "test_files": ["src/__tests__/mcpClient.test.ts"]
   },
   {
     "id": 10,
@@ -97,7 +106,8 @@
     "passes": false,
     "priority": 7,
     "phase": "Phase 6: Core-UI Separation",
-    "requirements_doc": "docs/specs/phase6-core-ui-separation.md"
+    "requirements_doc": "docs/specs/phase6-core-ui-separation.md",
+    "test_files": []
   },
   {
     "id": 11,
@@ -107,7 +117,8 @@
     "passes": false,
     "priority": 7,
     "phase": "Phase 6: Core-UI Separation",
-    "requirements_doc": "docs/specs/phase6-core-ui-separation.md"
+    "requirements_doc": "docs/specs/phase6-core-ui-separation.md",
+    "test_files": []
   },
   {
     "id": 12,
@@ -117,7 +128,8 @@
     "passes": false,
     "priority": 8,
     "phase": "Phase 6: Core-UI Separation",
-    "requirements_doc": "docs/specs/phase6-core-ui-separation.md"
+    "requirements_doc": "docs/specs/phase6-core-ui-separation.md",
+    "test_files": ["src/__tests__/http/HttpClient.test.ts", "src/__tests__/http/SSEParser.test.ts"]
   },
   {
     "id": 13,
@@ -127,7 +139,8 @@
     "passes": true,
     "priority": 6,
     "phase": "Phase 3: Configuration System",
-    "requirements_doc": "docs/specs/13.md"
+    "requirements_doc": "docs/specs/13.md",
+    "test_files": ["src/__tests__/permissions.test.ts"]
   },
   {
     "id": 14,
@@ -137,7 +150,8 @@
     "passes": true,
     "priority": 5,
     "phase": "Phase 1: System Prompt Builder",
-    "requirements_doc": "docs/specs/14.md"
+    "requirements_doc": "docs/specs/14.md",
+    "test_files": ["src/__tests__/prompt.test.ts"]
   },
   {
     "id": 15,
@@ -147,7 +161,8 @@
     "passes": true,
     "priority": 6,
     "phase": "Phase 7: Intelligence",
-    "requirements_doc": "docs/specs/phase7-parallel-tool-execution.md"
+    "requirements_doc": "docs/specs/phase7-parallel-tool-execution.md",
+    "test_files": ["src/__tests__/runner.test.ts"]
   },
   {
     "id": 16,
@@ -157,7 +172,8 @@
     "passes": false,
     "priority": 7,
     "phase": "Phase 7: Intelligence",
-    "requirements_doc": null
+    "requirements_doc": null,
+    "test_files": []
   },
   {
     "id": 17,
@@ -167,7 +183,8 @@
     "passes": false,
     "priority": 9,
     "phase": "Phase 8: Advanced Features",
-    "requirements_doc": null
+    "requirements_doc": null,
+    "test_files": []
   },
   {
     "id": 18,
@@ -177,7 +194,8 @@
     "passes": false,
     "priority": 9,
     "phase": "Phase 8: Advanced Features",
-    "requirements_doc": null
+    "requirements_doc": null,
+    "test_files": []
   },
   {
     "id": 19,
@@ -187,7 +205,8 @@
     "passes": false,
     "priority": 9,
     "phase": "Phase 8: Advanced Features",
-    "requirements_doc": null
+    "requirements_doc": null,
+    "test_files": []
   },
   {
     "id": 20,
@@ -197,7 +216,8 @@
     "passes": true,
     "priority": 3,
     "phase": "Phase 7: Intelligence",
-    "requirements_doc": "docs/specs/phase7-plan-tool.md"
+    "requirements_doc": "docs/specs/phase7-plan-tool.md",
+    "test_files": ["src/__tests__/planTool.test.ts"]
   },
   {
     "id": 21,
@@ -207,7 +227,8 @@
     "passes": false,
     "priority": 8,
     "phase": "Phase 9: Multi-Agent",
-    "requirements_doc": null
+    "requirements_doc": null,
+    "test_files": []
   },
   {
     "id": 22,
@@ -217,7 +238,8 @@
     "passes": false,
     "priority": 8,
     "phase": "Phase 9: Multi-Agent",
-    "requirements_doc": null
+    "requirements_doc": null,
+    "test_files": []
   },
   {
     "id": 23,
@@ -227,7 +249,8 @@
     "passes": false,
     "priority": 9,
     "phase": "Phase 9: Multi-Agent",
-    "requirements_doc": null
+    "requirements_doc": null,
+    "test_files": []
   },
   {
     "id": 24,
@@ -237,7 +260,8 @@
     "passes": false,
     "priority": 9,
     "phase": "Phase 9: Multi-Agent",
-    "requirements_doc": null
+    "requirements_doc": null,
+    "test_files": []
   },
   {
     "id": 25,
@@ -247,7 +271,8 @@
     "passes": false,
     "priority": 10,
     "phase": "Phase 10: Autonomous",
-    "requirements_doc": null
+    "requirements_doc": null,
+    "test_files": []
   },
   {
     "id": 26,
@@ -257,7 +282,8 @@
     "passes": false,
     "priority": 10,
     "phase": "Phase 10: Autonomous",
-    "requirements_doc": null
+    "requirements_doc": null,
+    "test_files": []
   },
   {
     "id": 27,
@@ -267,17 +293,19 @@
     "passes": true,
     "priority": 4,
     "phase": "Phase 2: Context Window Management",
-    "requirements_doc": "docs/specs/27.md"
+    "requirements_doc": "docs/specs/27.md",
+    "test_files": ["src/__tests__/usage.test.ts"]
   },
   {
     "id": 28,
-    "title": "Auto-Commit / Git Integration",
-    "description": "Auto-commit after LLM edits with descriptive messages, undo support (git revert last agent commit), dirty-file protection (warn before overwriting uncommitted changes). Configurable: disabled/suggest/auto. Ref: aider deep git integration, codex turn_diff_tracker, opencode file watcher.",
+    "title": "Auto-Commit / Git Integration [CANCELLED]",
+    "description": "CANCELLED: 3/4 reference projects (codex, gemini-cli, opencode) explicitly avoid auto-commit. Diff Tracking (#29) + Checkpointing (#37) cover undo/rollback needs. Users can commit via shell tool if needed.",
     "dependencies": [29],
     "passes": false,
-    "priority": 6,
+    "priority": null,
     "phase": "Phase 7: Intelligence",
-    "requirements_doc": null
+    "requirements_doc": null,
+    "test_files": []
   },
   {
     "id": 29,
@@ -287,7 +315,8 @@
     "passes": true,
     "priority": 5,
     "phase": "Phase 7: Intelligence",
-    "requirements_doc": "docs/specs/29.md"
+    "requirements_doc": "docs/specs/29.md",
+    "test_files": ["src/__tests__/diffTracker.test.ts"]
   },
   {
     "id": 30,
@@ -297,17 +326,19 @@
     "passes": true,
     "priority": 5,
     "phase": "Phase 7: Intelligence",
-    "requirements_doc": "docs/specs/30.md"
+    "requirements_doc": "docs/specs/30.md",
+    "test_files": ["src/__tests__/lint.test.ts"]
   },
   {
     "id": 31,
     "title": "Web Fetch Tool",
     "description": "Fetch content from URLs (documentation, API references, error lookups). HTML-to-markdown conversion, content truncation, robots.txt respect. Ref: gemini-cli web_fetch, opencode URL fetching.",
     "dependencies": [],
-    "passes": false,
+    "passes": true,
     "priority": 6,
     "phase": "Phase 7: Intelligence",
-    "requirements_doc": null
+    "requirements_doc": "docs/specs/31.md"
+  },    "test_files": []
   },
   {
     "id": 32,
@@ -317,7 +348,8 @@
     "passes": true,
     "priority": 4,
     "phase": "Phase 3: Configuration System",
-    "requirements_doc": "docs/specs/32.md"
+    "requirements_doc": "docs/specs/32.md",
+    "test_files": ["src/__tests__/retry.test.ts"]
   },
   {
     "id": 33,
@@ -327,7 +359,8 @@
     "passes": false,
     "priority": 7,
     "phase": "Phase 7: Intelligence",
-    "requirements_doc": null
+    "requirements_doc": null,
+    "test_files": []
   },
   {
     "id": 34,
@@ -337,7 +370,8 @@
     "passes": true,
     "priority": 5,
     "phase": "Phase 7: Intelligence",
-    "requirements_doc": "docs/specs/34.md"
+    "requirements_doc": "docs/specs/34.md",
+    "test_files": ["src/__tests__/multiEditTool.test.ts"]
   },
   {
     "id": 35,
@@ -347,7 +381,8 @@
     "passes": false,
     "priority": 6,
     "phase": "Phase 7: Intelligence",
-    "requirements_doc": null
+    "requirements_doc": null,
+    "test_files": []
   },
   {
     "id": 37,
@@ -357,7 +392,8 @@
     "passes": false,
     "priority": 8,
     "phase": "Phase 8: Advanced Features",
-    "requirements_doc": null
+    "requirements_doc": null,
+    "test_files": []
   },
   {
     "id": 38,
@@ -367,7 +403,8 @@
     "passes": false,
     "priority": 8,
     "phase": "Phase 8: Advanced Features",
-    "requirements_doc": null
+    "requirements_doc": null,
+    "test_files": []
   },
   {
     "id": 39,
@@ -377,7 +414,8 @@
     "passes": false,
     "priority": 8,
     "phase": "Phase 8: Advanced Features",
-    "requirements_doc": null
+    "requirements_doc": null,
+    "test_files": []
   },
   {
     "id": 42,
@@ -387,6 +425,7 @@
     "passes": false,
     "priority": 9,
     "phase": "Phase 8: Advanced Features",
-    "requirements_doc": null
+    "requirements_doc": null,
+    "test_files": []
   }
 ]

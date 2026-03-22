@@ -213,3 +213,16 @@
   - Exported all types and functions from index.ts barrel
   - 24 unit tests in usage.test.ts (all passing), 641+ total tests passing
   - Design reference: OpenCode Session.getUsage() + Codex TokenUsage/TokenUsageInfo
+
+[2026-03-22 16:55] Task ID: 31 - Web Fetch Tool - Status: DONE
+  - Created src/tools/webFetchTool.ts: web_fetch tool with URL fetching and HTML-to-markdown conversion
+  - Parameters: url (required), format (markdown/text/html, default markdown), timeout (optional, default 30s, max 120s)
+  - HTML-to-markdown via turndown library (strips script/style/meta/link tags)
+  - GitHub blob URL auto-normalization to raw.githubusercontent.com
+  - Max response size: 5 MB, max content length: 100,000 chars with truncation notice
+  - Cloudflare challenge retry with honest User-Agent (OpenCode pattern)
+  - Browser-like User-Agent and Accept headers per format
+  - requiresApproval: 'always' (network access), supportsParallel: true (read-only)
+  - Registered in tools/index.ts (allTools) and exported from index.ts barrel
+  - 45 unit tests in webFetchTool.test.ts (all passing), 0 lint errors
+  - Design reference: OpenCode webfetch.ts (direct fetch approach)
