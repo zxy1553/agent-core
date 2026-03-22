@@ -327,3 +327,10 @@
   - Barrel export from src/test-utils/index.ts
   - 27 unit tests in test-rig.test.ts (all passing), 0 lint errors
   - Design reference: Gemini CLI packages/test-utils/src/test-rig.ts InteractiveRun/TestRig pattern
+
+[2026-03-22 21:03] Task ID: 55 - File Format & Modality Classification - Status: REGISTERED
+  - Created docs/specs/55.md requirements document
+  - Defines Modality type enum (text, image, audio, video, binary, document)
+  - Extension-to-modality mapping table and detectModality() classifier
+  - Helper functions: isTextFile, isBinaryFile, isDocumentFile, canInjectDirectly
+  - Depends on Feature 46 (Multimodal Input)
