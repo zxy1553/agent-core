@@ -437,3 +437,14 @@
   - Graceful error handling: invalid JSON frontmatter returns null, read errors return null
   - 19 unit tests in commands.test.ts (all passing), 0 lint errors
   - Reference: OpenCode .opencode/commands/*.md, Gemini CLI custom commands via extensions
+
+[2026-03-22 23:35] Task ID: 55 - File Format & Modality Classification - Status: DONE
+  - Extended src/fileMedia.ts with Modality type enum (text, image, audio, video, binary, document)
+  - EXTENSION_MODALITY_MAP: 100+ extensions mapped to modalities
+  - KNOWN_TEXT_FILENAMES: extensionless files (Makefile, Dockerfile, LICENSE, README, etc.)
+  - detectModality(): core classifier with dotfile support (.gitignore, .env, .editorconfig)
+  - Helper functions: isTextFile, isBinaryFile, isDocumentFile, isAudioFile, isVideoFile, canInjectDirectly
+  - canInjectDirectly(): returns true for text and image (LLM-native modalities)
+  - Backward compatible: existing isImageFile(), SUPPORTED_IMAGE_EXTENSIONS unchanged
+  - 89 unit tests in modality.test.ts (all passing), 0 lint errors
+  - Reference: Codex modality classification, Gemini CLI file type detection

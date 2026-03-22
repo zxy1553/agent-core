@@ -560,15 +560,15 @@
     "requirements_doc": "docs/specs/54.md",
     "test_files": ["src/__tests__/test-rig.test.ts"]
   },
-  {
+{
     "id": 55,
     "title": "File Format & Modality Classification",
     "description": "Formal taxonomy of modalities (text, image, audio, video, binary, document) with extension-to-modality mapping. detectModality() classifier, helper functions (isTextFile, isBinaryFile, isDocumentFile, canInjectDirectly), and integration with existing fileMedia utilities. Foundation for future format support decisions.",
     "dependencies": [46],
-    "passes": false,
+    "passes": true,
     "priority": 7,
     "phase": "Phase 7: Intelligence",
     "requirements_doc": "docs/specs/55.md",
-    "test_files": []
+    "test_files": ["src/__tests__/modality.test.ts"]
   }
 ]
