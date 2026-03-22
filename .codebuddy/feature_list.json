@@ -488,13 +488,12 @@
     "title": "Plugin / Extension System",
     "description": "Full extension framework beyond hooks. Plugins as JS/TS modules or npm packages with auto-install. Plugin can register custom tools, modify shell env, intercept tool execution, inject context. Plugin manifest (gemini-extension.json or similar). Ref: opencode JS/TS plugin system, gemini-cli gemini-extension.json bundled hooks/skills/agents/commands.",
     "dependencies": [43],
-    "passes": false,
+    "passes": true,
     "priority": 8,
     "phase": "Phase 8: Advanced Features",
     "requirements_doc": "docs/specs/48.md",
-    "test_files": []
-  }  {
-    "id": 49,
+    "test_files": ["src/__tests__/plugins.test.ts"]
+  },    "id": 49,
     "title": "Token Caching / Context Caching",
     "description": "API-level token caching to reduce cost. Leverage LLM provider cached content mechanisms (e.g., Gemini context caching, Anthropic prompt caching). Track cache hit rate, expose via /stats or telemetry. Complements #27 Token Counting. Ref: gemini-cli API-level token caching + cache hit rate tracking.",
     "dependencies": [27],
@@ -569,5 +568,16 @@
     "phase": "Phase 7: Intelligence",
     "requirements_doc": "docs/specs/55.md",
     "test_files": ["src/__tests__/modality.test.ts"]
+  },
+  {
+    "id": 56,
+    "title": "Modality Integration",
+    "description": "Integrate modality classification into tools and model layer. (1) Upgrade view_image tool to use detectModality(). (2) Add binary warning to read_file. (3) Model capability matching - reject unsupported modalities before API call. (4) Define modalities in model registry. Ref: opencode unsupportedParts(), gemini-cli processSingleFileContent().",
+    "dependencies": [55],
+    "passes": false,
+    "priority": 7,
+    "phase": "Phase 7: Intelligence",
+    "requirements_doc": "docs/specs/56.md",
+    "test_files": []
   }
 ]
