@@ -4,8 +4,16 @@
  */
 
 // Re-export ToolDefinition and zodToJsonSchema for convenience
-export type { ToolDefinition } from '../types';
-export { zodToJsonSchema } from '../types';
+export type { ToolDefinition, ToolResult, ToolResultInput } from '../types';
+export { zodToJsonSchema, ToolErrorType } from '../types';
+
+// Tool result helpers (Feature 35)
+export {
+  isToolResult,
+  normalizeToolResult,
+  toolResult,
+  toolError,
+} from './toolResult';
 
 // File tools
 export {

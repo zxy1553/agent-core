@@ -28,19 +28,83 @@ export function zodToJsonSchema(schema: z.ZodTypeAny): Record<string, unknown> {
  */
 export type ToolApprovalPolicy = 'always' | 'never' | 'auto';
 
+// ---------------------------------------------------------------------------
+// Structured Tool Results (Feature 35)
+// ---------------------------------------------------------------------------
+
+/**
+ * Classifies tool errors into actionable categories for framework-level decisions.
+ *
+ * The framework uses this to decide whether to retry, skip, or escalate
+ * without involving the LLM.
+ */
+export enum ToolErrorType {
+  /** Missing or invalid arguments from the LLM. Recoverable -- LLM can fix args. */
+  INVALID_ARGS = 'INVALID_ARGS',
+  /** Requested resource (file, path, URL) does not exist. Recoverable. */
+  NOT_FOUND = 'NOT_FOUND',
+  /** OS-level or policy-level access denied. Usually not recoverable. */
+  PERMISSION_DENIED = 'PERMISSION_DENIED',
+  /** Operation exceeded time limit. Recoverable with shorter scope. */
+  TIMEOUT = 'TIMEOUT',
+  /** Tool threw an unclassified exception. May or may not be recoverable. */
+  EXECUTION_FAILED = 'EXECUTION_FAILED',
+  /** Tool output failed a validation check. Recoverable. */
+  VALIDATION_ERROR = 'VALIDATION_ERROR',
+}
+
+/**
+ * Structured result returned by a tool execution.
+ *
+ * Separates the content sent to the LLM from what is displayed to the user,
+ * and provides structured error classification and optional metadata.
+ */
+export interface ToolResult {
+  /** Content sent to the LLM as the tool call response in conversation history. */
+  llmContent: string;
+
+  /**
+   * Content displayed to the user / UI layer.
+   * When omitted, the UI falls back to `llmContent`.
+   */
+  displayContent?: string;
+
+  /**
+   * Structured error information.
+   * When present, the framework treats this as a failed tool call and can
+   * make programmatic decisions (retry, skip, dead-letter) without LLM.
+   */
+  error?: {
+    message: string;
+    type: ToolErrorType;
+  };
+
+  /**
+   * Optional structured data payload for downstream consumers
+   * (caching, auditing, telemetry, etc.).
+   */
+  metadata?: Record<string, unknown>;
+}
+
+/**
+ * The union type that ToolDefinition.execute may return.
+ * Plain strings are normalized into ToolResult by the runner.
+ */
+export type ToolResultInput = string | ToolResult;
+
 /**
  * A tool definition that is independent of any LLM SDK.
  *
  * - `parameters` is a Zod schema used for runtime argument validation.
  * - Use `zodToJsonSchema(parameters)` to produce the JSON Schema sent to
  *   the LLM in the tool list.
- * - `execute` receives the validated arguments and returns a string result.
+ * - `execute` receives the validated arguments and returns a string or ToolResult.
  */
 export interface ToolDefinition {
   name: string;
   description: string;
   parameters: z.ZodTypeAny;
-  execute: (args: Record<string, unknown>) => Promise<string> | string;
+  execute: (args: Record<string, unknown>) => Promise<ToolResultInput> | ToolResultInput;
 
   /**
    * Whether this tool requires user approval before execution.
@@ -72,6 +136,12 @@ export interface ToolCallRecord {
   timestamp: number;
   /** Whether user approval was requested and what the decision was. */
   approvalStatus?: 'approved' | 'denied' | 'not_required';
+  /**
+   * The full structured result from the tool execution (Feature 35).
+   * Contains llmContent, displayContent, error classification, and metadata.
+   * When absent, `result` is the only available output (legacy path).
+   */
+  structuredResult?: ToolResult;
 }
 
 // ---------------------------------------------------------------------------

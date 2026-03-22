@@ -9,7 +9,7 @@
  * runner.ts and drives the LLMProvider directly.
  */
 import type { z } from 'zod';
-import type { AgentConfig, ToolDefinition } from './types';
+import type { AgentConfig, ToolDefinition, ToolResultInput } from './types';
 import { DEFAULT_MODEL } from './client';
 
 // ---------------------------------------------------------------------------
@@ -90,12 +90,12 @@ export function defineTool<T extends z.ZodTypeAny>(
   name: string,
   description: string,
   parameters: T,
-  execute: (args: z.infer<T>) => Promise<string> | string,
+  execute: (args: z.infer<T>) => Promise<ToolResultInput> | ToolResultInput,
 ): ToolDefinition {
   return {
     name,
     description,
     parameters,
-    execute: execute as (args: Record<string, unknown>) => Promise<string> | string,
+    execute: execute as (args: Record<string, unknown>) => Promise<ToolResultInput> | ToolResultInput,
   };
 }
