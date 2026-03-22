@@ -414,7 +414,7 @@
     "passes": false,
     "priority": 8,
     "phase": "Phase 8: Advanced Features",
-    "requirements_doc": null,
+    "requirements_doc": "docs/specs/39.md",
     "test_files": []
   },
   {
