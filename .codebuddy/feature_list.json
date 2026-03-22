@@ -421,11 +421,11 @@
     "title": "Web Search Grounding",
     "description": "Web search integration for real-time information grounding. Provider-agnostic SearchProvider interface with Tavily (default) and SearXNG backends. Search tool that returns snippets + URLs + optional answer summary. Ref: gemini-cli google_web_search, DeerFlow multi-engine approach.",
     "dependencies": [31],
-    "passes": false,
+    "passes": true,
     "priority": 7,
     "phase": "Phase 7: Intelligence",
     "requirements_doc": "docs/specs/42.md",
-    "test_files": []
+    "test_files": ["src/__tests__/webSearchTool.test.ts"]
   }  {
     "id": 43,
     "title": "Hooks / Lifecycle Events",

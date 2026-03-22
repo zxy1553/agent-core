@@ -298,3 +298,16 @@
   - Created docs/specs/11.md requirements document
   - 35 unit tests in cli-adapter.test.ts (all passing), 0 lint errors, 909 total tests passing
   - Design reference: Codex debug-client REPL + Gemini CLI streaming render + OpenCode slash commands
+
+[2026-03-22 20:49] Task ID: 42 - Web Search Grounding - Status: DONE
+  - Provider-agnostic SearchProvider interface (name, search()) exported for extensibility
+  - TavilySearchProvider: POST https://api.tavily.com/search with api_key in body
+  - resolveSearchProvider() factory reads SEARCH_PROVIDER env var (default: tavily)
+  - performSearch() core logic: query validation, provider resolution, max_results clamping (1-10), error handling
+  - formatSearchResponse() output: numbered results with title/URL/snippet, optional answer summary, metadata footer
+  - web_search tool registered in allTools with requiresApproval='always', supportsParallel=true
+  - Parameters: query (required), max_results (1-10), search_depth (basic/advanced), topic (general/news)
+  - Error handling: missing API key, rate limit (429), unauthorized (401), server error, network failure, empty query
+  - Environment config: SEARCH_PROVIDER, TAVILY_API_KEY, SEARXNG_URL (future) in .env.example
+  - Created docs/specs/42.md requirements document
+  - 40 unit tests in webSearchTool.test.ts (all passing), 0 lint errors, 909 total tests passing
