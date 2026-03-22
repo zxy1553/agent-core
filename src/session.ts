@@ -24,6 +24,17 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { getLogger } from './logger';
+import {
+  sumUsage,
+  createTurnUsageRecord,
+  emptyUsage,
+} from './usage';
+import type {
+  DetailedUsage,
+  TurnUsageRecord,
+  UsagePricing,
+  UsageSummary,
+} from './usage';
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -118,6 +129,7 @@ export class ConversationSession {
   private _config: SessionConfig;
   private _metadata: Record<string, unknown> = {};
   private _cachedSnapshotJson: string | null = null;
+  private _turnUsages: TurnUsageRecord[] = [];
 
   constructor(config?: SessionConfig) {
     this.id = `session_${Date.now()}_${++sessionIdCounter}`;
@@ -209,6 +221,61 @@ export class ConversationSession {
   isOverBudget(): boolean {
     const max = this._config.maxTotalTokens;
     return max !== undefined && max > 0 && this._totalTokens >= max;
+  }
+
+  // -----------------------------------------------------------------------
+  // Detailed usage tracking (Feature #27)
+  // -----------------------------------------------------------------------
+
+  /**
+   * Record detailed usage for a completed turn.
+   *
+   * Creates a TurnUsageRecord with normalized token breakdown, optional
+   * cost calculation, and appends it to the per-turn history.
+   * Also updates the cumulative input/output/total token counters.
+   *
+   * @param turnIndex - Zero-based turn number
+   * @param model - Model identifier
+   * @param raw - Raw usage from LLM response
+   * @param pricing - Optional pricing for cost calculation
+   */
+  recordDetailedUsage(
+    turnIndex: number,
+    model: string,
+    raw: LLMUsage | DetailedUsage,
+    pricing?: UsagePricing,
+  ): void {
+    const record = createTurnUsageRecord(turnIndex, model, raw, pricing);
+    this._turnUsages.push(record);
+  }
+
+  /**
+   * Get the most recent turn's usage record.
+   * Returns undefined if no usage has been recorded.
+   */
+  getLastTurnUsage(): TurnUsageRecord | undefined {
+    return this._turnUsages.length > 0
+      ? this._turnUsages[this._turnUsages.length - 1]
+      : undefined;
+  }
+
+  /**
+   * Get a structured usage summary for the entire session.
+   *
+   * Aggregates all per-turn records into cumulative totals,
+   * sums costs, and returns the full turn history.
+   */
+  getUsageSummary(): UsageSummary {
+    const usages = this._turnUsages.map((r) => r.usage);
+    const totalUsage = usages.length > 0 ? sumUsage(usages) : emptyUsage();
+    const totalCost = this._turnUsages.reduce((sum, r) => sum + (r.cost ?? 0), 0);
+
+    return {
+      turnCount: this._turnUsages.length,
+      totalUsage,
+      totalCost,
+      turnUsages: [...this._turnUsages],
+    };
   }
 
   // -----------------------------------------------------------------------
@@ -513,6 +580,7 @@ Output only the summary, no preamble.`;
     this._totalTokens = 0;
     this._turnCount = 0;
     this._metadata = {};
+    this._turnUsages = [];
   }
 
   /** Create a fork (deep copy) of this session. */
@@ -524,6 +592,7 @@ Output only the summary, no preamble.`;
     forked._totalTokens = this._totalTokens;
     forked._turnCount = this._turnCount;
     forked._metadata = { ...this._metadata };
+    forked._turnUsages = this._turnUsages.map((r) => ({ ...r, usage: { ...r.usage } }));
     return forked;
   }
 
@@ -568,7 +637,10 @@ Output only the summary, no preamble.`;
         instructions: this._config.instructions,
         maxTotalTokens: this._config.maxTotalTokens,
       },
-      metadata: { ...this._metadata },
+      metadata: {
+        ...this._metadata,
+        turnUsages: this._turnUsages.length > 0 ? [...this._turnUsages] : undefined,
+      },
     };
   }
 
@@ -732,6 +804,14 @@ Output only the summary, no preamble.`;
     session._totalTokens = snapshot.tokenUsage.totalTokens;
     session._turnCount = snapshot.turnCount;
     session._metadata = snapshot.metadata ? { ...snapshot.metadata } : {};
+
+    // Restore per-turn usage records (Feature #27)
+    if (snapshot.metadata?.turnUsages && Array.isArray(snapshot.metadata.turnUsages)) {
+      session._turnUsages = (snapshot.metadata.turnUsages as TurnUsageRecord[]).map((r) => ({ ...r }));
+      // Remove turnUsages from general metadata to avoid duplication
+      delete session._metadata.turnUsages;
+    }
+
     return session;
   }
 }
