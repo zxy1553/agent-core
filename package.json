@@ -13,6 +13,7 @@
     "test:unit": "jest --selectProjects unit",
     "test:integration": "jest --selectProjects integration",
     "test:e2e": "jest --selectProjects e2e --forceExit",
+    "test:all": "jest --forceExit",
     "test:changed": "jest --changedSince=HEAD --selectProjects unit",
     "test:related": "jest --findRelatedTests",
     "chat": "npm run build && node dist/chat.js"

@@ -13,7 +13,8 @@ type: always
 ## Key Directories
 
 - `src/` -- Source code
-- `src/__tests__/*.test.ts` -- Tests
+- `src/__tests__/*.test.ts` -- Unit tests
+- `src/__tests__/e2e/*.test.ts` -- E2E tests (PTY-based, require `--forceExit`)
 - `docs/specs/*.md` -- Requirements & specifications
 - `docs/knowledge/*.md` -- Knowledge base & best practices
 - `logs/` -- Runtime logs (gitignored)
@@ -38,7 +39,10 @@ type: always
 
 ### Phase 3 -- TDD Implementation
 - Red -> Green -> Refactor.
-- Run `npm test` + `npm run lint` after changes.
+- Run `npm run test:unit` + `npm run lint` after changes.
+- After unit tests pass, run `npm run test:e2e` to execute end-to-end PTY tests.
+- Both unit and E2E tests must pass before proceeding to Phase 4.
+- Use `VERBOSE=true` for debugging E2E failures; use `KEEP_OUTPUT=true` to preserve temp dirs.
 
 ### Phase 4 -- Commit (separated)
 - **Implementation commit**: `git add src/...` -> `git commit` (source + tests only).
@@ -87,7 +91,8 @@ Log files are written to `logs/` directory with daily rotation. Set `LOG_LEVEL` 
 | What | Where |
 |------|-------|
 | Source code | `src/` |
-| Tests | `src/__tests__/` |
+| Tests (unit) | `src/__tests__/` |
+| Tests (e2e) | `src/__tests__/e2e/` |
 | Feature tracking | `.codebuddy/feature_list.json` |
 | Progress log | `.codebuddy/progress.md` |
 | Requirement docs | `docs/specs/` |
