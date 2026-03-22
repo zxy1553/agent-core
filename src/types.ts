@@ -189,9 +189,11 @@ export enum AgentStreamEventType {
   status = 'status',
   turn_diff = 'turn_diff',
   lint_error = 'lint_error',
+  format_done = 'format_done',
   usage = 'usage',
   error = 'error',
   web_search_call = 'web_search_call',
+  model_fallback = 'model_fallback',
   done = 'done',
 }
 

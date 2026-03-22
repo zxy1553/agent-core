@@ -92,6 +92,23 @@ export const ConfigSchema = z.object({
     maxDelayMs: z.number().int().min(0).optional(),
   }).optional(),
 
+  // Model fallback (Feature 50)
+  fallback: z.object({
+    /** Enable/disable fallback system. Default: true. */
+    enabled: z.boolean().optional(),
+    /** Ordered list of fallback models. First is primary, rest are fallbacks. */
+    chain: z.array(z.object({
+      /** Model identifier (e.g., "claude-3-5-sonnet", "gpt-4o") */
+      model: z.string(),
+      /** Whether this is a last-resort fallback (used even if marked terminal) */
+      isLastResort: z.boolean().optional(),
+    })).optional(),
+    /** Emit model_fallback event to notify user. Default: true. */
+    notifyUser: z.boolean().optional(),
+    /** Auto-reset sticky_retry states on turn boundary. Default: true. */
+    autoResetOnTurn: z.boolean().optional(),
+  }).optional(),
+
   // Lint-after-edit (Feature 30)
   lint: z.object({
     /** Enable lint-after-edit. Default: false (opt-in). */
@@ -103,6 +120,27 @@ export const ConfigSchema = z.object({
     cwd: z.string().optional(),
     /** Timeout in ms for lint command execution. Default: 30000 (30s) */
     timeout: z.number().int().positive().optional(),
+  }).optional(),
+
+  // Formatter Integration (Feature 53)
+  formatter: z.object({
+    /** Enable format-after-edit. Default: true. */
+    enabled: z.boolean().optional(),
+    /** Timeout in ms for formatter command execution. Default: 10000 (10s) */
+    timeout: z.number().int().positive().optional(),
+    /** Custom formatter definitions. Key is formatter name. */
+    custom: z.record(z.string(), z.object({
+      /** File extensions this formatter handles (e.g., [".ts", ".tsx"]) */
+      extensions: z.array(z.string()),
+      /** Command to run. Use $FILE as placeholder for file path. */
+      command: z.array(z.string()),
+      /** Environment variables to set when running the formatter */
+      environment: z.record(z.string(), z.string()).optional(),
+      /** Force enable this formatter (skip auto-detection) */
+      force: z.boolean().optional(),
+    })).optional(),
+    /** Disable specific built-in formatters by name */
+    disabled: z.array(z.string()).optional(),
   }).optional(),
 
   // Custom instructions injected into system prompt
@@ -124,6 +162,14 @@ export const ConfigSchema = z.object({
 
   // Collaboration mode (Feature 47)
   mode: z.enum(['plan', 'code', 'execute']).optional(),
+
+  // Checkpointing (Feature 37)
+  checkpointing: z.object({
+    /** Enable/disable automatic checkpointing before file-modifying tools. Default: false. */
+    enabled: z.boolean().optional(),
+    /** Maximum number of checkpoints per session. Default: 50. */
+    maxCheckpoints: z.number().int().min(1).optional(),
+  }).optional(),
 }).strict();
 
 export type AgentCoreConfig = z.infer<typeof ConfigSchema>;
