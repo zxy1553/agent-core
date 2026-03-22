@@ -12,6 +12,7 @@
     "test:file": "jest --testPathPattern",
     "test:unit": "jest --selectProjects unit",
     "test:integration": "jest --selectProjects integration",
+    "test:e2e": "jest --selectProjects e2e --forceExit",
     "test:changed": "jest --changedSince=HEAD --selectProjects unit",
     "test:related": "jest --findRelatedTests",
     "chat": "npm run build && node dist/chat.js"
@@ -32,6 +33,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@lydell/node-pty": "^1.1.0",
     "@swc/core": "^1.11.29",
     "@swc/jest": "^0.2.39",
     "@types/diff": "^7.0.2",
