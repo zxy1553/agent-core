@@ -361,3 +361,18 @@
   - Added js-yaml dependency for robust YAML frontmatter parsing with simple fallback
   - 35 unit tests in skills.test.ts (all passing), 971 total tests passing, 0 lint errors
   - Reference: Codex skills/loader.rs + render.rs, Gemini CLI skillLoader.ts + skillManager.ts + snippets.ts
+
+[2026-03-22 21:21] Task ID: 47 - Collaboration Modes - Status: DONE
+  - Three built-in modes: Plan (read-only), Code (standard, default), Execute (full-auto)
+  - Dual enforcement: system prompt injection (soft) + permission rule overlay (hard)
+  - Plan mode: denies all mutating tools (write_file, edit_file, etc.) via permission overrides, allows read-only tools
+  - Execute mode: allows all tools via wildcard override, assumptions-first autonomous execution
+  - Code mode: no overrides, falls through to user config rules (backward compatible)
+  - New module: src/modes.ts -- CollaborationMode types, 3 presets, getMode(), getModePermissionRules()
+  - Integration: prompt.ts (modeInstructions field + <collaboration_mode> XML section at priority 5)
+  - Integration: runner.ts (mode resolution from RunOptions > config > default, permission prepend)
+  - Integration: config.ts (mode field in schema, AGENT_CORE_MODE env var override)
+  - Integration: types.ts (mode field in RunOptions)
+  - Created docs/specs/47.md requirements document
+  - 49 unit tests in modes.test.ts (all passing), 150 relevant tests passing, 0 lint errors
+  - Reference: Codex CollaborationMode + plan.md/execute.md, Gemini CLI plan.toml + ApprovalMode

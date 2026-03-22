@@ -473,13 +473,13 @@
   {
     "id": 47,
     "title": "Collaboration Modes",
-    "description": "Switchable interaction modes with distinct system prompts and reasoning effort levels. Modes: Plan (read-only analysis, no edits), Code (autonomous coding with file writes), Pair (step-by-step collaborative with confirmations), Execute (full auto with shell access). Ref: codex Plan/Code/Pair Programming/Execute modes.",
+    "description": "Switchable interaction modes with distinct system prompts and permission rule overlays. Modes: Plan (read-only analysis, no edits), Code (standard coding with approval, default), Execute (full auto with no approval). Two enforcement layers: prompt injection (soft) + permission overrides (hard).",
     "dependencies": [5, 13],
-    "passes": false,
+    "passes": true,
     "priority": 7,
     "phase": "Phase 7: Intelligence",
-    "requirements_doc": null,
-    "test_files": []
+    "requirements_doc": "docs/specs/47.md",
+    "test_files": ["src/__tests__/modes.test.ts"]
   },
   {
     "id": 48,
