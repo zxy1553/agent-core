@@ -226,3 +226,16 @@
   - Registered in tools/index.ts (allTools) and exported from index.ts barrel
   - 45 unit tests in webFetchTool.test.ts (all passing), 0 lint errors
   - Design reference: OpenCode webfetch.ts (direct fetch approach)
+
+[2026-03-22 19:30] Task ID: 35 - Structured Tool Results - Status: COMPLETE
+  - Added ToolResult interface (llmContent, displayContent, error, metadata) and ToolErrorType enum (6 types) to src/types.ts
+  - ToolDefinition.execute now accepts string | ToolResult (backward compatible)
+  - Created src/tools/toolResult.ts with helper functions: isToolResult, normalizeToolResult, toolResult, toolError
+  - Updated executeToolCall in runner.ts to normalize results and populate structuredResult field on ToolCallRecord
+  - Dead-letter tracking (Feature 32) enhanced to use structured error detection alongside string-based fallback
+  - Lint-after-edit (Feature 30) now uses structured error check instead of string prefix matching
+  - Stream events (tool_result) now carry displayContent and errorType from structuredResult
+  - Exported all new types and helpers from tools/index.ts barrel
+  - Updated defineTool helper in agent.ts to accept ToolResultInput return type
+  - 22 tests (17 unit + 5 integration) in toolResult.test.ts, all 711 unit tests passing, 0 lint errors
+  - Design reference: Gemini CLI explicit llmContent/returnDisplay split + OpenCode auto-truncation + Codex structured content

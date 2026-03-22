@@ -337,8 +337,8 @@
     "passes": true,
     "priority": 6,
     "phase": "Phase 7: Intelligence",
-    "requirements_doc": "docs/specs/31.md"
-  },    "test_files": []
+    "requirements_doc": "docs/specs/31.md",
+    "test_files": []
   },
   {
     "id": 32,
@@ -378,11 +378,11 @@
     "title": "Structured Tool Results",
     "description": "Separate LLM-facing result vs display result for tool outputs. Rich result types (text, JSON, error, image). Tool result caching for idempotent read operations (e.g., repeated file reads). Ref: gemini-cli ToolResult.llmContent + returnDisplay.",
     "dependencies": [],
-    "passes": false,
+    "passes": true,
     "priority": 6,
     "phase": "Phase 7: Intelligence",
-    "requirements_doc": null,
-    "test_files": []
+    "requirements_doc": "docs/specs/35.md",
+    "test_files": ["src/__tests__/toolResult.test.ts"]
   },
   {
     "id": 37,
@@ -421,10 +421,131 @@
     "id": 42,
     "title": "Web Search Grounding",
     "description": "Google/Bing search integration for real-time information grounding. Search tool that returns snippets + URLs, optionally auto-fetch top results. Ref: gemini-cli google_web_search.",
-    "dependencies": [31],
+    "dependencies": [],
     "passes": false,
-    "priority": 9,
+    "priority": 7,
+    "phase": "Phase 7: Intelligence",
+    "requirements_doc": null,
+    "test_files": []
+  },
+  {
+    "id": 43,
+    "title": "Hooks / Lifecycle Events",
+    "description": "Extensible lifecycle hook system: BeforeTool/AfterTool, BeforeAgent/AfterAgent, BeforeModel/AfterModel, SessionStart/SessionEnd, PreCompress, Notification. Allows injecting custom behavior (audit, PII filtering, logging, context injection) without modifying source. Ref: gemini-cli hook system, opencode plugin event system (tool.execute.before/after, session.*, message.*, file.*, permission.*).",
+    "dependencies": [10],
+    "passes": false,
+    "priority": 7,
+    "phase": "Phase 7: Intelligence",
+    "requirements_doc": null,
+    "test_files": []
+  },
+  {
+    "id": 44,
+    "title": "Headless / Non-Interactive Mode",
+    "description": "Run agent without TUI/REPL via -p/--prompt flag. Execute single prompt, output result, exit with appropriate exit code. Support JSON/streaming-JSON output format for script parsing. Enable CI/CD integration, batch automation, and API server mode. Ref: gemini-cli -p flag + --output json, opencode headless API server.",
+    "dependencies": [10, 11],
+    "passes": false,
+    "priority": 7,
+    "phase": "Phase 6: Core-UI Separation",
+    "requirements_doc": null,
+    "test_files": []
+  },
+  {
+    "id": 45,
+    "title": "Custom Commands",
+    "description": "User-defined reusable prompt templates as slash commands. Discover from .agent-core/commands/*.md with JSON frontmatter. Support $ARGUMENTS templating, per-command agent/model override. Lighter than Skills for daily repetitive operations. Ref: opencode .opencode/commands/*.md, gemini-cli custom commands via extensions.",
+    "dependencies": [7, 11],
+    "passes": false,
+    "priority": 7,
+    "phase": "Phase 7: Intelligence",
+    "requirements_doc": null,
+    "test_files": []
+  },
+  {
+    "id": 46,
+    "title": "Multimodal Input (Image/PDF)",
+    "description": "Support image and PDF input in conversations. view_image tool for reading images (base64 injection, resize for token efficiency). Image paste from clipboard. PDF text extraction. Ref: codex view_image tool + image paste + base64 injection + resize, gemini-cli multimodal from PDFs/images/sketches.",
+    "dependencies": [],
+    "passes": false,
+    "priority": 7,
+    "phase": "Phase 7: Intelligence",
+    "requirements_doc": null,
+    "test_files": []
+  },
+  {
+    "id": 47,
+    "title": "Collaboration Modes",
+    "description": "Switchable interaction modes with distinct system prompts and reasoning effort levels. Modes: Plan (read-only analysis, no edits), Code (autonomous coding with file writes), Pair (step-by-step collaborative with confirmations), Execute (full auto with shell access). Ref: codex Plan/Code/Pair Programming/Execute modes.",
+    "dependencies": [5, 13],
+    "passes": false,
+    "priority": 7,
+    "phase": "Phase 7: Intelligence",
+    "requirements_doc": null,
+    "test_files": []
+  },
+  {
+    "id": 48,
+    "title": "Plugin / Extension System",
+    "description": "Full extension framework beyond hooks. Plugins as JS/TS modules or npm packages with auto-install. Plugin can register custom tools, modify shell env, intercept tool execution, inject context. Plugin manifest (gemini-extension.json or similar). Ref: opencode JS/TS plugin system, gemini-cli gemini-extension.json bundled hooks/skills/agents/commands.",
+    "dependencies": [43],
+    "passes": false,
+    "priority": 8,
     "phase": "Phase 8: Advanced Features",
+    "requirements_doc": null,
+    "test_files": []
+  },
+  {
+    "id": 49,
+    "title": "Token Caching / Context Caching",
+    "description": "API-level token caching to reduce cost. Leverage LLM provider cached content mechanisms (e.g., Gemini context caching, Anthropic prompt caching). Track cache hit rate, expose via /stats or telemetry. Complements #27 Token Counting. Ref: gemini-cli API-level token caching + cache hit rate tracking.",
+    "dependencies": [27],
+    "passes": false,
+    "priority": 8,
+    "phase": "Phase 8: Advanced Features",
+    "requirements_doc": null,
+    "test_files": []
+  },
+  {
+    "id": 50,
+    "title": "Model Fallback",
+    "description": "Automatic model degradation strategy when primary model is rate-limited or unavailable. Configurable fallback chain (e.g., claude-sonnet -> claude-haiku, gpt-4o -> gpt-4o-mini). Transparent to user with notification. Extends #32 Retry/Error Recovery. Ref: gemini-cli rate-limit triggered auto-downgrade pro -> flash.",
+    "dependencies": [32],
+    "passes": false,
+    "priority": 8,
+    "phase": "Phase 8: Advanced Features",
+    "requirements_doc": null,
+    "test_files": []
+  },
+  {
+    "id": 51,
+    "title": "File Ignore (.agentignore)",
+    "description": "Control which files/directories the agent cannot access. .agentignore file with gitignore-style glob patterns. Enforced at tool level (read_file, grep_search, list_directory all respect ignore rules). Security and privacy foundation. Ref: gemini-cli .geminiignore, opencode .gitignore + custom ignore respect.",
+    "dependencies": [4],
+    "passes": false,
+    "priority": 6,
+    "phase": "Phase 3: Configuration System",
+    "requirements_doc": null,
+    "test_files": []
+  },
+  {
+    "id": 52,
+    "title": "Session Sharing / Export",
+    "description": "Export session as shareable format (JSON, markdown transcript). /share slash command. Include conversation, tool calls, diffs, and token usage in export. Ref: opencode /share command, session export.",
+    "dependencies": [8],
+    "passes": false,
+    "priority": 8,
+    "phase": "Phase 8: Advanced Features",
+    "requirements_doc": null,
+    "test_files": []
+  },
+  {
+    "id": 53,
+    "title": "Formatter Integration",
+    "description": "Auto-run code formatter after file edits. Configurable formatter command per file extension (e.g., prettier for .ts/.js, black for .py). Complements #30 Lint-after-Edit. Applied before lint check. Ref: opencode auto-format after edit with configurable formatters per extension.",
+    "dependencies": [30],
+    "passes": false,
+    "priority": 7,
+    "phase": "Phase 7: Intelligence",
     "requirements_doc": null,
     "test_files": []
   }
