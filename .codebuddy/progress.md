@@ -141,6 +141,22 @@
   - 51 unit tests in mcpClient.test.ts (all passing)
   - Design reference: OpenCode MCP manager + Codex transport enum + Gemini CLI tool merging
 
+[2026-03-22 15:35] Task ID: 32 - Retry / Error Recovery - Status: DONE
+  - Created src/retry.ts: retryWithBackoff(), computeBackoff(), isRetryableError(), sleep(), ToolFailureTracker
+  - Exponential backoff with +/-30% jitter, capped at maxDelayMs
+  - RateLimitError.retryAfter override: uses server-suggested delay when available
+  - AbortSignal integration: checked before each attempt, during sleep
+  - onRetry callback for UI progress reporting (streaming status events, onProgress)
+  - Pluggable shouldRetry predicate (defaults to LLMError.retryable)
+  - ToolFailureTracker: dead-letter handling -- warns LLM after N consecutive tool failures
+  - Updated runner.ts: unified retry for both streaming and non-streaming paths via retryWithBackoff()
+  - Streaming path now retries on transient errors (previously no retry at all)
+  - Dead-letter tracking integrated into both parallel and serial tool execution paths
+  - Added retry config section to ConfigSchema in config.ts (maxAttempts, initialDelayMs, maxDelayMs)
+  - Exported from index.ts barrel
+  - 52 unit tests in retry.test.ts (all passing), 650 total tests passing
+  - Design reference: Codex retry.rs + Gemini CLI retry.ts + OpenCode provider error handling
+
 [2026-03-22 15:35] Task ID: 29 - Diff Tracking per Turn - Status: DONE
   - Created src/diffTracker.ts: TurnDiffTracker class with before/after file snapshots
   - SHA-256 content hashing, ZERO_HASH sentinel for non-existent files
