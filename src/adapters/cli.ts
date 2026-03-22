@@ -29,8 +29,15 @@ import type { CoreEventEnvelope } from '../events';
 import type { Agent } from '../agent';
 import type { RunOptions } from '../types';
 import { ConversationSession } from '../session';
+import type { PlanItem } from '../tools/planTool';
 import { getLogger } from '../logger';
+import {
+  discoverCommands,
+  renderCommandPrompt,
+  type CommandDefinition,
+} from '../commands';
 import * as readline from 'readline';
+import * as os from 'os';
 
 function log() {
   return getLogger().child('CLIAdapter');
@@ -135,6 +142,9 @@ export class CLIAdapter extends BaseAdapter {
   _isRunningTurn = false;
   private _abortController: AbortController | null = null;
 
+  // Custom commands
+  private _customCommands: CommandDefinition[] = [];
+
   // Streaming state
   private _hasStreamedContent = false;
   private _isThinking = false;
@@ -180,6 +190,21 @@ export class CLIAdapter extends BaseAdapter {
 
   async start(): Promise<void> {
     this.running = true;
+
+    // Load custom commands
+    try {
+      this._customCommands = await discoverCommands(process.cwd());
+      if (this._customCommands.length > 0) {
+        log().debug('Loaded custom commands', {
+          count: this._customCommands.length,
+          names: this._customCommands.map((c) => c.name),
+        });
+      }
+    } catch (err) {
+      log().warn('Failed to load custom commands', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
 
     this._rl = readline.createInterface({
       input: process.stdin,
@@ -498,9 +523,7 @@ export class CLIAdapter extends BaseAdapter {
     this._write(`  ${this._style(ANSI.yellow, 'Allow? [y/n]')} `);
   }
 
-  private _renderPlanUpdate(
-    steps: Array<{ id: string; title: string; status: string }>,
-  ): void {
+  private _renderPlanUpdate(steps: PlanItem[]): void {
     this._write(`\n  ${this._style(ANSI.bold, 'Plan:')}\n`);
     for (const step of steps) {
       let icon: string;
@@ -514,7 +537,7 @@ export class CLIAdapter extends BaseAdapter {
         default:
           icon = this._style(ANSI.gray, '[ ]');
       }
-      this._write(`    ${icon} ${step.title}\n`);
+      this._write(`    ${icon} ${step.step}\n`);
     }
   }
 
@@ -641,7 +664,7 @@ export class CLIAdapter extends BaseAdapter {
   // -----------------------------------------------------------------------
 
   private _getSlashCommands(): SlashCommandDef[] {
-    return [
+    const builtInCommands: SlashCommandDef[] = [
       {
         name: '/help',
         description: 'Show available commands',
@@ -766,6 +789,36 @@ export class CLIAdapter extends BaseAdapter {
         },
       },
     ];
+
+    // Add custom commands
+    const customCommandDefs: SlashCommandDef[] = this._customCommands.map(
+      (cmd) => ({
+        name: `/${cmd.name}`,
+        description: cmd.description,
+        handler: async (args: string) => {
+          // Render the prompt with argument substitution
+          const prompt = renderCommandPrompt(cmd, args, {
+            cwd: process.cwd(),
+            user: os.userInfo().username,
+          });
+
+          // Execute as a normal turn
+          await this._runTurn(prompt);
+          return true;
+        },
+      }),
+    );
+
+    // Merge: custom commands override built-in with same name
+    const commandMap = new Map<string, SlashCommandDef>();
+    for (const cmd of builtInCommands) {
+      commandMap.set(cmd.name, cmd);
+    }
+    for (const cmd of customCommandDefs) {
+      commandMap.set(cmd.name, cmd);
+    }
+
+    return Array.from(commandMap.values());
   }
 
   // -----------------------------------------------------------------------
