@@ -105,23 +105,19 @@ export const ConfigSchema = z.object({
     timeout: z.number().int().positive().optional(),
   }).optional(),
 
-  // File ignore system (Feature 51)
-  ignore: z.object({
-    /** Master toggle. Default: true (enabled). Set false to disable all ignore checks. */
-    enabled: z.boolean().optional(),
-    /** Also apply .gitignore rules. Default: false. */
-    respectGitignore: z.boolean().optional(),
-    /** Custom ignore file names (relative to CWD). Default: [".agentignore"]. */
-    customIgnoreFiles: z.array(z.string()).optional(),
-    /** Additional patterns to ignore (programmatic / config override). Default: []. */
-    extraPatterns: z.array(z.string()).optional(),
-  }).optional(),
-
   // Custom instructions injected into system prompt
   instructions: z.string().optional(),
 
   // Project instructions max byte budget (0 = disable, default: 32768)
   projectDocMaxBytes: z.number().int().min(0).optional(),
+
+  // Skills / Custom Prompts (Feature 16)
+  skills: z.object({
+    /** Enable/disable skill discovery. Default: true. */
+    enabled: z.boolean().optional(),
+    /** Additional skill directories beyond standard tiers. */
+    directories: z.array(z.string()).optional(),
+  }).optional(),
 
   // Logging level
   logLevel: z.enum(['debug', 'info', 'warn', 'error']).optional(),

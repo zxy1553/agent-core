@@ -61,6 +61,7 @@ import {
 import { truncateOutput, type TruncationOptions } from './tools/truncation';
 import { getLogger } from './logger';
 import { assemblePromptMessages, createPromptContext, discoverProjectInstructions } from './prompt';
+import { discoverSkills } from './skills';
 import { getConfig, type AgentCoreConfig } from './config';
 import { evaluatePermission, type PermissionRule } from './permissions';
 import { McpConnectionManager } from './mcp';
@@ -612,9 +613,17 @@ export async function runAgent(
       process.cwd(),
       projectDocMaxBytes,
     );
+
+    // Discover skills (Feature 16)
+    const skillsEnabled = appConfig?.skills?.enabled !== false;
+    const skills = skillsEnabled
+      ? await discoverSkills(process.cwd(), appConfig?.skills?.directories)
+      : [];
+
     const promptCtx = createPromptContext(effectiveTools, {
       projectInstructions: projectInstructions ?? undefined,
       customInstructions: configInstructions || options?.customInstructions,
+      skills: skills.length > 0 ? skills : undefined,
     });
     const promptMessages = assemblePromptMessages(agent.instructions, promptCtx);
 
@@ -631,6 +640,7 @@ export async function runAgent(
       sectionCount: promptMessages.filter((m) => m.role !== 'system').length,
       hasProjectInstructions: !!projectInstructions,
       hasCustomInstructions: !!options?.customInstructions,
+      skillCount: skills.length,
     });
   }
 

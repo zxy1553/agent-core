@@ -26,6 +26,8 @@ import { zodToJsonSchema } from './types';
 import { getLogger } from './logger';
 import { PLANNING_GUIDELINES } from './tools/planTool';
 import { MEMORY_GUIDELINES } from './tools/memoryTool';
+import type { SkillDefinition } from './skills';
+import { renderSkillsSection } from './skills';
 
 function log() { return getLogger().child('Prompt'); }
 
@@ -117,6 +119,8 @@ export interface PromptContext {
   projectInstructions?: string;
   /** User-level memory content from ~/.agent-core/MEMORY.md */
   userMemory?: string;
+  /** Discovered skills (Feature 16) */
+  skills?: SkillDefinition[];
 }
 
 // ============================================================================
@@ -413,6 +417,18 @@ export function assemblePromptMessages(
       content: MEMORY_GUIDELINES,
       priority: 26,  // After planning guidelines, before project instructions
     });
+  }
+
+  // Available skills (Feature 16, only if skills exist)
+  if (ctx.skills && ctx.skills.length > 0) {
+    const skillsContent = renderSkillsSection(ctx.skills);
+    if (skillsContent.length > 0) {
+      sections.push({
+        tag: 'available_skills',
+        content: skillsContent,
+        priority: 28,  // After memory guidelines, before project instructions
+      });
+    }
   }
 
   // Sort by priority and emit as user messages
