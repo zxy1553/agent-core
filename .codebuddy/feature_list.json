@@ -227,7 +227,7 @@
     "passes": false,
     "priority": 8,
     "phase": "Phase 9: Multi-Agent",
-    "requirements_doc": null,
+    "requirements_doc": "docs/specs/21.md",
     "test_files": []
   },
   {

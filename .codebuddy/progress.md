@@ -525,3 +525,18 @@
   - Exported from index.ts: CheckpointManager + all types
   - 23 unit tests in checkpoint.test.ts (all passing), 0 lint errors
   - Reference: Gemini CLI checkpointUtils.ts + restore.ts + gitService.ts
+
+[2026-03-22 23:58] Task ID: 48 - Plugin / Extension System - Status: DONE
+  - New module: src/plugins/ -- complete plugin system with manifest and code-based plugins
+  - types.ts: PluginManifest, PluginInstance, PluginHooks, PluginContext, AggregatedPluginResults
+  - loader.ts: parseManifest(), loadPluginFromPath(), discoverPluginsFromDir(), loadPlugins()
+  - aggregator.ts: mergeRunHooks(), aggregatePlugins(), aggregatePluginSkillDirs(), resolvePluginEnv()
+  - Manifest-based plugins: agent-plugin.json with name, version, tools, mcpServers, skills, contextFiles, env, excludeTools
+  - Code-based plugins: default export function receiving PluginContext, returning PluginHooks
+  - 5-tier discovery priority: builtin < global < project < config < user
+  - Plugin path substitution: $PLUGIN_DIR resolved at load time
+  - Runner integration: plugin loading after MCP init, tool/MCP/skill/context merging
+  - Config: plugins.enabled, plugins.directories, plugins.plugins (explicit list)
+  - Exported from index.ts: all plugin types and functions
+  - 35 unit tests in plugins.test.ts (all passing), 0 lint errors
+  - Reference: OpenCode plugin.ts + pluginLoader.ts, Gemini CLI gemini-extension.json
