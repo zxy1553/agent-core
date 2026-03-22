@@ -336,6 +336,22 @@
   - Depends on Feature 46 (Multimodal Input)
 
 [2026-03-22 21:09] Task ID: 16 - Custom Prompts / Skills - Status: DONE
+
+[2026-03-22 21:25] Task ID: 12 - HTTP/SSE Adapter Upgrade - Status: DONE
+  - Complete rewrite of src/adapters/http.ts: CoreEvent-driven HTTP server with SSE streaming
+  - CoreEventEmitter integration: adapter owns emitter, subscribes for SSE broadcast
+  - GET /events: SSE stream with Content-Type text/event-stream, CoreEventEnvelope as JSON data lines
+  - POST /message: accepts user message, returns requestId, runs agent in background
+  - POST /approval: resolves pending tool approval via promise pattern
+  - POST /interrupt: aborts current run via AbortController
+  - GET /session and POST /session/new: session info and reset
+  - Last-Event-ID reconnection: circular event buffer (default 256), replays missed events
+  - Multiple SSE clients: Set-based client tracking, broadcast to all, disconnect cleanup
+  - CORS headers on all responses, OPTIONS preflight handling
+  - No external framework dependency -- Node.js built-in http module only
+  - Created docs/specs/12.md requirements document
+  - 18 unit tests in http-adapter.test.ts (all passing), 0 lint errors
+  - Design reference: Codex SSE responses + Gemini CLI streaming JSON + OpenCode HTTP API
   - New module: src/skills.ts -- skill data model, YAML frontmatter parsing, directory discovery, prompt rendering
   - SKILL.md format with YAML frontmatter (name + description) and markdown body
   - Discovery tiers: extra dirs (config) < user (~/.agent-core/skills/) < project (.agent-core/skills/)
