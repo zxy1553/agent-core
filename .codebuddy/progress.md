@@ -506,3 +506,22 @@
   - Zod schema validation for agent definitions
   - 33 unit tests in agents.test.ts (all passing), 0 lint errors
   - Reference: OpenCode agent config + Gemini CLI agents/*.md format
+
+[2026-03-22 23:55] Task ID: 37 - Checkpointing - Status: DONE
+  - New module: src/checkpoint.ts -- CheckpointManager class for session+file snapshots
+  - Types: Checkpoint, FileCheckpoint, CheckpointCreateOptions, CheckpointRestoreResult, CheckpointManagerOptions
+  - create(): captures file content (UTF-8 or base64 for binary) + session state before tool execution
+  - list(): returns checkpoints sorted most-recent-first from disk
+  - restore(): writes files back to checkpoint state, returns saved session snapshot
+  - delete() / clear(): remove individual or all checkpoints
+  - Automatic pruning when maxCheckpoints exceeded (oldest removed)
+  - Binary file support (null-byte heuristic detection, base64 storage/restore)
+  - Graceful degradation: checkpoint creation errors do not block tool execution (AC-37.17)
+  - Descriptive error reporting for corrupt/missing checkpoints (AC-37.18)
+  - Storage: ~/.agent-core/checkpoints/<sessionId>/<checkpointId>.json
+  - Runner integration: auto-creates checkpoint before file-modifying tools when enabled
+  - Config: checkpointing.enabled (boolean, default: false), checkpointing.maxCheckpoints (number, default: 50)
+  - Events: CheckpointCreatedEvent, CheckpointRestoredEvent added to CoreEvent union
+  - Exported from index.ts: CheckpointManager + all types
+  - 23 unit tests in checkpoint.test.ts (all passing), 0 lint errors
+  - Reference: Gemini CLI checkpointUtils.ts + restore.ts + gitService.ts
