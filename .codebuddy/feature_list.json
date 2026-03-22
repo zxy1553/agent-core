@@ -356,7 +356,7 @@
     "title": "Memory / Notepad Tool",
     "description": "save_memory tool with dual scope: user-level (~/.agent-core/MEMORY.md) for cross-project preferences, project-level (AGENTS.md ## Agent Memories) for project facts. LLM chooses scope. User-level auto-injected into system prompt. Ref: gemini-cli save_memory tool.",
     "dependencies": [5, 14],
-    "passes": false,
+    "passes": true,
     "priority": 7,
     "phase": "Phase 7: Intelligence",
     "requirements_doc": "docs/specs/33.md",
@@ -545,5 +545,16 @@
     "phase": "Phase 7: Intelligence",
     "requirements_doc": null,
     "test_files": []
+  },
+  {
+    "id": 54,
+    "title": "E2E Test Infrastructure (TestRig + InteractiveRun)",
+    "description": "Reusable PTY-based test harness for end-to-end CLI testing. InteractiveRun wraps node-pty with type/sendKeys/expectText/expectExit. TestRig manages temp dirs, config files, process lifecycle. Ref: gemini-cli test-rig.ts.",
+    "dependencies": [],
+    "passes": false,
+    "priority": 6,
+    "phase": "Phase 7: Intelligence",
+    "requirements_doc": "docs/specs/54.md",
+    "test_files": ["src/__tests__/test-rig.test.ts"]
   }
 ]
