@@ -191,11 +191,11 @@
     "title": "Multi-Agent / Sub-Agent",
     "description": "Support spawning specialized sub-agents (planner, coder, reviewer) with scoped tools and isolated context. Parent agent orchestrates sub-agent lifecycle.",
     "dependencies": [5, 6, 9],
-    "passes": false,
+    "passes": true,
     "priority": 9,
     "phase": "Phase 8: Advanced Features",
-    "requirements_doc": null,
-    "test_files": []
+    "requirements_doc": "docs/specs/18.md",
+    "test_files": ["src/__tests__/subAgent.test.ts"]
   },
   {
     "id": 19,

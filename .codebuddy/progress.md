@@ -674,3 +674,23 @@
   - Lint: 0 errors (was 6, fixed all)
   - Tests: 1515/1519 pass (4 pre-existing failures in modality-validation.test.ts, unrelated)
   - Files modified: src/types.ts, src/runner.ts, src/adapters/cli.ts, src/adapters/http.ts, src/headless.ts, src/index.ts, src/backgroundTask.ts
+
+[2026-03-23 16:30] Task ID: 18 - Multi-Agent / Sub-Agent - Status: DONE
+  - New module: src/subAgent.ts -- sub-agent spawning, lifecycle management, and tool factory
+  - SubAgentManager class: spawn(), sendInput(), waitForAgents(), close(), closeAll()
+  - SubAgentInfo type: tracks state (running/completed/failed/aborted), session, abort controller, result promise
+  - Four tool definitions via createSubAgentTools() factory:
+    - spawn_agent: creates isolated sub-agent with scoped tools, optional agent_type and custom instructions
+    - send_input: delivers follow-up messages to running sub-agents
+    - wait: polls sub-agent completion with configurable timeout (1s-300s)
+    - close_agent: graceful shutdown with abort signal propagation
+  - Depth limiting: configurable maxDepth (default 3), spawn_agent tool auto-removed at max depth - 1
+  - Concurrency limiting: configurable maxConcurrent (default 5), rejects spawn beyond limit
+  - Isolated ConversationSession per sub-agent (no shared history with parent)
+  - Abort propagation: parent AbortSignal listener closes all child sub-agents
+  - Event emission: subagent_spawn and subagent_complete events via emit callback
+  - Structured error returns: ToolResult with ToolErrorType.EXECUTION_FAILED on failures
+  - Added subagent_spawn and subagent_complete to AgentStreamEventType enum in types.ts
+  - Exported SubAgentManager, createSubAgentTools, constants, and all types from index.ts
+  - 33 unit tests in subAgent.test.ts (all passing), 0 lint errors
+  - Reference: Codex spawn_agent tool + AgentRole, Gemini CLI sub-agent tool wrapper, OpenCode Task tool + sub-session
