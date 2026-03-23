@@ -411,11 +411,11 @@
     "title": "Telemetry / Observability",
     "description": "OpenTelemetry traces, per-turn spans (LLM latency, tool execution time, token usage), agent-level metrics (turns per session, tool success rate, edit acceptance rate). Optional export to OTLP collector. Ref: gemini-cli telemetry, codex codex_otel, opencode telemetry.",
     "dependencies": [27],
-    "passes": false,
+    "passes": true,
     "priority": 8,
     "phase": "Phase 8: Advanced Features",
     "requirements_doc": "docs/specs/39.md",
-    "test_files": []
+    "test_files": ["src/__tests__/telemetry.test.ts"]
   },
   {
     "id": 42,
@@ -574,10 +574,10 @@
     "title": "Modality Integration",
     "description": "Integrate modality classification into tools and model layer. (1) Upgrade view_image tool to use detectModality(). (2) Add binary warning to read_file. (3) Model capability matching - reject unsupported modalities before API call. (4) Define modalities in model registry. Ref: opencode unsupportedParts(), gemini-cli processSingleFileContent().",
     "dependencies": [55],
-    "passes": false,
+    "passes": true,
     "priority": 7,
     "phase": "Phase 7: Intelligence",
     "requirements_doc": "docs/specs/56.md",
-    "test_files": []
+    "test_files": ["src/__tests__/modality-validation.test.ts"]
   }
 ]

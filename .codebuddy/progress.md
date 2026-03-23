@@ -558,3 +558,42 @@
   - Exported from index.ts: TaskManager, TaskKind, and all related types
   - 33 unit tests in task.test.ts (all passing), 0 new lint errors
   - Reference: Codex tasks/mod.rs SessionTask trait, RunningTask, ActiveTurn
+
+[2026-03-23 10:32] Task ID: 39 - Telemetry / Observability - Status: DONE
+  - New module: src/telemetry/ -- OpenTelemetry-based observability system
+  - config.ts: TelemetryConfig Zod schema, SessionAttributes type
+  - metrics.ts: MetricsCollector class with counter/histogram metric collection
+  - manager.ts: TelemetryManager class -- central manager for traces and metrics
+    - initialize(): production setup with OTLP exporter and batch span processor
+    - initializeForTest(): test setup with InMemorySpanExporter and SimpleSpanProcessor
+    - startSessionSpan(): root span for conversation sessions
+    - startTurnSpan(): child span with explicit parent for agent turns
+    - startLLMSpan(): GenAI semantic convention span for LLM requests
+    - startToolSpan(): child span for tool call execution
+    - withActiveSpan() / startChildSpan(): context-based parent-child span creation
+    - recordTokenUsage() / recordToolCall(): metric recording delegates to MetricsCollector
+    - shutdown(): clean provider shutdown with global trace state cleanup (trace.disable())
+  - index.ts: barrel export for TelemetryManager, getTelemetry(), initTelemetry(), types
+  - No-op span pattern: disabled telemetry returns safe no-op spans (no crashes, no data)
+  - GenAI semantic conventions: gen_ai.system, gen_ai.operation.name, gen_ai.request.model, gen_ai.usage.*
+  - Explicit parent context via trace.setSpan() for reliable parent-child relationships
+  - Dependencies: @opentelemetry/api, @opentelemetry/sdk-trace-node, @opentelemetry/sdk-metrics,
+    @opentelemetry/exporter-trace-otlp-http, @opentelemetry/resources, @opentelemetry/semantic-conventions,
+    @opentelemetry/context-async-hooks
+  - 7 unit tests in telemetry.test.ts (all passing): session span, turn span, llm span, tool span,
+    token metrics, tool call metrics, disabled telemetry
+  - Build: 0 TypeScript errors, 0 lint errors in telemetry module
+  - Reference: Codex codex_otel, Gemini CLI telemetry, OpenCode telemetry
+
+[2026-03-23 10:32] Task ID: 56 - Modality Integration - Status: DONE
+  - Created src/modalityValidation.ts: ModelCapabilities interface, validateModality(), filterUnsupportedParts()
+  - Updated viewImageTool.ts: replaced isImageFile() with detectModality() for modality-based validation
+  - Updated fileTools.ts read_file: added binary file warning via isBinaryFile()
+  - Added BUILTIN_MODEL_CAPABILITIES registry and getModelCapabilities() to client.ts
+  - Integrated filterUnsupportedParts() into runner.ts request preparation
+  - Model capabilities defined for all registered models (GPT, Claude, Gemini, Kimi, GLM)
+  - Error messages include model name and supported modalities list
+  - Unknown models get conservative defaults (text + image)
+  - 40 tests in modality-validation.test.ts covering all 7 acceptance criteria
+  - Updated multimodal.test.ts to match new error message format
+  - Reference: opencode unsupportedParts(), gemini-cli processSingleFileContent()
