@@ -616,7 +616,7 @@ describe('createSubAgentTools()', () => {
 
 describe('Constants', () => {
   it('should export expected default values', () => {
-    expect(DEFAULT_MAX_DEPTH).toBe(3);
+expect(DEFAULT_MAX_DEPTH).toBe(1);
     expect(DEFAULT_MAX_CONCURRENT).toBe(5);
     expect(DEFAULT_WAIT_TIMEOUT_MS).toBe(30_000);
     expect(MIN_WAIT_TIMEOUT_MS).toBe(1_000);

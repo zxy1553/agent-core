@@ -27,7 +27,7 @@ import { getLogger } from './logger';
 // ---------------------------------------------------------------------------
 
 /** Default maximum spawn depth to prevent infinite recursion. */
-export const DEFAULT_MAX_DEPTH = 3;
+export const DEFAULT_MAX_DEPTH = 1;
 
 /** Default maximum number of concurrent sub-agents. */
 export const DEFAULT_MAX_CONCURRENT = 5;
