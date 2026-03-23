@@ -97,28 +97,16 @@ export class TelemetryManager {
       [SEMRESATTRS_SERVICE_NAME]: config.serviceName,
     });
 
+    // Clean up any previous global state
+    trace.disable();
+
     // Use simple span processor for tests
     this.tracerProvider = new NodeTracerProvider({
       resource,
       spanProcessors: [new SimpleSpanProcessor(spanExporter)],
     });
 
-    // Disable any existing context manager first
-    try {
-      const existingContextManager = context['_getContextManager']?.() || context.contextManager;
-      if (existingContextManager && typeof existingContextManager.disable === 'function') {
-        existingContextManager.disable();
-      }
-    } catch {
-      // Ignore errors if no existing context manager
-    }
-
-    // Setup fresh context manager
-    this.contextManager = new AsyncLocalStorageContextManager();
-    this.contextManager.enable();
-    context.setGlobalContextManager(this.contextManager);
-
-    // Register the provider (it will use our context manager)
+    // Register globally so trace.setSpan works for parent-child relationships
     this.tracerProvider.register();
 
     this.tracer = trace.getTracer('agent-core');
@@ -253,8 +241,6 @@ export class TelemetryManager {
    * Shutdown telemetry (flush and cleanup)
    */
   async shutdown(): Promise<void> {
-    // Don't disable context manager - it causes issues with subsequent tests
-    // The context manager will be replaced by the next test's initialization
     if (this.tracerProvider) {
       await this.tracerProvider.shutdown();
       this.tracerProvider = null;
@@ -263,6 +249,8 @@ export class TelemetryManager {
       await this.meterProvider.shutdown();
       this.meterProvider = null;
     }
+    // Clean up global state so next initialization can register fresh
+    trace.disable();
     this.tracer = null;
     this.metrics = null;
     this.enabled = false;

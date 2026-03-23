@@ -229,9 +229,10 @@ export {
 } from './diffTracker';
 export type { FileSnapshot, FileDiff } from './diffTracker';
 
-// Checkpointing (Feature 37)
+// Checkpointing (Feature 37) -- Shadow Git implementation
 export {
   CheckpointManager,
+  ShadowGitService,
 } from './checkpoint';
 export type {
   Checkpoint,
@@ -335,3 +336,20 @@ export type {
   InterruptSubmission,
   SessionConfigureSubmission,
 } from './events';
+
+// Task System (Feature #21)
+export {
+  TaskManager,
+  TaskKind,
+} from './task';
+export type {
+  TaskState,
+  TaskResult,
+  TaskContext,
+  SessionTask,
+  SpawnOptions,
+  RunningTask,
+  TaskLifecycleEvent,
+  TaskLifecycleEventType,
+  TaskLifecycleHandler,
+} from './task';

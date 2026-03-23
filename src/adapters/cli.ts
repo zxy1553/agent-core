@@ -36,6 +36,8 @@ import {
   renderCommandPrompt,
   type CommandDefinition,
 } from '../commands';
+import { TaskManager, TaskKind } from '../task';
+import type { SessionTask, TaskContext, TaskResult } from '../task';
 import * as readline from 'readline';
 import * as os from 'os';
 
@@ -144,6 +146,9 @@ export class CLIAdapter extends BaseAdapter {
 
   // Custom commands
   private _customCommands: CommandDefinition[] = [];
+
+  // Task system (Feature 21)
+  private _taskManager: TaskManager = new TaskManager();
 
   // Streaming state
   private _hasStreamedContent = false;
@@ -306,8 +311,12 @@ export class CLIAdapter extends BaseAdapter {
     const now = Date.now();
 
     if (this._isRunningTurn) {
-      // Interrupt active turn
+      // Interrupt active turn via TaskManager (Feature 21)
       this._isInterrupted = true;
+      this._taskManager.abortAll('user-interrupt').catch((err) => {
+        log().warn('Failed to abort tasks', { error: String(err) });
+      });
+      // Also abort the legacy controller as fallback
       if (this._abortController) {
         this._abortController.abort();
       }
@@ -620,27 +629,51 @@ export class CLIAdapter extends BaseAdapter {
       // Create event bridge
       const bridge = createEventBridge(this.emitter);
 
-      const options: RunOptions = {
-        maxTurns: 15,
-        stream: true,
-        session: this._session,
-        hooks: bridge.hooks,
-        onEvent: bridge.onEvent,
-        signal: this._abortController.signal,
+      // Wrap the agent call as a SessionTask (Feature 21)
+      const regularTask: SessionTask = {
+        kind: TaskKind.Regular,
+        run: async (_ctx: TaskContext, signal: AbortSignal): Promise<TaskResult> => {
+          const options: RunOptions = {
+            maxTurns: 15,
+            stream: true,
+            session: this._session,
+            hooks: bridge.hooks,
+            onEvent: bridge.onEvent,
+            signal,
+          };
+
+          const result = await this.runAgentRequest(input, options);
+
+          // Emit run complete
+          if (result.error) {
+            this.emitter.emit({
+              type: 'run_error',
+              error: result.error,
+              partial: result.success,
+            });
+          } else {
+            this.emitter.emit({ type: 'run_complete', result });
+          }
+
+          return { success: result.success, output: result.output };
+        },
       };
 
-      const result = await this.runAgentRequest(input, options);
+      // Spawn the task via TaskManager
+      const running = await this._taskManager.spawn(
+        regularTask,
+        this._session,
+        { emitEvent: bridge.onEvent },
+      );
 
-      // Emit run complete
-      if (result.error) {
-        this.emitter.emit({
-          type: 'run_error',
-          error: result.error,
-          partial: result.success,
-        });
-      } else {
-        this.emitter.emit({ type: 'run_complete', result });
-      }
+      // Also link the legacy abort controller to the task's signal
+      // so that Ctrl+C via _abortController still works
+      this._abortController.signal.addEventListener('abort', () => {
+        this._taskManager.abortAll('user-interrupt').catch(() => {});
+      }, { once: true });
+
+      // Wait for the task to complete
+      await running.done;
 
       // Auto-save session
       await this._saveSession();
