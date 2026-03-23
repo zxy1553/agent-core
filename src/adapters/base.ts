@@ -1,5 +1,6 @@
 import type { Agent } from '../agent';
 import type { AgentRunResult, RunOptions } from '../types';
+import type { LLMContentPart } from '../llm/types';
 import type { CoreEvent } from '../events';
 import { runAgent } from '../runner';
 
@@ -76,7 +77,7 @@ export abstract class BaseAdapter implements AgentAdapter {
    * Run agent with input
    */
   protected async runAgentRequest(
-    input: string,
+    input: string | LLMContentPart[],
     options?: Partial<RunOptions>,
   ): Promise<AgentRunResult> {
     return runAgent(this.agent, input, options);

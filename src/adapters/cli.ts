@@ -40,6 +40,8 @@ import { TaskManager, TaskKind } from '../task';
 import type { SessionTask, TaskContext, TaskResult } from '../task';
 import * as readline from 'readline';
 import * as os from 'os';
+import { expandAtFileReferences, parseAtFileReferences } from '../inputExpansion';
+import type { LLMContentPart } from '../llm/types';
 
 function log() {
   return getLogger().child('CLIAdapter');
@@ -622,6 +624,32 @@ export class CLIAdapter extends BaseAdapter {
     this._isThinking = false;
     this._abortController = new AbortController();
 
+    // --- @path expansion (Feature 57) ---
+    // Parse and expand @path references before sending to the agent.
+    // Text files are inlined, images become multipart content parts.
+    let agentInput: string | LLMContentPart[] = input;
+    const atRefs = parseAtFileReferences(input);
+    if (atRefs.length > 0) {
+      log().info(`Expanding ${atRefs.length} @path reference(s)`);
+      try {
+        const expanded = await expandAtFileReferences(input);
+        if (expanded.contentParts.length > 0) {
+          // Build multipart input: text + image parts
+          const parts: LLMContentPart[] = [
+            { type: 'text', text: expanded.expandedText },
+            ...expanded.contentParts,
+          ];
+          agentInput = parts;
+        } else {
+          // Pure text expansion (no images) -- keep as string
+          agentInput = expanded.expandedText;
+        }
+      } catch (err) {
+        log().warn('Failed to expand @path references, using raw input', { error: String(err) });
+        // Fall through with original input
+      }
+    }
+
     try {
       // Emit run_start
       this.emitter.emit({ type: 'run_start' });
@@ -642,7 +670,7 @@ export class CLIAdapter extends BaseAdapter {
             signal,
           };
 
-          const result = await this.runAgentRequest(input, options);
+          const result = await this.runAgentRequest(agentInput, options);
 
           // Emit run complete
           if (result.error) {

@@ -8,7 +8,11 @@ import * as path from 'path';
 import { z } from 'zod';
 import { getLogger } from '../logger';
 import { checkIgnoredGlobal, getIgnoreManagerSafe } from '../ignore';
-import { isBinaryFile } from '../fileMedia';
+import { detectModality, fileToDataUrl } from '../fileMedia';
+import type { LLMMessage, LLMContentPart } from '../llm/types';
+import type { ToolResultInput } from '../types';
+import { toolResult, toolError } from './toolResult';
+import { ToolErrorType } from '../types';
 
 function log() { return getLogger().child('Tool:FileTools'); }
 
@@ -19,17 +23,20 @@ function log() { return getLogger().child('Tool:FileTools'); }
 export const readFileTool: ToolDefinition = {
   name: 'read_file',
   description:
-    'Read a local file and return its content with line numbers prefixed.',
+    'Read a local file and return its content. Automatically detects file type: ' +
+    'text files are returned with line numbers, image files (PNG, JPG, GIF, WEBP, SVG) ' +
+    'are displayed in the conversation, and binary/unsupported files are rejected ' +
+    'with a clear message. Use this tool for any file -- no need to know the type in advance.',
   parameters: z.object({
     file_path: z.string().describe('Absolute path to the file to read'),
     offset: z.number().describe('Starting line number (1-indexed). Use 1 to read from the beginning.').default(1),
     limit: z.number().describe('Maximum lines to return. Use 0 to read all lines.').default(0),
   }),
-  execute: async (args) => {
+  execute: async (args): Promise<ToolResultInput> => {
     const { file_path, offset, limit } = args as { file_path: string; offset?: number; limit?: number };
     const startLine = offset || 1;
     const effectiveLimit = limit || 0;
-log().debug(`read_file file_path="${file_path}", offset=${startLine}, limit=${effectiveLimit || 'all'}`);
+    log().debug(`read_file file_path="${file_path}", offset=${startLine}, limit=${effectiveLimit || 'all'}`);
     try {
       if (!path.isAbsolute(file_path)) {
         return 'Error: file_path must be an absolute path';
@@ -38,12 +45,79 @@ log().debug(`read_file file_path="${file_path}", offset=${startLine}, limit=${ef
       const ignoreError = checkIgnoredGlobal(file_path);
       if (ignoreError) return ignoreError;
 
-      // Binary file warning (Feature 56)
-      const isBinary = isBinaryFile(file_path);
-      if (isBinary) {
-        log().warn(`Reading binary file: ${file_path}. Content may not be human-readable.`);
+      // --- Modality-aware dispatch (Feature 57) ---
+      // Detect file type before reading to route to the appropriate handler.
+      // Follows Gemini CLI's processSingleFileContent() pattern.
+      const modality = detectModality(file_path);
+      const fileName = path.basename(file_path);
+
+      switch (modality) {
+        case 'image': {
+          // Read image as base64 and return structured result with imageMessage
+          // (same format as view_image tool, enabling the runner to inject it)
+          log().info(`read_file: detected image file, returning as base64`, { file_path });
+          let dataUrl: string;
+          try {
+            dataUrl = fileToDataUrl(file_path);
+          } catch (err) {
+            return toolError(
+              `Failed to read image: ${err instanceof Error ? err.message : String(err)}`,
+              ToolErrorType.EXECUTION_FAILED,
+            );
+          }
+
+          const stats = await fs.stat(file_path);
+          const sizeMB = (stats.size / (1024 * 1024)).toFixed(2);
+
+          const imageContentParts: LLMContentPart[] = [
+            { type: 'image_url', imageUrl: { url: dataUrl, detail: 'auto' } },
+          ];
+          const imageMessage: LLMMessage = { role: 'user', content: imageContentParts };
+
+          return toolResult(
+            `Image "${fileName}" (${sizeMB}MB) has been attached to the conversation. You can now see and analyze it.`,
+            `Attached image: ${fileName} (${sizeMB}MB)`,
+            { imageMessage },
+          );
+        }
+
+        case 'binary':
+          log().info(`read_file: rejected binary file`, { file_path });
+          return toolError(
+            `Cannot read binary file: "${fileName}". Binary files are not human-readable. ` +
+            `If you need to inspect this file, use a shell command (e.g., hexdump, file, strings).`,
+            ToolErrorType.INVALID_ARGS,
+          );
+
+        case 'audio':
+          log().info(`read_file: rejected audio file`, { file_path });
+          return toolError(
+            `Cannot read audio file: "${fileName}". Audio files are not supported for direct reading.`,
+            ToolErrorType.INVALID_ARGS,
+          );
+
+        case 'video':
+          log().info(`read_file: rejected video file`, { file_path });
+          return toolError(
+            `Cannot read video file: "${fileName}". Video files are not supported for direct reading.`,
+            ToolErrorType.INVALID_ARGS,
+          );
+
+        case 'document':
+          log().info(`read_file: rejected document file`, { file_path });
+          return toolError(
+            `Cannot read document file: "${fileName}". PDF and office document extraction is not yet supported. ` +
+            `If this is a PDF, consider using a shell command to extract text (e.g., pdftotext).`,
+            ToolErrorType.INVALID_ARGS,
+          );
+
+        case 'text':
+        default:
+          // Fall through to normal text reading logic below
+          break;
       }
 
+      // --- Text file reading (original behavior) ---
       const content = await fs.readFile(file_path, 'utf-8');
       const lines = content.split('\n');
       const startIndex = startLine - 1;
@@ -59,11 +133,6 @@ log().debug(`read_file file_path="${file_path}", offset=${startLine}, limit=${ef
       );
 
       let result = formattedLines.join('\n');
-
-      // Prepend binary warning (Feature 56)
-      if (isBinary) {
-        result = `WARNING: "${path.basename(file_path)}" is a binary file. Content may not be human-readable.\n\n${result}`;
-      }
 
       if (effectiveLimit && endIndex < lines.length) {
         result += `\n... (${lines.length - endIndex} more lines)`;
