@@ -182,6 +182,22 @@ export const ConfigSchema = z.object({
     /** Maximum number of checkpoints per session. Default: 50. */
     maxCheckpoints: z.number().int().min(1).optional(),
   }).optional(),
+
+  // Telemetry / Observability (Feature 39)
+  telemetry: z.object({
+    /** Enable/disable telemetry. Default: false (opt-in). */
+    enabled: z.boolean().optional(),
+    /** Service name for OTLP resource. Default: 'agent-core'. */
+    serviceName: z.string().optional(),
+    /** OTLP endpoint URL (e.g. 'http://localhost:4318/v1/traces'). If omitted, uses in-memory exporter. */
+    otlpEndpoint: z.string().optional(),
+    /** OTLP protocol. Default: 'http'. */
+    otlpProtocol: z.enum(['grpc', 'http']).optional(),
+    /** Custom resource attributes. */
+    attributes: z.record(z.string(), z.string()).optional(),
+    /** Export interval in ms. Default: 5000. */
+    exportInterval: z.number().int().positive().optional(),
+  }).optional(),
 }).strict();
 
 export type AgentCoreConfig = z.infer<typeof ConfigSchema>;

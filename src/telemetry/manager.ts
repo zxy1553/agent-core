@@ -217,6 +217,27 @@ export class TelemetryManager {
   }
 
   /**
+   * Record the start of a new turn (increments turn counter).
+   */
+  recordTurnStart(): void {
+    this.metrics?.incrementCounter('agent.turn.count');
+  }
+
+  /**
+   * Record session duration in milliseconds.
+   */
+  recordSessionDuration(durationMs: number): void {
+    this.metrics?.recordHistogram('agent.session.duration', durationMs / 1000);
+  }
+
+  /**
+   * Record LLM request latency in milliseconds.
+   */
+  recordLLMLatency(durationMs: number): void {
+    this.metrics?.recordHistogram('agent.llm.latency', durationMs);
+  }
+
+  /**
    * Record token usage
    */
   recordTokenUsage(inputTokens: number, outputTokens: number): void {

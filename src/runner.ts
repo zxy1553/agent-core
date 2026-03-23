@@ -86,6 +86,14 @@ import {
   type PluginInstance,
   type AggregatedPluginResults,
 } from './plugins';
+import {
+  getTelemetry,
+  initTelemetry,
+  createTelemetryHooks,
+  type TelemetryConfig,
+  type TelemetryHooksResult,
+} from './telemetry';
+import { mergeRunHooks } from './plugins/aggregator';
 
 // ============================================================================
 // Constants
@@ -591,8 +599,37 @@ export async function runAgent(
     mode: runtimeMode,
   } = options || {};
   
-  // Use hooks from options directly
-  const hooks = initialHooks;
+  // --- Telemetry Integration (Feature 39) ---
+  // Initialize telemetry from config. Merge telemetry hooks with user hooks.
+  const telemetryConfig = appConfig?.telemetry;
+  let telemetryInitialized = false;
+  if (telemetryConfig?.enabled) {
+    try {
+      const telConfig: TelemetryConfig = {
+        enabled: true,
+        serviceName: telemetryConfig.serviceName ?? 'agent-core',
+        otlpEndpoint: telemetryConfig.otlpEndpoint,
+        otlpProtocol: telemetryConfig.otlpProtocol ?? 'http',
+        attributes: telemetryConfig.attributes,
+        exportInterval: telemetryConfig.exportInterval ?? 5000,
+      };
+      await initTelemetry(telConfig);
+      telemetryInitialized = true;
+      log().info('Telemetry initialized', {
+        serviceName: telConfig.serviceName,
+        otlpEndpoint: telConfig.otlpEndpoint ?? '(in-memory)',
+      });
+    } catch (err) {
+      log().warn('Telemetry initialization failed (continuing without telemetry)', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  // Build effective hooks by merging telemetry hooks (if active) with user hooks.
+  // Telemetry hooks run first so they can start spans before user hooks execute.
+  let hooks: RunHooks | undefined = initialHooks;
+  // Deferred: telemetry hooks are created after session is available (see below).
 
   // --- Collaboration Mode (Feature 47) ---
   // Priority: RunOptions.mode > config.mode > default ('code')
@@ -761,6 +798,40 @@ export async function runAgent(
     instructions: agent.instructions,
   });
 
+  // --- Telemetry Hooks: create now that session is available ---
+  let telemetryHooksResult: TelemetryHooksResult | null = null;
+  if (telemetryInitialized) {
+    try {
+      const telemetry = getTelemetry();
+      // Determine provider name from config
+      const providerName = appConfig?.provider ?? 'unknown';
+
+      telemetryHooksResult = createTelemetryHooks(telemetry, {
+        sessionId: session.id,
+        model: effectiveModel,
+        provider: providerName,
+      });
+
+      // Merge: telemetry hooks first, then user hooks
+      const hooksList: Array<{ runHooks?: RunHooks }> = [
+        { runHooks: telemetryHooksResult.hooks },
+      ];
+      if (initialHooks) {
+        hooksList.push({ runHooks: initialHooks });
+      }
+      const merged = mergeRunHooks(hooksList);
+      hooks = merged.runHooks;
+
+      log().debug('Telemetry hooks merged with user hooks');
+    } catch (err) {
+      log().warn('Telemetry hooks creation failed (continuing with user hooks only)', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      hooks = initialHooks;
+      telemetryHooksResult = null;
+    }
+  }
+
   // --- Checkpointing: initialize after session is created (Feature 37) ---
   // Uses a shadow Git repository for efficient incremental snapshots.
   const checkpointManager = checkpointingEnabled
@@ -907,6 +978,24 @@ export async function runAgent(
       let turnResponseId: string;
       let turnUsage: { inputTokens: number; outputTokens: number; totalTokens: number };
 
+      // --- LLM Span: direct telemetry integration (no hook available) ---
+      let llmSpan: import('@opentelemetry/api').Span | null = null;
+      const llmStartMs = Date.now();
+      if (telemetryInitialized && telemetryHooksResult) {
+        try {
+          const telemetry = getTelemetry();
+          // Use turn span (preferred) or session span as parent
+          const parentForLLM = telemetryHooksResult.getTurnSpan()
+            || telemetryHooksResult.getSessionSpan();
+          if (parentForLLM) {
+            const providerName = appConfig?.provider ?? 'unknown';
+            llmSpan = telemetry.startLLMSpan(parentForLLM, currentModel, providerName);
+          }
+        } catch {
+          // Telemetry error is non-fatal
+        }
+      }
+
       try {
         if (stream) {
           // Streaming path
@@ -925,7 +1014,29 @@ export async function runAgent(
           turnUsage = response.usage;
           fullText += turnContent;
         }
+
+        // End LLM span on success
+        if (llmSpan) {
+          llmSpan.setAttribute('gen_ai.usage.input_tokens', turnUsage.inputTokens);
+          llmSpan.setAttribute('gen_ai.usage.output_tokens', turnUsage.outputTokens);
+          llmSpan.setAttribute('gen_ai.response.finish_reason',
+            turnToolCalls.length > 0 ? 'tool_calls' : 'stop');
+          llmSpan.end();
+          // Record LLM latency metric
+          if (telemetryInitialized) {
+            try { getTelemetry().recordLLMLatency(Date.now() - llmStartMs); } catch { /* non-fatal */ }
+          }
+        }
       } catch (turnError) {
+        // End LLM span on error
+        if (llmSpan) {
+          const { SpanStatusCode } = await import('@opentelemetry/api');
+          llmSpan.setStatus({
+            code: SpanStatusCode.ERROR,
+            message: turnError instanceof Error ? turnError.message : String(turnError),
+          });
+          llmSpan.end();
+        }
         // --- Model Fallback (Feature 50) ---
         // Check if this error should trigger a model fallback
         const fallbackResult = fallbackHandler.handleError(turnError, currentModel);
@@ -1351,6 +1462,19 @@ export async function runAgent(
     }
   };
 
+  const shutdownTelemetry = async () => {
+    if (telemetryInitialized) {
+      try {
+        await getTelemetry().shutdown();
+        log().debug('Telemetry shutdown complete');
+      } catch (err) {
+        log().warn('Telemetry shutdown error (non-fatal)', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  };
+
   try {
 
   // --- Unified retry for both streaming and non-streaming (Feature 32) ---
@@ -1421,8 +1545,9 @@ export async function runAgent(
   }
 
   } finally {
-    // Ensure MCP connections are always cleaned up (AC-5.5)
+    // Ensure MCP connections and telemetry are always cleaned up
     await shutdownMcp();
+    await shutdownTelemetry();
   }
 }
 
