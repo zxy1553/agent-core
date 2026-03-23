@@ -450,9 +450,9 @@ describe('CLIAdapter (Feature #11)', () => {
       adapter.emitter.emit({
         type: 'plan_update',
         steps: [
-          { id: '1', title: 'Read file', status: 'completed' },
-          { id: '2', title: 'Edit file', status: 'in_progress' },
-          { id: '3', title: 'Run tests', status: 'pending' },
+          { step: 'Read file', status: 'completed' },
+          { step: 'Edit file', status: 'in_progress' },
+          { step: 'Run tests', status: 'pending' },
         ],
       });
       const out = stdout.output();

@@ -176,6 +176,11 @@ export class ConversationSession {
     return this._turnCount;
   }
 
+  /** Get session configuration (read-only). */
+  get config(): Readonly<SessionConfig> {
+    return this._config;
+  }
+
   /** Increment the turn counter. Called by the runner after each LLM call. */
   incrementTurn(): void {
     this._turnCount++;

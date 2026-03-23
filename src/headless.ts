@@ -189,8 +189,8 @@ export async function runHeadless(
   if (outputFormat === 'stream-json') {
     emitter.on((envelope: CoreEventEnvelope) => {
       const line = JSON.stringify({
-        type: envelope.event.type,
         ...envelope.event,
+        type: envelope.event.type,
         seq: envelope.seq,
         timestamp: envelope.timestamp,
       });

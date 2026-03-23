@@ -119,10 +119,12 @@ export class TavilySearchProvider implements SearchProvider {
       clearTimeout(timer);
       const error = err as Error;
       if (error.name === 'AbortError') {
-        throw new Error(
+        const timeoutError = new Error(
           `Tavily API request timed out after ${REQUEST_TIMEOUT_MS / 1000}s`,
-          { cause: err },
         );
+        // Preserve the original error stack for debugging
+        timeoutError.stack = `${timeoutError.stack}\nCaused by: ${error.stack}`;
+        throw timeoutError;
       }
       throw err;
     } finally {

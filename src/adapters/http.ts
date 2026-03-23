@@ -481,7 +481,7 @@ export class HTTPAdapter extends BaseAdapter {
   private _handleGetSession(res: ServerResponse): void {
     this._sendJSON(res, 200, {
       sessionId: this._session.id,
-      model: this._session.model,
+      model: this._session.config.model,
       messageCount: this._session.messageCount,
       turnCount: this._session.turnCount,
     });
@@ -495,7 +495,7 @@ export class HTTPAdapter extends BaseAdapter {
     this._session = new ConversationSession({ model: this.agent.model });
     this._sendJSON(res, 200, {
       sessionId: this._session.id,
-      model: this._session.model,
+      model: this._session.config.model,
     });
   }
 
