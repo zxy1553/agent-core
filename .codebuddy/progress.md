@@ -597,3 +597,17 @@
   - 40 tests in modality-validation.test.ts covering all 7 acceptance criteria
   - Updated multimodal.test.ts to match new error message format
   - Reference: opencode unsupportedParts(), gemini-cli processSingleFileContent()
+
+[2026-03-23 10:35] Task ID: 37 - Checkpointing (Shadow Git Upgrade) - Status: DONE
+  - Upgraded checkpoint.ts from pure file-content storage to shadow Git repository
+  - New ShadowGitService class: manages shadow .git directory separate from user's repo
+  - Uses GIT_DIR + GIT_WORK_TREE environment variables for isolation
+  - createSnapshot(): git add . + git commit (incremental, compressed by Git)
+  - restoreFromSnapshot(): git reset <hash> + git checkout <hash> -- . + git clean -fd
+  - Handles all restore cases: modified files, deleted files, added files
+  - Syncs user's .gitignore to shadow repo for consistent exclusions
+  - Minimal gitconfig: no gpgsign, no hooks, autocrlf=false, longpaths=true
+  - Checkpoint metadata (JSON) no longer stores file content -- only commit hash
+  - 32 tests (11 ShadowGitService + 21 CheckpointManager), all passing
+  - 0 lint errors, 0 TS compilation errors
+  - Reference: Gemini CLI gitService.ts, OpenCode snapshot/index.ts
