@@ -611,3 +611,33 @@
   - 32 tests (11 ShadowGitService + 21 CheckpointManager), all passing
   - 0 lint errors, 0 TS compilation errors
   - Reference: Gemini CLI gitService.ts, OpenCode snapshot/index.ts
+
+[2026-03-23 11:38] Task ID: 39 - Telemetry Hooks Integration (Runner Integration) - Status: DONE
+  - New file: src/telemetry/hooks.ts -- createTelemetryHooks() factory
+    - TelemetryHooksResult: returns RunHooks + getSessionSpan() + getTurnSpan() accessors
+    - Session span created eagerly on hooks creation, ended on onRunComplete
+    - Turn spans managed via onBeforeTurn/onAfterTurn lifecycle
+    - Tool spans tracked with timestamp-keyed Map for parallel tool call support
+    - Token metrics recorded in onAfterTurn, tool metrics in onAfterToolExec
+    - Error detection: tool result prefix matching (Error:, Tool execution denied/skipped)
+    - Dangling span cleanup in onRunComplete (turn + tool + session)
+  - Updated src/telemetry/manager.ts: added recordTurnStart(), recordSessionDuration(), recordLLMLatency()
+  - Updated src/telemetry/index.ts: exports createTelemetryHooks, TelemetryHookOptions, TelemetryHooksResult
+  - Updated src/config.ts: added telemetry section to ConfigSchema
+    (enabled, serviceName, otlpEndpoint, otlpProtocol, attributes, exportInterval)
+  - Updated src/runner.ts (mixed-mode integration):
+    - Config-driven telemetry initialization via initTelemetry()
+    - Telemetry hooks created after session, merged with user hooks via mergeRunHooks()
+    - LLM span: direct integration wrapping provider.complete()/provider.stream()
+    - LLM span parenting via getTurnSpan() || getSessionSpan() accessors
+    - LLM latency metric recorded after each LLM call
+    - Error span handling: SpanStatusCode.ERROR on LLM failures
+    - Telemetry shutdown in finally block alongside MCP shutdown
+  - 5 new integration tests in telemetry.test.ts (total: 12 tests):
+    - hooks: session and turn spans via lifecycle
+    - hooks: tool spans via hooks
+    - hooks: metrics recording via hooks
+    - hooks: tool span error marking
+    - hooks: LLM span with turn span as parent (runner pattern)
+  - Build: 0 TypeScript errors, 0 lint errors in all modified files
+  - Reference: Mixed-mode approach (hooks for turn/tool, direct for LLM)
