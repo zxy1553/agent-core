@@ -694,3 +694,13 @@
   - Exported SubAgentManager, createSubAgentTools, constants, and all types from index.ts
   - 33 unit tests in subAgent.test.ts (all passing), 0 lint errors
   - Reference: Codex spawn_agent tool + AgentRole, Gemini CLI sub-agent tool wrapper, OpenCode Task tool + sub-session
+
+[2026-03-23 17:10] Task ID: 18 - Multi-Agent / Sub-Agent (runner integration) - Status: DONE
+  - Integrated SubAgentManager into runner.ts execution loop
+  - Added enableSubAgents to RunOptions (opt-in per run)
+  - Added subAgents config section to ConfigSchema (enabled, maxDepth, maxConcurrent)
+  - SubAgentManager created after background task tools, tools injected into effectiveTools
+  - Sub-agent cleanup (closeAll) in finally block alongside MCP/telemetry shutdown
+  - Config priority: RunOptions.enableSubAgents > config.subAgents.enabled > false
+  - Parent signal, model, emitEvent, and runOptions forwarded to SubAgentManager
+  - Zero new compilation errors, all 33 sub-agent tests + 33 config tests pass, 0 lint errors
