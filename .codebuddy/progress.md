@@ -641,3 +641,15 @@
     - hooks: LLM span with turn span as parent (runner pattern)
   - Build: 0 TypeScript errors, 0 lint errors in all modified files
   - Reference: Mixed-mode approach (hooks for turn/tool, direct for LLM)
+
+[2026-03-23 11:40] Task ID: 57 - Modality-Aware Dispatch - Status: DONE
+  - Created src/inputExpansion.ts: parseAtFileReferences(), expandAtFileReferences() for @path user input injection
+  - Upgraded src/tools/fileTools.ts read_file: modality-aware dispatch via detectModality() (text/image/binary/audio/video/document routing)
+  - read_file now handles images (returns imageMessage metadata like view_image), rejects binary/audio/video/document with clear error messages
+  - Updated read_file description to mention automatic file type detection and multi-format support
+  - Updated src/adapters/base.ts: runAgentRequest() now accepts string | LLMContentPart[]
+  - Updated src/adapters/cli.ts: integrated @path expansion in _runTurn() (text inlined, images as multipart, binary warned)
+  - Created src/__tests__/modality-dispatch.test.ts: 27 tests covering all acceptance criteria (AC1-AC8 + edge cases)
+  - All 1452 unit tests pass, 0 regressions; E2E tests pass
+  - Build: 0 TypeScript errors, 0 lint errors
+  - Reference: Gemini CLI processSingleFileContent(), atFileProcessor.ts, readPathFromWorkspace()

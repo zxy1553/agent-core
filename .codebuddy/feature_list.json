@@ -579,5 +579,16 @@
     "phase": "Phase 7: Intelligence",
     "requirements_doc": "docs/specs/56.md",
     "test_files": ["src/__tests__/modality-validation.test.ts"]
+  },
+  {
+    "id": 57,
+    "title": "Modality-Aware Dispatch",
+    "description": "Upper-layer modality dispatch: (1) Upgrade read_file to detect modality and route (text->read, image->base64, binary->reject). (2) @path user input injection in CLI. (3) Enriched tool descriptions. Eliminates blind tool selection. Ref: gemini-cli processSingleFileContent(), atFileProcessor.ts.",
+    "dependencies": [55, 56],
+    "passes": true,
+    "priority": 7,
+    "phase": "Phase 7: Intelligence",
+    "requirements_doc": "docs/specs/57.md",
+    "test_files": ["src/__tests__/modality-dispatch.test.ts"]
   }
 ]
