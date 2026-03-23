@@ -540,3 +540,21 @@
   - Exported from index.ts: all plugin types and functions
   - 35 unit tests in plugins.test.ts (all passing), 0 lint errors
   - Reference: OpenCode plugin.ts + pluginLoader.ts, Gemini CLI gemini-extension.json
+
+[2026-03-23 10:30] Task ID: 21 - Task System - Status: DONE
+  - New module: src/task.ts -- task scheduling and lifecycle management
+  - TaskState enum: pending, running, completed, failed, aborted, aborting
+  - TaskKind enum: Regular, Compact (for future context compaction tasks)
+  - SessionTask interface: kind + run() + optional abort()
+  - TaskContext: taskId, session reference, event emitter
+  - MutableRunningTask class: internal state + done promise resolver
+  - RunningTask interface: public read-only view (cached for identity equality)
+  - TaskManager: spawn(), abort(), abortAll(), wait(), getActive(), get(), listAll()
+  - Lifecycle events: task_spawned, task_running, task_completed, task_failed, task_aborted
+  - Graceful abort: signal first, grace period, then task.abort() callback
+  - Static _readState() helper to bypass TS control-flow narrowing across await boundaries
+  - CLI adapter integration: _runTurn wraps agent call as SessionTask via TaskManager.spawn()
+  - CLI handleInterrupt uses taskManager.abortAll() for Ctrl+C abort
+  - Exported from index.ts: TaskManager, TaskKind, and all related types
+  - 33 unit tests in task.test.ts (all passing), 0 new lint errors
+  - Reference: Codex tasks/mod.rs SessionTask trait, RunningTask, ActiveTurn

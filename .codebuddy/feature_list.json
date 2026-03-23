@@ -224,11 +224,11 @@
     "title": "Task System",
     "description": "Independent task scheduling and lifecycle management. SessionTask trait with spawn/abort/wait semantics, task state machine (pending/running/completed/aborted), turn context isolation per task. Ref: codex tasks/mod.rs SessionTask trait, RunningTask, ActiveTurn.",
     "dependencies": [6],
-    "passes": false,
+    "passes": true,
     "priority": 8,
     "phase": "Phase 9: Multi-Agent",
     "requirements_doc": "docs/specs/21.md",
-    "test_files": []
+    "test_files": ["src/__tests__/task.test.ts"]
   },
   {
     "id": 22,
