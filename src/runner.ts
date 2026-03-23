@@ -98,6 +98,9 @@ import {
   type TelemetryHooksResult,
 } from './telemetry';
 import { mergeRunHooks } from './plugins/aggregator';
+import { BackgroundTaskManager, buildNotificationMessage } from './backgroundTask';
+import { createBackgroundTaskTools } from './tools/backgroundTaskTools';
+import { SubAgentManager, createSubAgentTools } from './subAgent';
 
 // ============================================================================
 // Constants
@@ -602,6 +605,7 @@ export async function runAgent(
     contextWindow: runtimeContextWindow,
     mode: runtimeMode,
     agentDefinition: agentDefinitionName,
+    enableSubAgents: runtimeEnableSubAgents,
   } = options || {};
 
   // --- Agent Definitions Integration (Feature 38) ---
@@ -795,6 +799,45 @@ export async function runAgent(
       error: err instanceof Error ? err.message : String(err),
     });
     // Plugin failure is non-fatal -- agent continues without plugins
+  }
+
+  // --- Background Task System (Feature 22) ---
+  // Initialize BackgroundTaskManager and register the 3 background task tools.
+  // The manager persists across turns so background tasks survive between turns
+  // and their results can be auto-injected into the LLM context.
+  const backgroundTaskManager = new BackgroundTaskManager();
+  const bgTaskTools = createBackgroundTaskTools(backgroundTaskManager);
+  effectiveTools = [...effectiveTools, ...bgTaskTools];
+  log().info(`Background task tools registered (${bgTaskTools.length} tools)`);
+
+  // --- Sub-Agent / Multi-Agent System (Feature 18) ---
+  // When enabled, instantiate a SubAgentManager and inject the 4 sub-agent
+  // tools (spawn_agent, send_input, wait, close_agent) into the tool set.
+  // Priority: RunOptions.enableSubAgents > config.subAgents.enabled > false.
+  const subAgentsEnabled = runtimeEnableSubAgents ?? appConfig?.subAgents?.enabled ?? false;
+  let subAgentManager: SubAgentManager | undefined;
+  if (subAgentsEnabled) {
+    subAgentManager = new SubAgentManager({
+      parentAgent: agent,
+      parentTools: effectiveTools,
+      maxDepth: appConfig?.subAgents?.maxDepth,
+      maxConcurrent: appConfig?.subAgents?.maxConcurrent,
+      parentSignal: signal,
+      model: effectiveModel,
+      emitEvent: onEvent ? (event: AgentStreamEvent) => {
+        try { onEvent(event); } catch (err) {
+          log().error('Error in sub-agent onEvent callback', { error: String(err) });
+        }
+      } : undefined,
+      runOptions: {
+        hooks: initialHooks,
+        truncation,
+        mode: runtimeMode,
+      },
+    });
+    const subAgentTools = createSubAgentTools(subAgentManager);
+    effectiveTools = [...effectiveTools, ...subAgentTools];
+    log().info(`Sub-agent tools registered (${subAgentTools.length} tools)`);
   }
 
   const llmTools = toLLMTools(effectiveTools);
@@ -1020,6 +1063,30 @@ export async function runAgent(
       // with descriptive error text, preventing API errors.
       const modelCaps = getModelCapabilities(currentModel);
       request.messages = filterUnsupportedParts(request.messages, modelCaps);
+
+      // --- Background Task Auto-Notification Injection (Feature 22, Plan C) ---
+      // Before each turn, check if any background tasks have completed since
+      // the last turn. If so, inject their results as system notification messages
+      // into the conversation so the LLM is aware of the outcomes.
+      const bgCompletions = backgroundTaskManager.getUnnotifiedCompletions();
+      if (bgCompletions.length > 0) {
+        const notifiedIds: string[] = [];
+        for (const bgTask of bgCompletions) {
+          const notificationMsg = buildNotificationMessage(bgTask);
+          session.addMessage({ role: 'user', content: notificationMsg });
+          notifiedIds.push(bgTask.taskId);
+          log().info('Injected background task notification', {
+            taskId: bgTask.taskId,
+            label: bgTask.label,
+            state: bgTask.state,
+          });
+        }
+        backgroundTaskManager.markNotified(notifiedIds);
+        log().info(`Injected ${bgCompletions.length} background task notification(s)`);
+
+        // Rebuild the request messages to include the injected notifications
+        request.messages = session.getMessagesForRequest();
+      }
 
       // --- onBeforeTurn hook ---
       await hooks?.onBeforeTurn?.(turnCtx);
@@ -1606,7 +1673,16 @@ export async function runAgent(
   }
 
   } finally {
-    // Ensure MCP connections and telemetry are always cleaned up
+    // Ensure sub-agents, MCP connections, and telemetry are always cleaned up
+    if (subAgentManager) {
+      try {
+        await subAgentManager.closeAll('run_complete');
+      } catch (err) {
+        log().warn('Sub-agent cleanup error (non-fatal)', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
     await shutdownMcp();
     await shutdownTelemetry();
   }

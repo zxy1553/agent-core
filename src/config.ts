@@ -183,6 +183,16 @@ export const ConfigSchema = z.object({
     maxCheckpoints: z.number().int().min(1).optional(),
   }).optional(),
 
+  // Sub-Agent / Multi-Agent System (Feature 18)
+  subAgents: z.object({
+    /** Enable/disable sub-agent spawning tools. Default: false (opt-in). */
+    enabled: z.boolean().optional(),
+    /** Maximum nesting depth for sub-agent spawning. Default: 1. */
+    maxDepth: z.number().int().min(1).max(10).optional(),
+    /** Maximum number of concurrent sub-agents per parent. Default: 5. */
+    maxConcurrent: z.number().int().min(1).max(20).optional(),
+  }).optional(),
+
   // Telemetry / Observability (Feature 39)
   telemetry: z.object({
     /** Enable/disable telemetry. Default: false (opt-in). */

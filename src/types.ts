@@ -196,6 +196,11 @@ export enum AgentStreamEventType {
   model_fallback = 'model_fallback',
   subagent_spawn = 'subagent_spawn',
   subagent_complete = 'subagent_complete',
+  background_task_spawned = 'background_task_spawned',
+  background_task_progress = 'background_task_progress',
+  background_task_completed = 'background_task_completed',
+  background_task_failed = 'background_task_failed',
+  background_task_aborted = 'background_task_aborted',
   done = 'done',
 }
 
@@ -430,6 +435,18 @@ export interface RunOptions<TContext = unknown> {
    * tools (enable/disable), maxTurns, and temperature.
    */
   agentDefinition?: string;
+
+  /**
+   * Enable sub-agent / multi-agent tools for this run (Feature 18).
+   *
+   * When true, the runner injects spawn_agent, send_input, wait, and
+   * close_agent tools into the agent's tool set. The parent agent can
+   * then delegate subtasks to isolated sub-agents.
+   *
+   * Can also be enabled via config: subAgents.enabled = true.
+   * RunOptions takes precedence over config.
+   */
+  enableSubAgents?: boolean;
 }
 
 /**
