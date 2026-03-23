@@ -87,6 +87,10 @@ import {
   type AggregatedPluginResults,
 } from './plugins';
 import {
+  loadAllAgents,
+  type AgentDefinition,
+} from './agents';
+import {
   getTelemetry,
   initTelemetry,
   createTelemetryHooks,
@@ -597,7 +601,44 @@ export async function runAgent(
     truncation,
     contextWindow: runtimeContextWindow,
     mode: runtimeMode,
+    agentDefinition: agentDefinitionName,
   } = options || {};
+
+  // --- Agent Definitions Integration (Feature 38) ---
+  // Load declarative agent definitions from directories and apply overrides.
+  let activeAgentDef: AgentDefinition | undefined;
+  if (agentDefinitionName) {
+    try {
+      const homedir = (await import('os')).homedir();
+      const pathMod = await import('path');
+      const agentResult = await loadAllAgents({
+        userAgentsDir: pathMod.join(homedir, '.agent-core', 'agents'),
+        projectAgentsDir: pathMod.join(process.cwd(), '.agent-core', 'agents'),
+      });
+      activeAgentDef = agentResult.agents.find((a) => a.name === agentDefinitionName);
+      if (activeAgentDef) {
+        log().info('Loaded declarative agent definition', {
+          name: activeAgentDef.name,
+          model: activeAgentDef.model,
+          hasSystemPrompt: !!activeAgentDef.systemPrompt,
+          toolOverrides: activeAgentDef.tools ? Object.keys(activeAgentDef.tools).length : 0,
+        });
+        // Apply agent definition overrides to config-level settings
+        if (activeAgentDef.model && !configModel) {
+          configModel = activeAgentDef.model;
+        }
+        if (activeAgentDef.systemPrompt && !configInstructions) {
+          configInstructions = activeAgentDef.systemPrompt;
+        }
+      } else {
+        log().warn('Agent definition not found', { name: agentDefinitionName });
+      }
+    } catch (err) {
+      log().warn('Failed to load agent definitions (continuing with defaults)', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
   
   // --- Telemetry Integration (Feature 39) ---
   // Initialize telemetry from config. Merge telemetry hooks with user hooks.
@@ -668,6 +709,26 @@ export async function runAgent(
   let effectiveTools: ToolDefinition[] = excludedTools.length > 0
     ? agent.tools.filter((t) => !excludedTools.includes(t.name))
     : [...agent.tools];
+
+  // --- Agent Definition tool filtering (Feature 38) ---
+  // If a declarative agent definition specifies tools map, apply it:
+  // tools: { "read_file": true, "write_file": false } means only
+  // explicitly enabled tools are kept, disabled tools are removed.
+  if (activeAgentDef?.tools) {
+    const toolRules = activeAgentDef.tools;
+    const hasExplicitEnables = Object.values(toolRules).some((v) => v === true);
+    if (hasExplicitEnables) {
+      // Whitelist mode: only keep tools explicitly enabled
+      effectiveTools = effectiveTools.filter((t) => toolRules[t.name] === true);
+    } else {
+      // Blacklist mode: remove tools explicitly disabled
+      effectiveTools = effectiveTools.filter((t) => toolRules[t.name] !== false);
+    }
+    log().info('Agent definition tool filtering applied', {
+      agent: activeAgentDef.name,
+      remaining: effectiveTools.length,
+    });
+  }
 
   // --- MCP Tool Discovery (Feature 9) ---
   // Initialize MCP servers and merge discovered tools with built-in tools.

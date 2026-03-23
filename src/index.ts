@@ -353,3 +353,40 @@ export type {
   TaskLifecycleEventType,
   TaskLifecycleHandler,
 } from './task';
+
+// Sub-Agent System (Feature #18)
+export {
+  SubAgentManager,
+  createSubAgentTools,
+  resetSubAgentIdCounter,
+  DEFAULT_MAX_DEPTH,
+  DEFAULT_MAX_CONCURRENT,
+  DEFAULT_WAIT_TIMEOUT_MS,
+  MIN_WAIT_TIMEOUT_MS,
+  MAX_WAIT_TIMEOUT_MS,
+} from './subAgent';
+export type {
+  SubAgentState,
+  SubAgentManagerConfig,
+  SubAgentInfo,
+  SubAgentWaitResult,
+} from './subAgent';
+
+// Agent Definitions (Feature #38)
+export {
+  parseAgentMarkdown,
+  loadAgentsFromDirectory,
+  loadAllAgents,
+  getAgent as getAgentDefinition,
+  applyAgentConfig,
+  AgentLoadError,
+  AGENT_NAME_REGEX,
+} from './agents';
+export type {
+  AgentDefinition,
+  AgentLoadResult,
+  LoadAllAgentsOptions,
+  GetAgentOptions,
+  ApplyAgentConfigOptions,
+  AppliedAgentConfig,
+} from './agents';

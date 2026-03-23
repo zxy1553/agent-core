@@ -33,6 +33,8 @@ import type { Agent } from '../agent';
 import type { RunOptions, ToolApprovalResult } from '../types';
 import { ConversationSession } from '../session';
 import { getLogger } from '../logger';
+import { TaskManager, TaskKind } from '../task';
+import type { SessionTask, TaskContext, TaskResult } from '../task';
 import http, { IncomingMessage, ServerResponse, Server } from 'http';
 import { URL } from 'url';
 
@@ -105,6 +107,9 @@ export class HTTPAdapter extends BaseAdapter {
     string,
     (result: ToolApprovalResult) => void
   > = new Map();
+
+  // Task system (Feature 21 integration)
+  private _taskManager: TaskManager = new TaskManager();
 
   constructor(agent: Agent, options: HTTPAdapterOptions = {}) {
     super(agent, options);
@@ -396,8 +401,15 @@ export class HTTPAdapter extends BaseAdapter {
       ...extraOptions,
     };
 
-    this.runAgentRequest(content, options)
-      .then((result) => {
+    // Wrap the agent call as a SessionTask via TaskManager (Feature 21)
+    const regularTask: SessionTask = {
+      kind: TaskKind.Regular,
+      run: async (_ctx: TaskContext, signal: AbortSignal): Promise<TaskResult> => {
+        const taskOptions: RunOptions = {
+          ...options,
+          signal,
+        };
+        const result = await this.runAgentRequest(content, taskOptions);
         if (result.error) {
           this.emitter.emit({
             type: 'run_error',
@@ -407,7 +419,16 @@ export class HTTPAdapter extends BaseAdapter {
         } else {
           this.emitter.emit({ type: 'run_complete', result });
         }
-      })
+        return { success: result.success, output: result.output };
+      },
+    };
+
+    this._taskManager.spawn(
+      regularTask,
+      this._session,
+      { emitEvent: bridge.onEvent },
+    )
+      .then((running) => running.done)
       .catch((err) => {
         const error = err instanceof Error ? err : new Error(String(err));
         this.emitter.emit({ type: 'run_error', error, partial: false });
@@ -467,6 +488,10 @@ export class HTTPAdapter extends BaseAdapter {
   // -----------------------------------------------------------------------
 
   private _handleInterrupt(res: ServerResponse): void {
+    // Interrupt via TaskManager (Feature 21) + legacy AbortController
+    this._taskManager.abortAll('user-interrupt').catch((err) => {
+      log().warn('Failed to abort tasks via TaskManager', { error: String(err) });
+    });
     if (this._abortController) {
       this._abortController.abort();
       this.emitter.emit({ type: 'status', message: 'Run interrupted by user' });

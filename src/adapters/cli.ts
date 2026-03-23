@@ -42,6 +42,9 @@ import * as readline from 'readline';
 import * as os from 'os';
 import { expandAtFileReferences, parseAtFileReferences } from '../inputExpansion';
 import type { LLMContentPart } from '../llm/types';
+import { CheckpointManager } from '../checkpoint';
+import { loadAllAgents } from '../agents';
+import * as path from 'path';
 
 function log() {
   return getLogger().child('CLIAdapter');
@@ -151,6 +154,9 @@ export class CLIAdapter extends BaseAdapter {
 
   // Task system (Feature 21)
   private _taskManager: TaskManager = new TaskManager();
+
+  // Checkpoint manager (Feature 37 integration)
+  private _checkpointManager: CheckpointManager | null = null;
 
   // Streaming state
   private _hasStreamedContent = false;
@@ -895,6 +901,118 @@ export class CLIAdapter extends BaseAdapter {
           } catch (err) {
             this._writeln(
               `  ${this._style(ANSI.red, 'Failed to export')}: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          }
+          return true;
+        },
+      },
+      {
+        name: '/undo',
+        description: 'Undo last file changes (restore latest checkpoint)',
+        handler: async () => {
+          try {
+            const { getConfig } = await import('../config');
+            const config = getConfig();
+            if (config.checkpointing?.enabled !== true) {
+              this._writeln('  Checkpointing is not enabled. Set checkpointing.enabled=true in agent-core.json.');
+              return true;
+            }
+            if (!this._checkpointManager) {
+              this._checkpointManager = new CheckpointManager(this._session.id, undefined, {
+                maxCheckpoints: config.checkpointing?.maxCheckpoints,
+                projectRoot: process.cwd(),
+              });
+            }
+            const checkpoints = await this._checkpointManager.list();
+            if (checkpoints.length === 0) {
+              this._writeln('  No checkpoints available to restore.');
+              return true;
+            }
+            const latest = checkpoints[0];
+            this._writeln(`  Restoring checkpoint: ${this._style(ANSI.cyan, latest.label)}`);
+            const result = await this._checkpointManager.restore(latest.id);
+            this._writeln(`  ${this._style(ANSI.green, 'Restored')} ${result.filesRestored} file(s) to state before: ${result.label}`);
+          } catch (err) {
+            this._writeln(
+              `  ${this._style(ANSI.red, 'Undo failed')}: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          }
+          return true;
+        },
+      },
+      {
+        name: '/checkpoints',
+        description: 'List available checkpoints',
+        handler: async () => {
+          try {
+            const { getConfig } = await import('../config');
+            const config = getConfig();
+            if (config.checkpointing?.enabled !== true) {
+              this._writeln('  Checkpointing is not enabled. Set checkpointing.enabled=true in agent-core.json.');
+              return true;
+            }
+            if (!this._checkpointManager) {
+              this._checkpointManager = new CheckpointManager(this._session.id, undefined, {
+                maxCheckpoints: config.checkpointing?.maxCheckpoints,
+                projectRoot: process.cwd(),
+              });
+            }
+            const checkpoints = await this._checkpointManager.list();
+            if (checkpoints.length === 0) {
+              this._writeln('  No checkpoints available.');
+              return true;
+            }
+            this._writeln(`  ${this._style(ANSI.bold, `Checkpoints (${checkpoints.length}):`)}`);  
+            for (const cp of checkpoints.slice(0, 20)) {
+              const date = new Date(cp.createdAt).toLocaleString();
+              const files = cp.trackedPaths.length;
+              this._writeln(
+                `    ${this._style(ANSI.cyan, cp.id)}  ${cp.label}  ${files} file(s)  ${date}`,
+              );
+            }
+          } catch (err) {
+            this._writeln(
+              `  ${this._style(ANSI.red, 'Failed to list checkpoints')}: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          }
+          return true;
+        },
+      },
+      {
+        name: '/agents',
+        description: 'List available declarative agent definitions',
+        handler: async () => {
+          try {
+            const homedir = os.homedir();
+            const result = await loadAllAgents({
+              userAgentsDir: path.join(homedir, '.agent-core', 'agents'),
+              projectAgentsDir: path.join(process.cwd(), '.agent-core', 'agents'),
+            });
+            if (result.agents.length === 0) {
+              this._writeln('  No agent definitions found.');
+              this._writeln(`  Place .md files in ${this._style(ANSI.cyan, '.agent-core/agents/')} to define agents.`);
+              return true;
+            }
+            this._writeln(`  ${this._style(ANSI.bold, `Agent Definitions (${result.agents.length}):`)}`);  
+            for (const agent of result.agents) {
+              const model = agent.model ? ` [${agent.model}]` : '';
+              const mode = agent.mode ? ` (${agent.mode})` : '';
+              this._writeln(
+                `    ${this._style(ANSI.cyan, agent.name)}${model}${mode} -- ${agent.description}`,
+              );
+              if (agent.sourcePath) {
+                this._writeln(`      ${this._style(ANSI.gray, agent.sourcePath)}`);
+              }
+            }
+            if (result.errors.length > 0) {
+              this._writeln(`  ${this._style(ANSI.yellow, `${result.errors.length} error(s) during loading:`)}`);
+              for (const err of result.errors) {
+                this._writeln(`    ${this._style(ANSI.red, err.message)}`);
+              }
+            }
+          } catch (err) {
+            this._writeln(
+              `  ${this._style(ANSI.red, 'Failed to list agents')}: ${err instanceof Error ? err.message : String(err)}`,
             );
           }
           return true;

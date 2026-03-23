@@ -29,6 +29,8 @@ import type { CoreEventEnvelope } from './events';
 import { ConversationSession } from './session';
 import { runAgent } from './runner';
 import { getLogger } from './logger';
+import { TaskManager, TaskKind } from './task';
+import type { SessionTask, TaskContext, TaskResult } from './task';
 
 function log() {
   return getLogger().child('Headless');
@@ -222,8 +224,60 @@ export async function runHeadless(
 
   let result: AgentRunResult;
 
+  // Use TaskManager for consistent lifecycle management (Feature 21).
+  // The TaskManager provides abort propagation and lifecycle events.
+  const taskManager = new TaskManager();
+  let capturedResult: AgentRunResult | undefined;
+  let capturedError: Error | undefined;
+  const regularTask: SessionTask = {
+    kind: TaskKind.Regular,
+    run: async (_ctx: TaskContext, taskSignal: AbortSignal): Promise<TaskResult> => {
+      const effectiveOpts: RunOptions = {
+        ...runOpts,
+        signal: taskSignal,
+      };
+      capturedResult = await runAgent(agent, prompt, effectiveOpts);
+      return { success: capturedResult.success, output: capturedResult.output ?? '' };
+    },
+  };
+
   try {
-    result = await runAgent(agent, prompt, runOpts);
+    const running = await taskManager.spawn(
+      regularTask,
+      session,
+      { emitEvent: bridge.onEvent },
+    );
+
+    // Link external signal to TaskManager abort
+    if (signal) {
+      signal.addEventListener('abort', () => {
+        taskManager.abortAll('external-signal').catch(() => {});
+      }, { once: true });
+    }
+
+    // Subscribe to task_failed events to capture the original error
+    taskManager.on((event) => {
+      if (event.type === 'task_failed' && event.error) {
+        capturedError = event.error;
+      }
+    });
+
+    await running.done;
+
+    // If the task failed (capturedResult is undefined), return error result
+    if (!capturedResult) {
+      const errorMsg = capturedError?.message ?? 'Task completed without result';
+      return {
+        success: false,
+        output: '',
+        exitCode: 1,
+        toolCalls: [],
+        sessionId: session.id,
+        error: errorMsg,
+        streamEvents: outputFormat === 'stream-json' ? streamEvents : undefined,
+      };
+    }
+    result = capturedResult;
   } catch (err) {
     const error = err instanceof Error ? err : new Error(String(err));
     log().error('Headless execution failed', { error: error.message });

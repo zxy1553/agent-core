@@ -194,6 +194,8 @@ export enum AgentStreamEventType {
   error = 'error',
   web_search_call = 'web_search_call',
   model_fallback = 'model_fallback',
+  subagent_spawn = 'subagent_spawn',
+  subagent_complete = 'subagent_complete',
   done = 'done',
 }
 
@@ -416,6 +418,18 @@ export interface RunOptions<TContext = unknown> {
    * Used by auto-compact to determine when to trigger context compaction.
    */
   contextWindow?: number;
+
+  /**
+   * Name of a declarative agent definition to load (Feature 38).
+   * The runner will search for a matching agent in:
+   * 1. Config file "agents" array
+   * 2. Project-level .agent-core/agents/*.md
+   * 3. User-level ~/.agent-core/agents/*.md
+   *
+   * When found, the agent definition overrides model, system prompt,
+   * tools (enable/disable), maxTurns, and temperature.
+   */
+  agentDefinition?: string;
 }
 
 /**
