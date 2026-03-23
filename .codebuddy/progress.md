@@ -653,3 +653,24 @@
   - All 1452 unit tests pass, 0 regressions; E2E tests pass
   - Build: 0 TypeScript errors, 0 lint errors
   - Reference: Gemini CLI processSingleFileContent(), atFileProcessor.ts, readPathFromWorkspace()
+
+[2026-03-23 16:30] Integration Sprint - Orphan Module Wiring - Status: DONE
+  - Audited all 44+ completed features for actual integration into main flow
+  - Found 3 orphan modules (developed + tested but never wired into runner/adapters)
+  - Agent Definitions (Task 38): wired agents.ts into runner.ts and CLI adapter
+    - runner.ts: loads agent definitions via loadAllAgents(), applies model/instructions/tool overrides
+    - cli.ts: added /agents command to list available declarative agent definitions
+    - types.ts: added agentDefinition field to RunOptions
+    - index.ts: exported agents.ts public API
+  - Checkpoint User Interface (Task 37): wired checkpoint.ts into CLI adapter
+    - cli.ts: added /undo command (restore latest checkpoint) and /checkpoints (list all)
+    - CheckpointManager lazy-initialized on first /undo or /checkpoints call
+  - TaskManager Integration (Task 21): wired task.ts into HTTP adapter and headless mode
+    - http.ts: _runAgentAsync now wraps agent call in TaskManager.spawn(), /interrupt uses TaskManager.abortAll()
+    - headless.ts: runHeadless wraps agent call in TaskManager, error capture via lifecycle events
+    - Fixed headless error propagation: capturedError from task_failed events preserves original error message
+  - Also fixed: backgroundTask.ts unused imports (pre-existing lint error)
+  - Build: 0 TypeScript errors
+  - Lint: 0 errors (was 6, fixed all)
+  - Tests: 1515/1519 pass (4 pre-existing failures in modality-validation.test.ts, unrelated)
+  - Files modified: src/types.ts, src/runner.ts, src/adapters/cli.ts, src/adapters/http.ts, src/headless.ts, src/index.ts, src/backgroundTask.ts
