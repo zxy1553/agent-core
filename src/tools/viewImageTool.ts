@@ -17,7 +17,7 @@ import * as fs from 'fs';
 import { z } from 'zod';
 import type { ToolDefinition, ToolResultInput } from '../types';
 import type { LLMMessage, LLMContentPart } from '../llm/types';
-import { isImageFile, fileToDataUrl, SUPPORTED_IMAGE_EXTENSIONS } from '../fileMedia';
+import { fileToDataUrl, detectModality, SUPPORTED_IMAGE_EXTENSIONS } from '../fileMedia';
 import { toolResult, toolError } from './toolResult';
 import { ToolErrorType } from '../types';
 
@@ -63,11 +63,12 @@ export const viewImageTool: ToolDefinition = {
       );
     }
 
-    // Check it's a supported image
-    if (!isImageFile(resolvedPath)) {
-      const ext = path.extname(resolvedPath);
+    // Check it's an image via modality classification (Feature 56)
+    const modality = detectModality(resolvedPath);
+    if (modality !== 'image') {
       return toolError(
-        `Unsupported image format "${ext}". Supported: ${[...SUPPORTED_IMAGE_EXTENSIONS].join(', ')}`,
+        `Cannot view file: expected image, got ${modality}. ` +
+        `Supported formats: ${[...SUPPORTED_IMAGE_EXTENSIONS].join(', ')}.`,
         ToolErrorType.INVALID_ARGS,
       );
     }

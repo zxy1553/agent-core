@@ -235,7 +235,7 @@ describe('viewImageTool', () => {
     const result = await viewImageTool.execute({ path: textFile }) as ToolResult;
     expect(result.error).toBeDefined();
     expect(result.error!.type).toBe('INVALID_ARGS');
-    expect(result.llmContent).toContain('Unsupported');
+    expect(result.llmContent).toContain('expected image');
   });
 
   it('returns error for directory path', async () => {

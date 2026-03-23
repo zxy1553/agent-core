@@ -47,7 +47,8 @@ import type {
 import { AgentStreamEventType, ToolErrorType } from './types';
 import { normalizeToolResult } from './tools/toolResult';
 import type { Agent } from './agent';
-import { getProvider, ensureClientInitialized, getModelContextWindow } from './client';
+import { getProvider, ensureClientInitialized, getModelContextWindow, getModelCapabilities } from './client';
+import { filterUnsupportedParts } from './modalityValidation';
 import { initModelsDev } from './models-dev';
 import { zodToJsonSchema } from './types';
 import { ConversationSession } from './session';
@@ -761,9 +762,11 @@ export async function runAgent(
   });
 
   // --- Checkpointing: initialize after session is created (Feature 37) ---
+  // Uses a shadow Git repository for efficient incremental snapshots.
   const checkpointManager = checkpointingEnabled
     ? new CheckpointManager(session.id, undefined, {
         maxCheckpoints: appConfig?.checkpointing?.maxCheckpoints,
+        projectRoot: process.cwd(),
       })
     : null;
 
@@ -879,6 +882,12 @@ export async function runAgent(
         stream,
         signal,
       };
+
+      // --- Modality Validation: filter unsupported parts (Feature 56) ---
+      // Replace image/media parts that the current model cannot handle
+      // with descriptive error text, preventing API errors.
+      const modelCaps = getModelCapabilities(currentModel);
+      request.messages = filterUnsupportedParts(request.messages, modelCaps);
 
       // --- onBeforeTurn hook ---
       await hooks?.onBeforeTurn?.(turnCtx);
@@ -1065,14 +1074,14 @@ export async function runAgent(
                   data: {
                     checkpointId: checkpoint.id,
                     label: checkpoint.label,
-                    fileCount: checkpoint.files.length,
+                    fileCount: checkpoint.trackedPaths.length,
                   },
                 });
               }
               log().info('Checkpoint created before tool execution', {
                 checkpointId: checkpoint.id,
                 label: checkpoint.label,
-                fileCount: checkpoint.files.length,
+                fileCount: checkpoint.trackedPaths.length,
               });
             } catch (err) {
               // AC-37.17: checkpoint creation failure does not block tool execution

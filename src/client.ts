@@ -703,6 +703,128 @@ export function updateCachedConfig(config: AgentCoreConfig): void {
   cachedAppConfig = config;
 }
 
+// ---------------------------------------------------------------------------
+// Model Capabilities Registry (Feature 56)
+// ---------------------------------------------------------------------------
+
+import type { ModelCapabilities } from './modalityValidation';
+
+/**
+ * Built-in model capabilities for modality validation.
+ * Maps model slug to its input modality support.
+ *
+ * Sources:
+ * - GPT models: OpenAI documentation (text + image)
+ * - Claude models: Anthropic documentation (text + image + PDF)
+ * - Gemini models: Google documentation (text + image + audio + video + PDF)
+ * - Kimi / GLM: text + image only (conservative default)
+ */
+export const BUILTIN_MODEL_CAPABILITIES: Record<string, ModelCapabilities> = {
+  // GPT models (text + image)
+  'gpt-5.4-pro': {
+    id: 'gpt-5.4-pro',
+    name: 'GPT-5.4 Pro',
+    input: { text: true, image: true, audio: false, video: false, pdf: false },
+  },
+  'gpt-5.4': {
+    id: 'gpt-5.4',
+    name: 'GPT-5.4',
+    input: { text: true, image: true, audio: false, video: false, pdf: false },
+  },
+
+  // Claude models (text + image + PDF)
+  'claude-opus-4-6': {
+    id: 'claude-opus-4-6',
+    name: 'Claude Opus 4.6',
+    input: { text: true, image: true, audio: false, video: false, pdf: true },
+  },
+  'claude-opus-4-5-20251101': {
+    id: 'claude-opus-4-5-20251101',
+    name: 'Claude Opus 4.5',
+    input: { text: true, image: true, audio: false, video: false, pdf: true },
+  },
+  'claude-sonnet-4-6': {
+    id: 'claude-sonnet-4-6',
+    name: 'Claude Sonnet 4.6',
+    input: { text: true, image: true, audio: false, video: false, pdf: true },
+  },
+
+  // Gemini models (text + image + audio + video + PDF)
+  'gemini-3.1-pro-preview': {
+    id: 'gemini-3.1-pro-preview',
+    name: 'Gemini 3.1 Pro Preview',
+    input: { text: true, image: true, audio: true, video: true, pdf: true },
+  },
+  'gemini-3.1-pro-preview-bft': {
+    id: 'gemini-3.1-pro-preview-bft',
+    name: 'Gemini 3.1 Pro Preview BFT',
+    input: { text: true, image: true, audio: true, video: true, pdf: true },
+  },
+  'gemini-2.5-pro': {
+    id: 'gemini-2.5-pro',
+    name: 'Gemini 2.5 Pro',
+    input: { text: true, image: true, audio: true, video: true, pdf: true },
+  },
+  'gemini-3.1-pro': {
+    id: 'gemini-3.1-pro',
+    name: 'Gemini 3.1 Pro',
+    input: { text: true, image: true, audio: true, video: true, pdf: true },
+  },
+
+  // Other models (conservative: text + image)
+  'kimi-k2.5': {
+    id: 'kimi-k2.5',
+    name: 'Kimi K2.5',
+    input: { text: true, image: true, audio: false, video: false, pdf: false },
+  },
+  'glm-5': {
+    id: 'glm-5',
+    name: 'GLM-5',
+    input: { text: true, image: true, audio: false, video: false, pdf: false },
+  },
+};
+
+/**
+ * Default model capabilities for unknown models.
+ * Conservative: text + image only.
+ */
+const DEFAULT_MODEL_CAPABILITIES: ModelCapabilities = {
+  id: 'unknown',
+  name: 'Unknown Model',
+  input: { text: true, image: true, audio: false, video: false, pdf: false },
+};
+
+/**
+ * Look up model capabilities by model slug.
+ *
+ * Supports exact match, then longest-prefix match (e.g. "gpt-5.4-pro-20260301"
+ * matches "gpt-5.4-pro"). Falls back to a default (text + image) for
+ * completely unknown models.
+ *
+ * @param modelSlug - The model identifier to look up.
+ * @returns ModelCapabilities (never undefined -- defaults for unknown models).
+ */
+export function getModelCapabilities(modelSlug: string): ModelCapabilities {
+  // Exact match
+  if (BUILTIN_MODEL_CAPABILITIES[modelSlug]) {
+    return BUILTIN_MODEL_CAPABILITIES[modelSlug];
+  }
+
+  // Prefix match (longest wins)
+  let bestMatch: ModelCapabilities | undefined;
+  for (const [key, caps] of Object.entries(BUILTIN_MODEL_CAPABILITIES)) {
+    if (modelSlug.startsWith(key)) {
+      if (!bestMatch || key.length > bestMatch.id.length) {
+        bestMatch = caps;
+      }
+    }
+  }
+  if (bestMatch) return bestMatch;
+
+  // Default fallback
+  return { ...DEFAULT_MODEL_CAPABILITIES, id: modelSlug, name: modelSlug };
+}
+
 /**
  * Cleanup client instance (mainly for testing)
  */

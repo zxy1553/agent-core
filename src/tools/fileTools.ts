@@ -8,6 +8,7 @@ import * as path from 'path';
 import { z } from 'zod';
 import { getLogger } from '../logger';
 import { checkIgnoredGlobal, getIgnoreManagerSafe } from '../ignore';
+import { isBinaryFile } from '../fileMedia';
 
 function log() { return getLogger().child('Tool:FileTools'); }
 
@@ -37,9 +38,14 @@ log().debug(`read_file file_path="${file_path}", offset=${startLine}, limit=${ef
       const ignoreError = checkIgnoredGlobal(file_path);
       if (ignoreError) return ignoreError;
 
+      // Binary file warning (Feature 56)
+      const isBinary = isBinaryFile(file_path);
+      if (isBinary) {
+        log().warn(`Reading binary file: ${file_path}. Content may not be human-readable.`);
+      }
+
       const content = await fs.readFile(file_path, 'utf-8');
       const lines = content.split('\n');
-
       const startIndex = startLine - 1;
       const endIndex = effectiveLimit ? Math.min(startIndex + effectiveLimit, lines.length) : lines.length;
 
@@ -53,6 +59,12 @@ log().debug(`read_file file_path="${file_path}", offset=${startLine}, limit=${ef
       );
 
       let result = formattedLines.join('\n');
+
+      // Prepend binary warning (Feature 56)
+      if (isBinary) {
+        result = `WARNING: "${path.basename(file_path)}" is a binary file. Content may not be human-readable.\n\n${result}`;
+      }
+
       if (effectiveLimit && endIndex < lines.length) {
         result += `\n... (${lines.length - endIndex} more lines)`;
       }
