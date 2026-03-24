@@ -4,7 +4,6 @@
  * TDD Red phase: these tests define the expected behavior before implementation.
  */
 
-import { z } from 'zod';
 import {
   updatePlanTool,
   getPlan,
@@ -38,10 +37,11 @@ describe('update_plan tool definition', () => {
     expect(updatePlanTool.description).toContain('plan');
   });
 
-  it('should have a Zod parameter schema', () => {
+  it('should have a JSON Schema parameter definition', () => {
     expect(updatePlanTool.parameters).toBeDefined();
-    // Should be a ZodObject
-    expect(updatePlanTool.parameters._def).toBeDefined();
+    // Should be a JSON Schema object
+    expect(updatePlanTool.parameters.type).toBe('object');
+    expect(updatePlanTool.parameters.properties).toBeDefined();
   });
 
   // AC-20.8: Tool properties

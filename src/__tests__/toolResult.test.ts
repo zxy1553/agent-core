@@ -9,7 +9,6 @@
  * - Runner integration (executeToolCall produces structuredResult)
  */
 
-import { z } from 'zod';
 import {
   isToolResult,
   normalizeToolResult,
@@ -225,7 +224,7 @@ describe('Feature 35: Runner integration', () => {
     const stringTool: ToolDefinition = {
       name: 'string_tool',
       description: 'Returns a plain string',
-      parameters: z.object({}),
+      parameters: { type: 'object', properties: {} },
       execute: () => 'plain string result',
     };
 
@@ -274,7 +273,7 @@ describe('Feature 35: Runner integration', () => {
     const structuredTool: ToolDefinition = {
       name: 'structured_tool',
       description: 'Returns a ToolResult',
-      parameters: z.object({}),
+      parameters: { type: 'object', properties: {} },
       execute: () => toolResult(
         'Content for the LLM to see',
         'Pretty content for the user',
@@ -330,7 +329,7 @@ describe('Feature 35: Runner integration', () => {
     const throwingTool: ToolDefinition = {
       name: 'throwing_tool',
       description: 'Throws an error',
-      parameters: z.object({}),
+      parameters: { type: 'object', properties: {} },
       execute: () => { throw new Error('kaboom'); },
     };
 
@@ -380,7 +379,7 @@ describe('Feature 35: Runner integration', () => {
     const errorTool: ToolDefinition = {
       name: 'error_tool',
       description: 'Returns an error result',
-      parameters: z.object({}),
+      parameters: { type: 'object', properties: {} },
       execute: () => toolError('File not found: /missing.ts', ToolErrorType.NOT_FOUND),
     };
 
@@ -430,7 +429,7 @@ describe('Feature 35: Runner integration', () => {
     const displayTool: ToolDefinition = {
       name: 'display_tool',
       description: 'Returns separate LLM and display content',
-      parameters: z.object({}),
+      parameters: { type: 'object', properties: {} },
       execute: () => toolResult('LLM content', 'Display content'),
     };
 

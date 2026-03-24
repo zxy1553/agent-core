@@ -3,9 +3,9 @@
  * @description All built-in tools for agent-core
  */
 
-// Re-export ToolDefinition and zodToJsonSchema for convenience
+// Re-export ToolDefinition for convenience
 export type { ToolDefinition, ToolResult, ToolResultInput } from '../types';
-export { zodToJsonSchema, ToolErrorType } from '../types';
+export { ToolErrorType } from '../types';
 
 // Tool result helpers (Feature 35)
 export {

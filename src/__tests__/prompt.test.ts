@@ -16,7 +16,6 @@ import {
   type PromptContext,
 } from '../prompt';
 import type { ToolDefinition } from '../types';
-import { z } from 'zod';
 
 // ============================================================================
 // Helpers
@@ -26,7 +25,11 @@ function makeMockTool(name: string, description: string): ToolDefinition {
   return {
     name,
     description,
-    parameters: z.object({ input: z.string().describe('test input') }),
+    parameters: {
+      type: 'object',
+      properties: { input: { type: 'string', description: 'test input' } },
+      required: ['input'],
+    },
     execute: async () => 'mock result',
   };
 }

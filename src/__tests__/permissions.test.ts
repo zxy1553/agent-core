@@ -11,7 +11,6 @@ import {
   type PermissionRule,
   type PermissionDecision,
 } from '../permissions';
-import { z } from 'zod';
 
 // ---------------------------------------------------------------------------
 // Helpers

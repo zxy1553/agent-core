@@ -12,7 +12,6 @@
  * Reference: codex plan_tool.rs, codex system prompt ## Planning section
  */
 
-import { z } from 'zod';
 import type { ToolDefinition } from '../types';
 import { getLogger } from '../logger';
 
@@ -142,16 +141,27 @@ Use a plan when:
 // Tool definition
 // ============================================================================
 
-const updatePlanSchema = z.object({
-  explanation: z.string().optional().describe('Optional explanation for the plan update'),
-  plan: z.array(
-    z.object({
-      step: z.string().describe('Description of this step'),
-      status: z.string().describe('One of: pending, in_progress, completed'),
-    }),
-  ).describe('The list of plan steps with their statuses'),
-  _sessionId: z.string().optional().describe('Internal: session ID for plan storage'),
-});
+/** JSON Schema for the update_plan tool parameters. */
+const updatePlanSchema: Record<string, unknown> = {
+  type: 'object',
+  properties: {
+    explanation: { type: 'string', description: 'Optional explanation for the plan update' },
+    plan: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          step: { type: 'string', description: 'Description of this step' },
+          status: { type: 'string', description: 'One of: pending, in_progress, completed' },
+        },
+        required: ['step', 'status'],
+      },
+      description: 'The list of plan steps with their statuses',
+    },
+    _sessionId: { type: 'string', description: 'Internal: session ID for plan storage' },
+  },
+  required: ['plan'],
+};
 
 /**
  * The update_plan tool definition.

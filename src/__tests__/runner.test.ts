@@ -1,4 +1,3 @@
-import { z } from 'zod';
 import {
   runAgent,
   runAgentStream,
@@ -139,7 +138,7 @@ model: 'gpt-5.4-pro',
         tools: [{
           name: 'test_tool',
           description: 'A test tool',
-          parameters: z.object({ input: z.string() }),
+          parameters: { type: 'object', properties: { input: { type: 'string' } }, required: ['input'] },
           execute: toolExecutor,
         }],
       });
@@ -254,14 +253,22 @@ model: 'gpt-5.4-pro',
       const fileExistsTool = {
         name: 'file_exists',
         description: 'Check if a file exists',
-        parameters: z.object({ file_path: z.string() }),
+        parameters: { type: 'object', properties: { file_path: { type: 'string' } }, required: ['file_path'] },
         execute: jest.fn().mockResolvedValue(JSON.stringify({ exists: true, type: 'file', size: 19908 })),
       };
 
       const readFileTool = {
         name: 'read_file',
         description: 'Read file content',
-        parameters: z.object({ file_path: z.string(), offset: z.number().optional(), limit: z.number().optional() }),
+        parameters: {
+          type: 'object',
+          properties: {
+            file_path: { type: 'string' },
+            offset: { type: 'number' },
+            limit: { type: 'number' },
+          },
+          required: ['file_path'],
+        },
         execute: jest.fn().mockResolvedValue('L1: <!DOCTYPE html>\nL2: <html>\nL3: <body>Report content</body></html>'),
       };
 
@@ -369,7 +376,7 @@ model: 'gpt-5.4-pro',
       const slowToolA = {
         name: 'slow_read_a',
         description: 'Slow read A',
-        parameters: z.object({ input: z.string() }),
+        parameters: { type: 'object', properties: { input: { type: 'string' } }, required: ['input'] },
         // supportsParallel defaults to true
         execute: jest.fn().mockImplementation(async () => {
           await new Promise(r => setTimeout(r, DELAY));
@@ -379,7 +386,7 @@ model: 'gpt-5.4-pro',
       const slowToolB = {
         name: 'slow_read_b',
         description: 'Slow read B',
-        parameters: z.object({ input: z.string() }),
+        parameters: { type: 'object', properties: { input: { type: 'string' } }, required: ['input'] },
         // supportsParallel defaults to true
         execute: jest.fn().mockImplementation(async () => {
           await new Promise(r => setTimeout(r, DELAY));
@@ -450,7 +457,7 @@ model: 'gpt-5.4-pro',
       const readTool = {
         name: 'safe_read',
         description: 'Safe read',
-        parameters: z.object({ input: z.string() }),
+        parameters: { type: 'object', properties: { input: { type: 'string' } }, required: ['input'] },
         // supportsParallel defaults to true
         execute: jest.fn().mockImplementation(async () => {
           callOrder.push('safe_read');
@@ -461,7 +468,7 @@ model: 'gpt-5.4-pro',
       const writeTool = {
         name: 'unsafe_write',
         description: 'Unsafe write',
-        parameters: z.object({ input: z.string() }),
+        parameters: { type: 'object', properties: { input: { type: 'string' } }, required: ['input'] },
         supportsParallel: false,
         execute: jest.fn().mockImplementation(async () => {
           callOrder.push('unsafe_write');
@@ -520,7 +527,7 @@ model: 'gpt-5.4-pro',
       const toolA = {
         name: 'tool_a',
         description: 'Tool A (slower)',
-        parameters: z.object({ input: z.string() }),
+        parameters: { type: 'object', properties: { input: { type: 'string' } }, required: ['input'] },
         execute: jest.fn().mockImplementation(async () => {
           await new Promise(r => setTimeout(r, 80));
           return 'result_from_a';
@@ -529,7 +536,7 @@ model: 'gpt-5.4-pro',
       const toolB = {
         name: 'tool_b',
         description: 'Tool B (faster)',
-        parameters: z.object({ input: z.string() }),
+        parameters: { type: 'object', properties: { input: { type: 'string' } }, required: ['input'] },
         execute: jest.fn().mockImplementation(async () => {
           await new Promise(r => setTimeout(r, 10));
           return 'result_from_b';
@@ -599,7 +606,7 @@ model: 'gpt-5.4-pro',
       const singleTool = {
         name: 'single_tool',
         description: 'Single tool',
-        parameters: z.object({ input: z.string() }),
+        parameters: { type: 'object', properties: { input: { type: 'string' } }, required: ['input'] },
         execute: jest.fn().mockResolvedValue('single_result'),
       };
 
@@ -653,7 +660,7 @@ model: 'gpt-5.4-pro',
       const toolNoField1 = {
         name: 'no_field_1',
         description: 'No field 1',
-        parameters: z.object({ input: z.string() }),
+        parameters: { type: 'object', properties: { input: { type: 'string' } }, required: ['input'] },
         execute: jest.fn().mockImplementation(async () => {
           await new Promise(r => setTimeout(r, 50));
           return 'nf1';
@@ -662,7 +669,7 @@ model: 'gpt-5.4-pro',
       const toolNoField2 = {
         name: 'no_field_2',
         description: 'No field 2',
-        parameters: z.object({ input: z.string() }),
+        parameters: { type: 'object', properties: { input: { type: 'string' } }, required: ['input'] },
         execute: jest.fn().mockImplementation(async () => {
           await new Promise(r => setTimeout(r, 50));
           return 'nf2';

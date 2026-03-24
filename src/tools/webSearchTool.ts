@@ -5,7 +5,6 @@
  * Design reference: gemini-cli google_web_search, DeerFlow multi-engine approach.
  */
 import type { ToolDefinition } from '../types';
-import { z } from 'zod';
 import { getLogger } from '../logger';
 
 function log() { return getLogger().child('Tool:WebSearch'); }
@@ -302,21 +301,16 @@ export const webSearchTool: ToolDefinition = {
     'Returns relevant results with titles, URLs, and content snippets. ' +
     'Use this to find current documentation, recent news, error solutions, ' +
     'API references, or any information that may not be in your training data.',
-  parameters: z.object({
-    query: z.string().describe('The search query to look up on the web'),
-    max_results: z
-      .number()
-      .optional()
-      .describe('Number of results to return (1-10, default 5)'),
-    search_depth: z
-      .enum(['basic', 'advanced'])
-      .optional()
-      .describe('Search depth: "basic" (fast, default) or "advanced" (thorough, 2x cost)'),
-    topic: z
-      .enum(['general', 'news'])
-      .optional()
-      .describe('Search category: "general" (default) or "news" for recent events'),
-  }),
+  parameters: {
+    type: 'object',
+    properties: {
+      query: { type: 'string', description: 'The search query to look up on the web' },
+      max_results: { type: 'number', description: 'Number of results to return (1-10, default 5)' },
+      search_depth: { type: 'string', enum: ['basic', 'advanced'], description: 'Search depth: "basic" (fast, default) or "advanced" (thorough, 2x cost)' },
+      topic: { type: 'string', enum: ['general', 'news'], description: 'Search category: "general" (default) or "news" for recent events' },
+    },
+    required: ['query'],
+  },
   requiresApproval: 'always',
   supportsParallel: true,
   execute: async (args) => {

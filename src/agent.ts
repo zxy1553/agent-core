@@ -8,7 +8,6 @@
  * There is no SDK class wrapping.  The actual execution loop lives in
  * runner.ts and drives the LLMProvider directly.
  */
-import type { z } from 'zod';
 import type { AgentConfig, ToolDefinition, ToolResultInput } from './types';
 import { DEFAULT_MODEL } from './client';
 
@@ -86,16 +85,16 @@ export function clearAgents(): void {
 /**
  * Convenience: define a ToolDefinition inline.
  */
-export function defineTool<T extends z.ZodTypeAny>(
+export function defineTool(
   name: string,
   description: string,
-  parameters: T,
-  execute: (args: z.infer<T>) => Promise<ToolResultInput> | ToolResultInput,
+  parameters: Record<string, unknown>,
+  execute: (args: Record<string, unknown>) => Promise<ToolResultInput> | ToolResultInput,
 ): ToolDefinition {
   return {
     name,
     description,
     parameters,
-    execute: execute as (args: Record<string, unknown>) => Promise<ToolResultInput> | ToolResultInput,
+    execute,
   };
 }

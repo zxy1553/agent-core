@@ -5,7 +5,6 @@
 import type { ToolDefinition } from '../types';
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import { z } from 'zod';
 import { getLogger } from '../logger';
 import { checkIgnoredGlobal, getIgnoreManagerSafe } from '../ignore';
 import { detectModality, fileToDataUrl } from '../fileMedia';
@@ -15,6 +14,19 @@ import { toolResult, toolError } from './toolResult';
 import { ToolErrorType } from '../types';
 
 function log() { return getLogger().child('Tool:FileTools'); }
+
+/**
+ * Validate that a path is within the designated workspace.
+ */
+function validatePath(filePath: string, workspace: string | undefined): string | null {
+  if (!workspace) return null;
+  const resolvedWorkspace = path.resolve(workspace);
+  const resolvedPath = path.resolve(filePath);
+  if (!resolvedPath.startsWith(resolvedWorkspace)) {
+    return `Error: Access denied. Path ${filePath} is outside of workspace ${workspace}`;
+  }
+  return null;
+}
 
 // ============================================================================
 // Tool: read_file
@@ -27,13 +39,20 @@ export const readFileTool: ToolDefinition = {
     'text files are returned with line numbers, image files (PNG, JPG, GIF, WEBP, SVG) ' +
     'are displayed in the conversation, and binary/unsupported files are rejected ' +
     'with a clear message. Use this tool for any file -- no need to know the type in advance.',
-  parameters: z.object({
-    file_path: z.string().describe('Absolute path to the file to read'),
-    offset: z.number().describe('Starting line number (1-indexed). Use 1 to read from the beginning.').default(1),
-    limit: z.number().describe('Maximum lines to return. Use 0 to read all lines.').default(0),
-  }),
+  parameters: {
+    type: 'object',
+    properties: {
+      file_path: { type: 'string', description: 'Absolute path to the file to read' },
+      offset: { type: 'number', description: 'Starting line number (1-indexed). Use 1 to read from the beginning.' },
+      limit: { type: 'number', description: 'Maximum lines to return. Use 0 to read all lines.' },
+      workspace: { type: 'string', description: 'Target workspace path for access isolation' },
+    },
+    required: ['file_path'],
+  },
   execute: async (args): Promise<ToolResultInput> => {
-    const { file_path, offset, limit } = args as { file_path: string; offset?: number; limit?: number };
+    const { file_path, offset, limit, workspace } = args as { file_path: string; offset?: number; limit?: number; workspace?: string };
+    const validationError = validatePath(file_path, workspace);
+    if (validationError) return validationError;
     const startLine = offset || 1;
     const effectiveLimit = limit || 0;
     log().debug(`read_file file_path="${file_path}", offset=${startLine}, limit=${effectiveLimit || 'all'}`);
@@ -46,15 +65,11 @@ export const readFileTool: ToolDefinition = {
       if (ignoreError) return ignoreError;
 
       // --- Modality-aware dispatch (Feature 57) ---
-      // Detect file type before reading to route to the appropriate handler.
-      // Follows Gemini CLI's processSingleFileContent() pattern.
       const modality = detectModality(file_path);
       const fileName = path.basename(file_path);
 
       switch (modality) {
         case 'image': {
-          // Read image as base64 and return structured result with imageMessage
-          // (same format as view_image tool, enabling the runner to inject it)
           log().info(`read_file: detected image file, returning as base64`, { file_path });
           let dataUrl: string;
           try {
@@ -113,11 +128,9 @@ export const readFileTool: ToolDefinition = {
 
         case 'text':
         default:
-          // Fall through to normal text reading logic below
           break;
       }
 
-      // --- Text file reading (original behavior) ---
       const content = await fs.readFile(file_path, 'utf-8');
       const lines = content.split('\n');
       const startIndex = startLine - 1;
@@ -156,13 +169,20 @@ export const writeFileTool: ToolDefinition = {
   name: 'write_file',
   description:
     'Write content to a local file. Creates the file if it does not exist, or overwrites it. Automatically creates parent directories.',
-  parameters: z.object({
-    file_path: z.string().describe('Absolute path to the file to write'),
-    content: z.string().describe('Content to write to the file'),
-  }),
+  parameters: {
+    type: 'object',
+    properties: {
+      file_path: { type: 'string', description: 'Absolute path to the file to write' },
+      content: { type: 'string', description: 'Content to write to the file' },
+      workspace: { type: 'string', description: 'Target workspace path for access isolation' },
+    },
+    required: ['file_path', 'content'],
+  },
   supportsParallel: false,
   execute: async (args) => {
-    const { file_path, content } = args as { file_path: string; content: string };
+    const { file_path, content, workspace } = args as { file_path: string; content: string; workspace?: string };
+    const validationError = validatePath(file_path, workspace);
+    if (validationError) return validationError;
     try {
       if (!path.isAbsolute(file_path)) {
         return 'Error: file_path must be an absolute path';
@@ -193,6 +213,7 @@ export const writeFileTool: ToolDefinition = {
   },
 };
 
+
 // ============================================================================
 // Tool: edit_file
 // ============================================================================
@@ -201,12 +222,16 @@ export const editFileTool: ToolDefinition = {
   name: 'edit_file',
   description:
     'Edit a file by replacing the first occurrence of old_string with new_string.',
-  parameters: z.object({
-    file_path: z.string().describe('Absolute path to the file to edit'),
-    old_string: z.string().describe('The exact string to search for and replace'),
-    new_string: z.string().describe('The string to replace old_string with'),
-    replace_all: z.boolean().describe('Replace all occurrences or just the first one.').default(false),
-  }),
+  parameters: {
+    type: 'object',
+    properties: {
+      file_path: { type: 'string', description: 'Absolute path to the file to edit' },
+      old_string: { type: 'string', description: 'The exact string to search for and replace' },
+      new_string: { type: 'string', description: 'The string to replace old_string with' },
+      replace_all: { type: 'boolean', description: 'Replace all occurrences or just the first one.' },
+    },
+    required: ['file_path', 'old_string', 'new_string'],
+  },
   supportsParallel: false,
   execute: async (args) => {
     const { file_path, old_string, new_string, replace_all } = args as {
@@ -261,10 +286,14 @@ export const deleteFileTool: ToolDefinition = {
   name: 'delete_file',
   description:
     'Delete a local file. For directories, only empty directories can be deleted.',
-  parameters: z.object({
-    file_path: z.string().describe('Absolute path to the file or empty directory to delete'),
-    recursive: z.boolean().describe('Delete non-empty directories recursively.').default(false),
-  }),
+  parameters: {
+    type: 'object',
+    properties: {
+      file_path: { type: 'string', description: 'Absolute path to the file or empty directory to delete' },
+      recursive: { type: 'boolean', description: 'Delete non-empty directories recursively.' },
+    },
+    required: ['file_path'],
+  },
   supportsParallel: false,
   execute: async (args) => {
     const { file_path, recursive } = args as { file_path: string; recursive?: boolean };
@@ -342,10 +371,14 @@ export const listDirTool: ToolDefinition = {
   name: 'list_dir',
   description:
     'List entries in a local directory. Entries are sorted alphabetically and labeled by type (/ for directories, @ for symlinks). Returns up to 100 entries.',
-  parameters: z.object({
-    dir_path: z.string().describe('Absolute path to the directory to list'),
-    depth: z.number().describe('Traversal depth (1 = current level only).').default(1),
-  }),
+  parameters: {
+    type: 'object',
+    properties: {
+      dir_path: { type: 'string', description: 'Absolute path to the directory to list' },
+      depth: { type: 'number', description: 'Traversal depth (1 = current level only).' },
+    },
+    required: ['dir_path'],
+  },
   execute: async (args) => {
     const { dir_path, depth } = args as { dir_path: string; depth?: number };
     const maxDepth = (depth || 1) - 1;
@@ -403,9 +436,13 @@ export const fileExistsTool: ToolDefinition = {
   name: 'file_exists',
   description:
     'Check if a file or directory exists. Returns JSON with existence status, type, size, and modification time.',
-  parameters: z.object({
-    file_path: z.string().describe('Absolute path to check for existence'),
-  }),
+  parameters: {
+    type: 'object',
+    properties: {
+      file_path: { type: 'string', description: 'Absolute path to check for existence' },
+    },
+    required: ['file_path'],
+  },
   execute: async (args) => {
     const { file_path } = args as { file_path: string };
     try {

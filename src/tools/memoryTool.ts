@@ -11,7 +11,6 @@
  * Reference: gemini-cli memoryTool.ts (GEMINI.md + ## Gemini Added Memories)
  */
 
-import { z } from 'zod';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -239,14 +238,15 @@ export function readUserMemory(
 // Tool definition
 // ============================================================================
 
-const saveMemorySchema = z.object({
-  fact: z.string().describe(
-    'The specific fact or piece of information to remember. Should be a clear, self-contained statement.',
-  ),
-  scope: z.enum(['user', 'project']).describe(
-    'Where to store the memory. "user" for cross-project preferences (stored globally). "project" for project-specific facts (stored in AGENTS.md).',
-  ),
-});
+/** JSON Schema for the save_memory tool parameters. */
+const saveMemorySchema: Record<string, unknown> = {
+  type: 'object',
+  properties: {
+    fact: { type: 'string', description: 'The specific fact or piece of information to remember. Should be a clear, self-contained statement.' },
+    scope: { type: 'string', enum: ['user', 'project'], description: 'Where to store the memory. "user" for cross-project preferences (stored globally). "project" for project-specific facts (stored in AGENTS.md).' },
+  },
+  required: ['fact', 'scope'],
+};
 
 /**
  * The save_memory tool definition.

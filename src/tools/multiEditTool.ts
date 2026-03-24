@@ -8,23 +8,31 @@
 import type { ToolDefinition } from '../types';
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import { z } from 'zod';
 import { getLogger } from '../logger';
 import { checkIgnoredGlobal } from '../ignore';
 
 function log() { return getLogger().child('Tool:MultiEdit'); }
 
 // ---------------------------------------------------------------------------
-// Zod schema for edit operations
+// Edit operation type
 // ---------------------------------------------------------------------------
 
-const EditOperationSchema = z.object({
-  old_string: z.string().describe('The exact string to search for and replace'),
-  new_string: z.string().describe('The string to replace old_string with'),
-  replace_all: z.boolean().describe('Replace all occurrences or just the first one.').default(false),
-});
+export interface EditOperation {
+  old_string: string;
+  new_string: string;
+  replace_all?: boolean;
+}
 
-export type EditOperation = z.infer<typeof EditOperationSchema>;
+/** JSON Schema for a single edit operation (used within the tool parameters). */
+const editOperationJsonSchema = {
+  type: 'object',
+  properties: {
+    old_string: { type: 'string', description: 'The exact string to search for and replace' },
+    new_string: { type: 'string', description: 'The string to replace old_string with' },
+    replace_all: { type: 'boolean', description: 'Replace all occurrences or just the first one.' },
+  },
+  required: ['old_string', 'new_string'],
+};
 
 // ---------------------------------------------------------------------------
 // Core edit application logic (pure function, no I/O)
@@ -99,10 +107,14 @@ export const multiEditFileTool: ToolDefinition = {
   name: 'multi_edit_file',
   description:
     'Apply multiple edits to a single file atomically. Accepts an array of {old_string, new_string} pairs applied sequentially. If any edit fails, no changes are written (rollback). More efficient than repeated single edit_file calls.',
-  parameters: z.object({
-    file_path: z.string().describe('Absolute path to the file to edit'),
-    edits: z.array(EditOperationSchema).describe('Ordered list of edit operations to apply sequentially'),
-  }),
+  parameters: {
+    type: 'object',
+    properties: {
+      file_path: { type: 'string', description: 'Absolute path to the file to edit' },
+      edits: { type: 'array', items: editOperationJsonSchema, description: 'Ordered list of edit operations to apply sequentially' },
+    },
+    required: ['file_path', 'edits'],
+  },
   supportsParallel: false,
   execute: async (args) => {
     const { file_path, edits } = args as {

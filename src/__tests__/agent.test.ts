@@ -1,4 +1,3 @@
-import { z } from 'zod';
 import {
   createAgent,
   defineTool,
@@ -88,7 +87,11 @@ expect(agent.model).toBe('gpt-5.4-pro'); // DEFAULT_MODEL
       const tool: ToolDefinition = {
         name: 'test_tool',
         description: 'A test tool',
-        parameters: z.object({ input: z.string() }),
+        parameters: {
+          type: 'object',
+          properties: { input: { type: 'string' } },
+          required: ['input'],
+        },
         execute: jest.fn(),
       };
 
@@ -112,9 +115,13 @@ expect(agent.model).toBe('gpt-5.4-pro'); // DEFAULT_MODEL
 
   describe('defineTool', () => {
     it('should create a tool definition', () => {
-      const schema = z.object({
-        value: z.number(),
-      });
+      const schema = {
+        type: 'object',
+        properties: {
+          value: { type: 'number' },
+        },
+        required: ['value'],
+      };
 
       const executor = jest.fn();
       const tool = defineTool(

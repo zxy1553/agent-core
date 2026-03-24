@@ -22,7 +22,6 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 
-import { z } from 'zod';
 import { getLogger } from '../logger';
 import { ToolExecutionError } from '../errors';
 import type { ToolDefinition } from '../types';
@@ -478,19 +477,19 @@ export class McpConnectionManager {
   /**
    * Convert an McpToolInfo into a ToolDefinition compatible with the
    * agent-core tool system.
+   *
+   * MCP servers provide JSON Schema directly via `inputSchema`, which
+   * maps cleanly to ToolDefinition.parameters (also JSON Schema).
+   * No conversion or placeholder is needed.
    */
   private toToolDefinition(
     mcpTool: McpToolInfo,
     _conn: McpConnection,
   ): ToolDefinition {
-    // Use z.any() for the parameters since MCP schemas are dynamic JSON Schema.
-    // The MCP server handles its own validation.
-    const parameters = z.any();
-
     return {
       name: mcpTool.qualifiedName,
       description: this.buildToolDescription(mcpTool),
-      parameters,
+      parameters: mcpTool.inputSchema,
       execute: async (args: Record<string, unknown>) => {
         return this.callTool(mcpTool.qualifiedName, args);
       },

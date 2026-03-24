@@ -19,7 +19,6 @@ import type { PermissionRule } from '../permissions';
 import { evaluatePermission } from '../permissions';
 import { assemblePromptMessages, createPromptContext } from '../prompt';
 import type { ToolDefinition } from '../types';
-import { z } from 'zod';
 import { ConfigSchema } from '../config';
 
 // ============================================================================
@@ -30,7 +29,11 @@ function makeMockTool(name: string, description: string): ToolDefinition {
   return {
     name,
     description,
-    parameters: z.object({ input: z.string().describe('test input') }),
+    parameters: {
+      type: 'object',
+      properties: { input: { type: 'string', description: 'test input' } },
+      required: ['input'],
+    },
     execute: async () => 'mock result',
   };
 }

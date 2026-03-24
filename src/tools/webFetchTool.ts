@@ -4,7 +4,6 @@
  * Design reference: OpenCode webfetch.ts (direct fetch approach).
  */
 import type { ToolDefinition } from '../types';
-import { z } from 'zod';
 import TurndownService from 'turndown';
 import { getLogger } from '../logger';
 
@@ -246,17 +245,15 @@ export const webFetchTool: ToolDefinition = {
     'Use this to retrieve documentation, API references, error lookups, or any web content. ' +
     'HTML pages are automatically converted to clean markdown by default. ' +
     'The URL must start with http:// or https://.',
-  parameters: z.object({
-    url: z.string().describe('The URL to fetch content from (must start with http:// or https://)'),
-    format: z
-      .enum(['markdown', 'text', 'html'])
-      .default('markdown')
-      .describe('Output format: "markdown" (default, converts HTML), "text" (strips tags), or "html" (raw)'),
-    timeout: z
-      .number()
-      .optional()
-      .describe('Request timeout in seconds (default 30, max 120)'),
-  }),
+  parameters: {
+    type: 'object',
+    properties: {
+      url: { type: 'string', description: 'The URL to fetch content from (must start with http:// or https://)' },
+      format: { type: 'string', enum: ['markdown', 'text', 'html'], description: 'Output format: "markdown" (default, converts HTML), "text" (strips tags), or "html" (raw)' },
+      timeout: { type: 'number', description: 'Request timeout in seconds (default 30, max 120)' },
+    },
+    required: ['url'],
+  },
   requiresApproval: 'always',
   supportsParallel: true,
   execute: async (args) => {

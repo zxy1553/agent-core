@@ -25,7 +25,6 @@ import type { Agent } from '../agent';
 import type { ToolDefinition, AgentStreamEvent } from '../types';
 import { AgentStreamEventType } from '../types';
 import { ConversationSession } from '../session';
-import { z } from 'zod';
 
 // ---------------------------------------------------------------------------
 // Mock runAgent to avoid real LLM calls
@@ -67,13 +66,20 @@ function createMockTools(): ToolDefinition[] {
     {
       name: 'read_file',
       description: 'Read a file',
-      parameters: z.object({ path: z.string() }),
+      parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
       execute: async () => 'file content',
     },
     {
       name: 'write_file',
       description: 'Write a file',
-      parameters: z.object({ path: z.string(), content: z.string() }),
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string' },
+          content: { type: 'string' },
+        },
+        required: ['path', 'content'],
+      },
       execute: async () => 'written',
     },
   ];
@@ -227,25 +233,25 @@ describe('SubAgentManager', () => {
         {
           name: 'spawn_agent',
           description: 'Spawn',
-          parameters: z.object({}),
+          parameters: { type: 'object', properties: {} },
           execute: async () => 'spawned',
         },
         {
           name: 'send_input',
           description: 'Send',
-          parameters: z.object({}),
+          parameters: { type: 'object', properties: {} },
           execute: async () => 'sent',
         },
         {
           name: 'wait',
           description: 'Wait',
-          parameters: z.object({}),
+          parameters: { type: 'object', properties: {} },
           execute: async () => 'waited',
         },
         {
           name: 'close_agent',
           description: 'Close',
-          parameters: z.object({}),
+          parameters: { type: 'object', properties: {} },
           execute: async () => 'closed',
         },
       ];

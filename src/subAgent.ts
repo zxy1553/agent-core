@@ -14,7 +14,6 @@
  * - OpenCode: TaskTool with child sessions and permission isolation
  */
 
-import { z } from 'zod';
 import type { Agent } from './agent';
 import type { ToolDefinition, AgentRunResult, RunOptions, AgentStreamEvent } from './types';
 import { AgentStreamEventType, ToolErrorType } from './types';
@@ -622,14 +621,14 @@ export function createSubAgentTools(manager: SubAgentManager): ToolDefinition[] 
       'subsequent communication via send_input, wait, and close_agent. ' +
       'Use this to delegate complex subtasks, run tests in isolation, or ' +
       'get a second opinion from a fresh context.',
-    parameters: z.object({
-      message: z.string().describe(
-        'Initial task for the new agent. Include scope, constraints, and expected output.',
-      ),
-      agent_type: z.string().optional().describe(
-        'Optional agent type. Use an explicit type when delegating to a specialized agent.',
-      ),
-    }),
+    parameters: {
+      type: 'object',
+      properties: {
+        message: { type: 'string', description: 'Initial task for the new agent. Include scope, constraints, and expected output.' },
+        agent_type: { type: 'string', description: 'Optional agent type. Use an explicit type when delegating to a specialized agent.' },
+      },
+      required: ['message'],
+    },
     requiresApproval: 'auto',
     supportsParallel: false,
     execute: async (args: Record<string, unknown>) => {
@@ -657,10 +656,14 @@ export function createSubAgentTools(manager: SubAgentManager): ToolDefinition[] 
     description:
       'Send a message to an existing sub-agent. The message is added to the ' +
       'sub-agent\'s conversation as a user message.',
-    parameters: z.object({
-      id: z.string().describe('Agent ID returned by spawn_agent.'),
-      message: z.string().describe('Message to send to the agent.'),
-    }),
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Agent ID returned by spawn_agent.' },
+        message: { type: 'string', description: 'Message to send to the agent.' },
+      },
+      required: ['id', 'message'],
+    },
     requiresApproval: 'never',
     supportsParallel: false,
     execute: async (args: Record<string, unknown>) => {
@@ -690,15 +693,23 @@ export function createSubAgentTools(manager: SubAgentManager): ToolDefinition[] 
       'aborted). Returns the status and result for each agent. Use timeout_ms ' +
       'to control how long to wait (default: 30s). Prefer longer timeouts to ' +
       'avoid busy polling.',
-    parameters: z.object({
-      ids: z.array(z.string()).describe(
-        'Agent IDs to wait on. Pass multiple to wait for all of them.',
-      ),
-      timeout_ms: z.number().optional().describe(
-        `Optional timeout in ms. Default: ${DEFAULT_WAIT_TIMEOUT_MS}, ` +
-        `min: ${MIN_WAIT_TIMEOUT_MS}, max: ${MAX_WAIT_TIMEOUT_MS}.`,
-      ),
-    }),
+    parameters: {
+      type: 'object',
+      properties: {
+        ids: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Agent IDs to wait on. Pass multiple to wait for all of them.',
+        },
+        timeout_ms: {
+          type: 'number',
+          description:
+            `Optional timeout in ms. Default: ${DEFAULT_WAIT_TIMEOUT_MS}, ` +
+            `min: ${MIN_WAIT_TIMEOUT_MS}, max: ${MAX_WAIT_TIMEOUT_MS}.`,
+        },
+      },
+      required: ['ids'],
+    },
     requiresApproval: 'never',
     supportsParallel: false,
     execute: async (args: Record<string, unknown>) => {
@@ -727,9 +738,13 @@ export function createSubAgentTools(manager: SubAgentManager): ToolDefinition[] 
       'Close a sub-agent when it is no longer needed. If the agent is still ' +
       'running, it will be aborted. Returns the agent\'s last known status ' +
       'and output.',
-    parameters: z.object({
-      id: z.string().describe('Agent ID to close (from spawn_agent).'),
-    }),
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Agent ID to close (from spawn_agent).' },
+      },
+      required: ['id'],
+    },
     requiresApproval: 'never',
     supportsParallel: false,
     execute: async (args: Record<string, unknown>) => {

@@ -10,7 +10,8 @@
  * 3. Run: npm run test:integration
  */
 
-import { z } from 'zod';
+
+
 import {
   initializeClient,
   isClientInitialized,
@@ -88,13 +89,17 @@ describeIntegration('Integration Tests', () => {
     const calculatorTool = defineTool(
       'calculator',
       'Perform basic arithmetic operations',
-      z.object({
-        operation: z.enum(['add', 'subtract', 'multiply', 'divide']),
-        a: z.number().describe('First number'),
-        b: z.number().describe('Second number'),
-      }),
+      {
+        type: 'object',
+        properties: {
+          operation: { type: 'string', enum: ['add', 'subtract', 'multiply', 'divide'] },
+          a: { type: 'number', description: 'First number' },
+          b: { type: 'number', description: 'Second number' },
+        },
+        required: ['operation', 'a', 'b'],
+      },
       async (args) => {
-        const { operation, a, b } = args;
+        const { operation, a, b } = args as { operation: string; a: number; b: number };
         switch (operation) {
           case 'add': return String(a + b);
           case 'subtract': return String(a - b);
@@ -163,11 +168,15 @@ describeIntegration('Integration Tests', () => {
       const echoTool = defineTool(
         'echo',
         'Echo back the input message',
-        z.object({
-          message: z.string(),
-        }),
+        {
+          type: 'object',
+          properties: {
+            message: { type: 'string' },
+          },
+          required: ['message'],
+        },
         async (args) => {
-          return `Echo: ${args.message}`;
+          return `Echo: ${(args as { message: string }).message}`;
         }
       );
 

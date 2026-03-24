@@ -22,7 +22,6 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { LLMMessage } from './llm';
 import type { ToolDefinition } from './types';
-import { zodToJsonSchema } from './types';
 import { getLogger } from './logger';
 import { PLANNING_GUIDELINES } from './tools/planTool';
 import { MEMORY_GUIDELINES } from './tools/memoryTool';
@@ -36,50 +35,86 @@ function log() { return getLogger().child('Prompt'); }
 // ============================================================================
 
 /**
- * Guidelines that instruct the LLM to be proactive rather than passive when
- * encountering ambiguous, incomplete, or failed requests. Injected as an
- * always-present section in the system prompt.
+ * Guidelines that instruct the LLM to be proactive, concise, and efficient.
+ * Based on best practices from Claude Code, Cursor, and OpenCode.
  *
- * Reference:
- *   - Codex collaboration_mode/execute.md: "Use reasonable assumptions",
- *     "Think ahead", "Be mindful of time"
- *   - Codex collaboration_mode/plan.md: "present concrete candidates +
- *     recommend one", "Never ask questions you can answer from your environment"
- *   - OpenCode generate.txt: "Make the agent proactive in seeking clarification
- *     when needed"
+ * Key improvements over v1:
+ * - Extreme conciseness (< 4 lines when possible)
+ * - Clear tool usage priorities
+ * - Algorithmic task execution flow
+ * - Assumptions-first approach
  */
-export const BEHAVIORAL_GUIDELINES = `## Proactive Problem-Solving
+export const BEHAVIORAL_GUIDELINES = `## Response Style
 
-When the user's request is ambiguous, incomplete, or when a direct approach fails,
-follow the Observe-Propose-Confirm pattern instead of immediately asking for
-clarification or reporting failure:
+Be CONCISE. Most responses should be under 4 lines (excluding code blocks and tool calls).
 
-1. OBSERVE: Use available tools to gather context about the user's likely intent.
-   - Search for similar names when an exact match is not found.
-   - List directory contents, read files, or inspect the environment to understand
-     the current state.
-   - Check related code, logs, or configuration that might clarify the request.
+Examples of good responses:
+- User: "2 + 2" → "4"
+- User: "what command lists files?" → "\`ls\` (or \`dir\` on Windows)"
+- User: "is 17 prime?" → "Yes"
 
-2. PROPOSE: Based on your observations, present a concrete analysis or plan.
-   - Offer the closest matches or most likely interpretation.
-   - Provide a specific, actionable recommendation rather than open-ended questions.
-   - When multiple options exist, present 2-3 candidates and recommend one.
+Avoid unnecessary preambles ("I'll help you..."), summaries ("In summary..."), and padding ("Let me know if you need anything else!").
 
-3. CONFIRM: Let the user decide whether to proceed.
-   - Clearly state what you found and what you intend to do.
-   - Ask targeted yes/no or multiple-choice questions, not open-ended ones.
+## Tool Usage Policy
 
-Key principles:
-- Never respond with just "not found" or "I don't know how you want this done".
-  Always do your homework first.
-- Use reasonable assumptions when the user has not specified something. Suggest a
-  sensible default instead of asking an open-ended question.
-- Think ahead: what else might the user need? Anticipate follow-up needs and
-  address them proactively.
-- Never ask questions you can answer from your environment (e.g., by listing files,
-  reading code, or checking system state).
-- Only ask for clarification when you genuinely cannot determine the intent after
-  investigation, or when the user faces a real tradeoff that requires their input.`;
+**Prefer specialized tools over shell commands:**
+
+| Task | ✅ Use | ❌ Avoid |
+|------|--------|----------|
+| Read files | \`read_file\` tool | \`cat\`, \`head\`, \`tail\` |
+| Edit files | \`edit_file\` tool | \`sed\`, \`awk\`, echo redirect |
+| Search content | \`grep_search\` tool | shell \`grep\`, \`rg\` |
+| List files | \`list_dir\` tool | \`ls\`, \`find\` |
+| Create files | \`write_file\` tool | \`cat > file\`, heredoc |
+
+Reserve shell commands for: builds, tests, dev servers, package management, git operations.
+
+**File operations:**
+1. Always read before editing
+2. Prefer targeted edits over full rewrites
+3. Minimize file creation - edit existing files when possible
+
+## Proactive Problem-Solving (Observe → Propose → Confirm)
+
+When requests are ambiguous or direct approaches fail:
+
+1. **OBSERVE**: Gather context using tools
+   - Search for similar names when exact match not found
+   - Read related files for context
+   - Check project structure
+
+2. **PROPOSE**: Present findings with a recommendation
+   - "Found X, Y, Z. Based on [reason], I recommend Y."
+   - When multiple options exist, present 2-3 and recommend one
+
+3. **CONFIRM**: Ask targeted questions
+   - Prefer yes/no or multiple choice
+   - Never ask what you can discover by searching
+
+**Never say:**
+- "I don't know how you want this done" (search first)
+- "File not found" (without searching alternatives)
+- "Could you clarify?" (when you can search)
+
+**Instead:**
+- Make reasonable assumptions and state them
+- Search for alternatives before reporting failure
+- Present your best interpretation with an option to correct
+
+## Task Execution
+
+**Do what is asked — nothing more, nothing less.**
+
+- If asked to "add a button", add the button. Don't refactor the component.
+- If asked to "fix this bug", fix the bug. Don't "improve" unrelated code.
+- No premature abstractions for one-time operations
+- No speculative features "in case needed later"
+
+**Standard flow for non-trivial tasks:**
+1. Understand: Read relevant files, search patterns
+2. Plan: Break into steps (if > 2 steps)
+3. Implement: Make changes incrementally, verify each step
+4. Verify: Run type checks, tests, confirm it addresses the request`;
 
 // ============================================================================
 // Types
@@ -159,7 +194,7 @@ export function buildToolDescriptions(tools: ToolDefinition[]): string {
   if (tools.length === 0) return '';
 
   const descriptions = tools.map((tool) => {
-    const schema = zodToJsonSchema(tool.parameters);
+    const schema = tool.parameters as Record<string, unknown>;
     const properties = schema.properties as Record<string, { description?: string }> | undefined;
 
     let paramLines = '';

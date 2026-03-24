@@ -8,7 +8,6 @@
 import type { ToolDefinition } from '../types';
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import { z } from 'zod';
 import { getLogger } from '../logger';
 import { getIgnoreManagerSafe } from '../ignore';
 
@@ -137,14 +136,16 @@ export const grepSearchTool: ToolDefinition = {
     'Search for a regular expression pattern within file contents in a directory (recursive). ' +
     'Returns matching lines with file paths and line numbers. ' +
     'Case-insensitive by default. Respects common ignore patterns (node_modules, .git, etc.).',
-  parameters: z.object({
-    pattern: z.string().describe('Regular expression pattern to search for in file contents.'),
-    dir_path: z.string().describe('Absolute path to the directory to search in.').optional(),
-    include: z.string().describe(
-      'Glob pattern to filter which files are searched (e.g. "*.ts", "*.{js,jsx}"). If omitted, searches all files.'
-    ).optional(),
-    case_sensitive: z.boolean().describe('If true, search is case-sensitive. Default: false.').default(false),
-  }),
+  parameters: {
+    type: 'object',
+    properties: {
+      pattern: { type: 'string', description: 'Regular expression pattern to search for in file contents.' },
+      dir_path: { type: 'string', description: 'Absolute path to the directory to search in.' },
+      include: { type: 'string', description: 'Glob pattern to filter which files are searched (e.g. "*.ts", "*.{js,jsx}"). If omitted, searches all files.' },
+      case_sensitive: { type: 'boolean', description: 'If true, search is case-sensitive. Default: false.' },
+    },
+    required: ['pattern'],
+  },
   execute: async (args) => {
     const {
       pattern,
@@ -273,11 +274,15 @@ export const searchFilesTool: ToolDefinition = {
     'Find files matching a glob pattern (e.g. "**/*.ts", "src/*.js"). ' +
     'Returns absolute paths sorted alphabetically. ' +
     'Respects common ignore patterns (node_modules, .git, etc.).',
-  parameters: z.object({
-    pattern: z.string().describe('Glob pattern to match files (e.g. "**/*.ts", "*.md", "src/**/*.{js,jsx}").'),
-    dir_path: z.string().describe('Absolute path to the directory to search in. Defaults to CWD.').optional(),
-    case_sensitive: z.boolean().describe('Case-sensitive matching. Default: false.').default(false),
-  }),
+  parameters: {
+    type: 'object',
+    properties: {
+      pattern: { type: 'string', description: 'Glob pattern to match files (e.g. "**/*.ts", "*.md", "src/**/*.{js,jsx}").' },
+      dir_path: { type: 'string', description: 'Absolute path to the directory to search in. Defaults to CWD.' },
+      case_sensitive: { type: 'boolean', description: 'Case-sensitive matching. Default: false.' },
+    },
+    required: ['pattern'],
+  },
   execute: async (args) => {
     const {
       pattern,

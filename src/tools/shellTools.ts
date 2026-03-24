@@ -4,7 +4,6 @@
  */
 import type { ToolDefinition } from '../types';
 import { exec, ExecException } from 'child_process';
-import { z } from 'zod';
 import { getLogger } from '../logger';
 
 function log() { return getLogger().child('Tool:Shell'); }
@@ -17,57 +16,28 @@ const MAX_OUTPUT_SIZE = 50 * 1024; // 50KB
 const DEFAULT_TIMEOUT = 30_000; // 30 seconds
 
 // ============================================================================
-// Security: Command Whitelist
+// Security: Command Whitelist (DISABLED - all commands allowed)
 // ============================================================================
 
-export const COMMAND_WHITELIST: string[] = [
-  // Build & test
-  'npm test',
-  'npm run',
-  'npx',
-  'node',
-  'tsx',
-  // Read-only git operations
-  'git status',
-  'git diff',
-  'git log',
-  'git branch',
-  'git show',
-  // Basic file viewing (cross-platform)
-  'ls',
-  'dir',
-  'cat',
-  'type',
-  'echo',
-  'pwd',
-  'find',
-  'grep',
-  // TypeScript compiler (check only)
-  'tsc',
-];
+// Whitelist disabled per user request - all commands are now allowed
+export const COMMAND_WHITELIST: string[] = [];
+
+// Flag to enable/disable whitelist checking
+export const WHITELIST_ENABLED = false;
 
 // ============================================================================
-// Security: Command Blacklist
+// Security: Command Blacklist (Minimal - only catastrophic operations)
 // ============================================================================
 
+// Only block truly catastrophic system operations
+// User explicitly requested: delete, permission changes, etc. all allowed
 export const COMMAND_BLACKLIST: RegExp[] = [
-  /rm\s+-rf/i,
-  /rm\s+-r\s/i,
-  /del\s+\/s\s+\/q/i,
-  /rmdir\s+\/s\s+\/q/i,
-  /\bformat\s+[a-z]:/i,
-  /\bshutdown\b/i,
-  /\breboot\b/i,
-  />\s*\/dev\/null/,
-  /\|\s*\/dev\/null/,
-  /\benv\b/i,
-  /\bprintenv\b/i,
-  /\bcurl\b/i,
-  /\bwget\b/i,
-  /Remove-Item\s.*-Recurse/i,
-  /Format-Volume/i,
-  /Stop-Computer/i,
-  /Restart-Computer/i,
+  /\bformat\s+[a-z]:/i,        // Format disk drives (Windows)
+  /Format-Volume/i,            // Format disk (PowerShell)
+  /\bshutdown\b/i,             // System shutdown
+  /\breboot\b/i,               // System reboot
+  /Stop-Computer/i,            // Shutdown (PowerShell)
+  /Restart-Computer/i,         // Reboot (PowerShell)
 ];
 
 // ============================================================================
@@ -75,6 +45,9 @@ export const COMMAND_BLACKLIST: RegExp[] = [
 // ============================================================================
 
 export function isCommandWhitelisted(command: string): boolean {
+  // Whitelist disabled - all commands allowed
+  if (!WHITELIST_ENABLED) return true;
+  
   const trimmed = command.trim().toLowerCase();
   return COMMAND_WHITELIST.some(prefix => trimmed.startsWith(prefix.toLowerCase()));
 }
@@ -129,11 +102,15 @@ function truncateOutput(output: string): string {
 export const executeCommandTool: ToolDefinition = {
   name: 'execute_command',
   description:
-    'Execute a shell command in a controlled environment. Only whitelisted commands are allowed (npm, node, git read-only, basic file viewing). Dangerous patterns are blocked. 30-second timeout.',
-  parameters: z.object({
-    command: z.string().describe('The shell command to execute'),
-    cwd: z.string().describe('Working directory for the command. Use empty string for default.').default(''),
-  }),
+    'Execute a shell command in a controlled environment. Most commands are allowed including file operations, git, npm, scripts, etc. Only catastrophic system operations (format disk, shutdown) are blocked. 30-second timeout.',
+  parameters: {
+    type: 'object',
+    properties: {
+      command: { type: 'string', description: 'The shell command to execute' },
+      cwd: { type: 'string', description: 'Working directory for the command. Use empty string for default.' },
+    },
+    required: ['command'],
+  },
   supportsParallel: false,
   execute: async (args) => {
     const { command, cwd } = args as { command: string; cwd?: string };

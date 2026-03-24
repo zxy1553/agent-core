@@ -50,7 +50,6 @@ import type { Agent } from './agent';
 import { getProvider, ensureClientInitialized, getModelContextWindow, getModelCapabilities } from './client';
 import { filterUnsupportedParts } from './modalityValidation';
 import { initModelsDev } from './models-dev';
-import { zodToJsonSchema } from './types';
 import { ConversationSession } from './session';
 import {
   classifyError,
@@ -122,12 +121,13 @@ function log() { return getLogger().child('Runner'); }
  *
  * OpenAI / Chat Completions API requires every function's `parameters`
  * to be a JSON Schema with `"type": "object"` and a `"properties"` map.
- * Dynamic tools (e.g. MCP tools using `z.any()`) may produce schemas
- * without these fields, so we normalise here to guarantee conformance.
+ *
+ * Since ToolDefinition.parameters is already a JSON Schema object,
+ * we only need to normalise it via `normalizeToolParams()`.
  */
 function toLLMTools(tools: ToolDefinition[]): LLMToolDefinition[] {
   return tools.map((t) => {
-    const params = normalizeToolParams(zodToJsonSchema(t.parameters));
+    const params = normalizeToolParams(t.parameters as Record<string, unknown>);
 
     return {
       type: 'function' as const,
@@ -142,21 +142,41 @@ function toLLMTools(tools: ToolDefinition[]): LLMToolDefinition[] {
 
 /**
  * Ensure a JSON Schema object conforms to the Chat Completions API
- * requirements: `type` must be `"object"` and `properties` must exist.
+ * requirements:
+ *
+ * 1. `type` must be `"object"`
+ * 2. `properties` must exist (at least `{}`)
+ * 3. `$schema` must be removed (OpenAI rejects it)
+ * 4. Nested `null` types or other non-conformant patterns are sanitised
  *
  * If the schema is already well-formed it is returned as-is (no copy).
  */
 function normalizeToolParams(
   schema: Record<string, unknown>,
 ): Record<string, unknown> {
-  const needsFix = !schema.type || !schema.properties;
-  if (!needsFix) return schema;
+  const hasSchema = '$schema' in schema;
+  const needsType = !schema.type;
+  const needsProperties = !schema.properties;
 
-  return {
-    ...schema,
-    type: schema.type || 'object',
-    properties: schema.properties || {},
-  };
+  if (!hasSchema && !needsType && !needsProperties) return schema;
+
+  const result: Record<string, unknown> = {};
+
+  // Copy all fields except $schema
+  for (const [key, value] of Object.entries(schema)) {
+    if (key === '$schema') continue;
+    result[key] = value;
+  }
+
+  // Ensure required fields
+  if (!result.type) {
+    result.type = 'object';
+  }
+  if (!result.properties) {
+    result.properties = {};
+  }
+
+  return result;
 }
 
 /**
@@ -868,6 +888,18 @@ export async function runAgent(
     log().info(`Sub-agent tools registered (${subAgentTools.length} tools)`);
   }
 
+  // --- Tool count limit (OpenAI API enforces max 128 tools) ---
+  const MAX_LLM_TOOLS = 128;
+  if (effectiveTools.length > MAX_LLM_TOOLS) {
+    log().warn(
+      `Tool count (${effectiveTools.length}) exceeds LLM API limit (${MAX_LLM_TOOLS}). ` +
+      `Truncating to ${MAX_LLM_TOOLS} tools. Consider disabling unused MCP servers.`,
+    );
+    // Keep built-in tools (added first) and truncate overflow from the tail
+    // (which is typically MCP / plugin tools added last).
+    effectiveTools = effectiveTools.slice(0, MAX_LLM_TOOLS);
+  }
+
   const llmTools = toLLMTools(effectiveTools);
   const toolCallRecords: ToolCallRecord[] = [];
   let fullText = '';
@@ -943,24 +975,40 @@ export async function runAgent(
         model: effectiveModel,
         provider: providerName,
       });
-
-      // Merge: telemetry hooks first, then user hooks
-      const hooksList: Array<{ runHooks?: RunHooks }> = [
-        { runHooks: telemetryHooksResult.hooks },
-      ];
-      if (initialHooks) {
-        hooksList.push({ runHooks: initialHooks });
-      }
-      const merged = mergeRunHooks(hooksList);
-      hooks = merged.runHooks;
-
-      log().debug('Telemetry hooks merged with user hooks');
     } catch (err) {
-      log().warn('Telemetry hooks creation failed (continuing with user hooks only)', {
+      log().warn('Telemetry hooks creation failed (continuing without telemetry hooks)', {
         error: err instanceof Error ? err.message : String(err),
       });
-      hooks = initialHooks;
       telemetryHooksResult = null;
+    }
+  }
+
+  // --- Merge all hooks: telemetry + user + plugin RunHooks ---
+  // Execution order: telemetry first (span tracking), then user hooks,
+  // then plugin hooks (e.g. codebuddy-mem memory recording).
+  {
+    const hooksList: Array<{ runHooks?: RunHooks }> = [];
+    if (telemetryHooksResult) {
+      hooksList.push({ runHooks: telemetryHooksResult.hooks });
+    }
+    if (initialHooks) {
+      hooksList.push({ runHooks: initialHooks });
+    }
+    // Include plugin RunHooks (Feature 48) -- previously these were collected
+    // by aggregatePlugins() but never merged into the final hooks chain.
+    if (pluginResults?.runHooks) {
+      for (const pluginRunHooks of pluginResults.runHooks) {
+        hooksList.push({ runHooks: pluginRunHooks });
+      }
+    }
+    if (hooksList.length > 0) {
+      const merged = mergeRunHooks(hooksList);
+      hooks = merged.runHooks;
+      log().debug('Hooks merged', {
+        telemetry: !!telemetryHooksResult,
+        userHooks: !!initialHooks,
+        pluginHookCount: pluginResults?.runHooks.length ?? 0,
+      });
     }
   }
 
@@ -1071,6 +1119,9 @@ export async function runAgent(
         model: currentModel,
         toolCallCount: toolCallRecords.length,
         sessionId: session.id,
+        userInput: typeof input === 'string'
+          ? input
+          : input.filter((p) => p.type === 'text').map((p) => p.text).join('\n'),
       };
 
       // Reset diff tracker at the start of each turn (Feature 29)
@@ -1704,18 +1755,19 @@ export async function runAgent(
   }
 
   } finally {
-    // Ensure sub-agents, MCP connections, and telemetry are always cleaned up
+    // Fire-and-forget cleanup: sub-agents, MCP connections, and telemetry.
+    // These are non-critical and should not block runAgent() from returning
+    // to the caller (which would delay the CLI prompt or HTTP response).
+    // Each cleanup step already handles its own errors internally.
     if (subAgentManager) {
-      try {
-        await subAgentManager.closeAll('run_complete');
-      } catch (err) {
+      subAgentManager.closeAll('run_complete').catch((err) => {
         log().warn('Sub-agent cleanup error (non-fatal)', {
           error: err instanceof Error ? err.message : String(err),
         });
-      }
+      });
     }
-    await shutdownMcp();
-    await shutdownTelemetry();
+    shutdownMcp().catch(() => { /* already logged inside */ });
+    shutdownTelemetry().catch(() => { /* already logged inside */ });
   }
 }
 

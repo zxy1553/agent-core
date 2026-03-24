@@ -1,20 +1,3 @@
-import { z } from 'zod';
-import { toJSONSchema } from 'zod/v4/core';
-
-// ---------------------------------------------------------------------------
-// zodToJsonSchema -- thin wrapper over Zod v4's built-in toJSONSchema
-// ---------------------------------------------------------------------------
-
-/**
- * Convert a Zod schema to a JSON Schema representation suitable
- * for LLM tool definitions.
- *
- * Uses Zod v4's built-in toJSONSchema under the hood.
- */
-export function zodToJsonSchema(schema: z.ZodTypeAny): Record<string, unknown> {
-  return toJSONSchema(schema) as Record<string, unknown>;
-}
-
 // ---------------------------------------------------------------------------
 // Tool definition
 // ---------------------------------------------------------------------------
@@ -95,15 +78,14 @@ export type ToolResultInput = string | ToolResult;
 /**
  * A tool definition that is independent of any LLM SDK.
  *
- * - `parameters` is a Zod schema used for runtime argument validation.
- * - Use `zodToJsonSchema(parameters)` to produce the JSON Schema sent to
- *   the LLM in the tool list.
- * - `execute` receives the validated arguments and returns a string or ToolResult.
+ * - `parameters` is a JSON Schema object describing the tool's input.
+ *   It is sent directly to the LLM in the tool list (after normalisation).
+ * - `execute` receives the parsed arguments and returns a string or ToolResult.
  */
 export interface ToolDefinition {
   name: string;
   description: string;
-  parameters: z.ZodTypeAny;
+  parameters: Record<string, unknown>;
   execute: (args: Record<string, unknown>) => Promise<ToolResultInput> | ToolResultInput;
 
   /**
@@ -245,7 +227,7 @@ export interface AgentConfig {
   model?: string;
   tools?: ToolDefinition[];
   maxIterations?: number;
-  outputSchema?: z.ZodSchema;
+  outputSchema?: Record<string, unknown>;
   enableWebSearch?: boolean;
 }
 
@@ -335,6 +317,8 @@ export interface TurnContext {
   toolCallCount: number;
   /** Session ID, if a session is active. */
   sessionId?: string;
+  /** The original user input that initiated this run (available from turn 0). */
+  userInput?: string;
 }
 
 /**

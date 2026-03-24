@@ -19,7 +19,6 @@
 import type { ToolDefinition } from '../types';
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import { z } from 'zod';
 import { getLogger } from '../logger';
 import { checkIgnoredGlobal } from '../ignore';
 
@@ -262,12 +261,14 @@ export const applyPatchTool: ToolDefinition = {
     '-old_line\n' +
     '+new_line\n' +
     ' context_line',
-  parameters: z.object({
-    patch: z.string().describe(
-      'The patch content in the structured format. Must start with "*** Begin Patch" and end with "*** End Patch".'
-    ),
-    cwd: z.string().describe('Working directory for resolving relative file paths. Defaults to process CWD.').optional(),
-  }),
+  parameters: {
+    type: 'object',
+    properties: {
+      patch: { type: 'string', description: 'The patch content in the structured format. Must start with "*** Begin Patch" and end with "*** End Patch".' },
+      cwd: { type: 'string', description: 'Working directory for resolving relative file paths. Defaults to process CWD.' },
+    },
+    required: ['patch'],
+  },
   requiresApproval: 'auto',
   supportsParallel: false,
   execute: async (args) => {

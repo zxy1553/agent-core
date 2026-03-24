@@ -14,7 +14,6 @@
 
 import * as path from 'path';
 import * as fs from 'fs';
-import { z } from 'zod';
 import type { ToolDefinition, ToolResultInput } from '../types';
 import type { LLMMessage, LLMContentPart } from '../llm/types';
 import { fileToDataUrl, detectModality, SUPPORTED_IMAGE_EXTENSIONS } from '../fileMedia';
@@ -32,9 +31,13 @@ export const viewImageTool: ToolDefinition = {
     'Reads the image and makes it visible in the conversation context. ' +
     'Only use if given a file path to an image by the user, or if you need to inspect an image file. ' +
     `Supported formats: ${[...SUPPORTED_IMAGE_EXTENSIONS].join(', ')}.`,
-  parameters: z.object({
-    path: z.string().describe('Absolute or relative path to the image file'),
-  }),
+  parameters: {
+    type: 'object',
+    properties: {
+      path: { type: 'string', description: 'Absolute or relative path to the image file' },
+    },
+    required: ['path'],
+  },
   requiresApproval: 'never',
   supportsParallel: true,
 
