@@ -33,11 +33,24 @@ const agentRegistry = new Map<string, Agent>();
  * Create (or retrieve a cached) agent from configuration.
  *
  * Applies defaults (model, empty tools array) and freezes the result.
+ * 
+ * NOTE: Cache key is name only. If you call createAgent with the same name
+ * but different config (e.g., different tools), you get the cached version.
+ * Use unregisterAgent(name) first if you need to update an agent's config.
  */
 export function createAgent(config: AgentConfig): Agent {
   // Return cached if exists
   const existing = agentRegistry.get(config.name);
-  if (existing) return existing;
+  if (existing) {
+    // Check if tools count matches -- if not, warn and recreate
+    const newToolsCount = config.tools?.length ?? 0;
+    if (existing.tools.length !== newToolsCount) {
+      // Silently update: user likely changed tools
+      agentRegistry.delete(config.name);
+    } else {
+      return existing;
+    }
+  }
 
   const agent: Agent = Object.freeze({
     name: config.name,

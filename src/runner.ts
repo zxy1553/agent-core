@@ -60,11 +60,12 @@ import {
 } from './errors';
 import { truncateOutput, type TruncationOptions } from './tools/truncation';
 import { getLogger } from './logger';
-import { assemblePromptMessages, createPromptContext, discoverProjectInstructions } from './prompt';
+import { buildSystemPromptBundle, createPromptContext, discoverProjectInstructions } from './prompt';
+import { classifyWorkflow, updateWorkflowStateFromTool } from './workflow';
 import { discoverSkills } from './skills';
 import { getConfig, type AgentCoreConfig } from './config';
 import { evaluatePermission, type PermissionRule } from './permissions';
-import { McpConnectionManager } from './mcp';
+import { McpConnectionManager, getMcpProjectManager, type McpProjectManager } from './mcp';
 import { TurnDiffTracker } from './diffTracker';
 import { CheckpointManager } from './checkpoint';
 import { LintRunner, isFileEditingTool, formatLintErrors } from './lint';
@@ -782,14 +783,17 @@ export async function runAgent(
     });
   }
 
-  // --- MCP Tool Discovery (Feature 9) ---
-  // Initialize MCP servers and merge discovered tools with built-in tools.
+  // --- MCP Tool Discovery (Feature 9 + Feature 63: Per-Project Persistence) ---
+  // Get or create a project-level MCP manager. Connections persist across
+  // multiple runAgent() calls and sessions within the same working directory.
+  // Shutdown is handled by process exit handlers in projectManager.ts.
+  let mcpProjectManager: McpProjectManager | undefined;
   let mcpManager: McpConnectionManager | undefined;
   if (appConfig?.mcpServers && Object.keys(appConfig.mcpServers).length > 0) {
-    mcpManager = new McpConnectionManager();
     try {
-      await mcpManager.initialize(appConfig.mcpServers);
-      const mcpTools = mcpManager.listAllTools();
+      mcpProjectManager = getMcpProjectManager(process.cwd(), appConfig.mcpServers);
+      const mcpTools = await mcpProjectManager.getTools();
+      mcpManager = mcpProjectManager.getConnectionManager() ?? undefined;
       if (mcpTools.length > 0) {
         log().info(`Merged ${mcpTools.length} MCP tool(s) with ${effectiveTools.length} built-in tool(s)`);
         effectiveTools = [...effectiveTools, ...mcpTools];
@@ -817,16 +821,31 @@ export async function runAgent(
         effectiveTools = [...effectiveTools, ...pluginResults.tools];
       }
 
-      // Merge plugin MCP servers
+      // Merge plugin MCP servers (via project-level manager)
       if (Object.keys(pluginResults.mcpServers).length > 0) {
-        if (!mcpManager) {
-          mcpManager = new McpConnectionManager();
-        }
-        await mcpManager.initialize(pluginResults.mcpServers);
-        const pluginMcpTools = mcpManager.listAllTools();
-        if (pluginMcpTools.length > 0) {
-          log().info(`Merged ${pluginMcpTools.length} plugin MCP tool(s)`);
-          effectiveTools = [...effectiveTools, ...pluginMcpTools];
+        if (mcpProjectManager) {
+          // Merge into existing project manager
+          const pluginMcpTools = await mcpProjectManager.mergeServers(pluginResults.mcpServers);
+          mcpManager = mcpProjectManager.getConnectionManager() ?? undefined;
+          if (pluginMcpTools.length > effectiveTools.filter(t => t.name.includes('__')).length) {
+            // New tools were added
+            const newToolCount = pluginMcpTools.length - effectiveTools.filter(t => t.name.includes('__')).length;
+            log().info(`Merged ${newToolCount} plugin MCP tool(s)`);
+          }
+          // Replace MCP tools in effectiveTools with the merged set
+          effectiveTools = [
+            ...effectiveTools.filter(t => !t.name.includes('__')), // Keep non-MCP tools
+            ...pluginMcpTools,
+          ];
+        } else {
+          // No base MCP config -- create project manager from plugin servers
+          mcpProjectManager = getMcpProjectManager(process.cwd(), pluginResults.mcpServers);
+          const pluginMcpTools = await mcpProjectManager.getTools();
+          mcpManager = mcpProjectManager.getConnectionManager() ?? undefined;
+          if (pluginMcpTools.length > 0) {
+            log().info(`Merged ${pluginMcpTools.length} plugin MCP tool(s)`);
+            effectiveTools = [...effectiveTools, ...pluginMcpTools];
+          }
         }
       }
 
@@ -899,6 +918,12 @@ export async function runAgent(
     // (which is typically MCP / plugin tools added last).
     effectiveTools = effectiveTools.slice(0, MAX_LLM_TOOLS);
   }
+
+  // Debug: log effective tool names
+  log().info('Effective tools for LLM', { 
+    count: effectiveTools.length,
+    names: effectiveTools.map(t => t.name),
+  });
 
   const llmTools = toLLMTools(effectiveTools);
   const toolCallRecords: ToolCallRecord[] = [];
@@ -1061,19 +1086,19 @@ export async function runAgent(
         ? pluginResults.contextContents.join('\n\n')
         : undefined,
     });
-    const promptMessages = assemblePromptMessages(agent.instructions, promptCtx);
+    const promptBundle = buildSystemPromptBundle(agent.instructions, promptCtx);
 
     // Add context injection messages (skip the system message -- it is
     // handled via LLMRequest.instructions). Only inject the user-role
     // context messages (environment, tools, project, custom instructions).
-    for (const msg of promptMessages) {
-      if (msg.role !== 'system') {
-        session.addMessage(msg);
-      }
+    for (const msg of promptBundle.contextMessages) {
+      session.addMessage(msg);
     }
 
+    configInstructions = promptBundle.instructions;
+
     log().debug('Prompt context injected', {
-      sectionCount: promptMessages.filter((m) => m.role !== 'system').length,
+      sectionCount: promptBundle.contextMessages.length,
       hasProjectInstructions: !!projectInstructions,
       hasCustomInstructions: !!options?.customInstructions,
       skillCount: skills.length,
@@ -1097,6 +1122,20 @@ export async function runAgent(
   // Core agent loop (shared between streaming and non-streaming)
   // ---------------------------------------------------------------------------
   const executeLoop = async (): Promise<AgentRunResult> => {
+    const workflow = classifyWorkflow(
+      typeof input === 'string'
+        ? input
+        : input.filter((p) => p.type === 'text').map((p) => p.text).join('\n'),
+      effectiveTools,
+    );
+    let workflowState = workflow.state;
+
+    log().debug('Workflow bootstrap', {
+      level: workflow.level,
+      intent: workflow.intent,
+      state: workflow.state,
+    });
+
     for (let turn = 0; turn < maxTurns; turn++) {
       // --- Abort check ---
       if (signal?.aborted) {
@@ -1132,7 +1171,7 @@ export async function runAgent(
 
       const request: LLMRequest = {
         model: currentModel,
-        instructions: agent.instructions,
+        instructions: configInstructions || agent.instructions,
         messages: session.getMessagesForRequest(),
         tools: llmTools.length > 0 ? llmTools : undefined,
         toolChoice: llmTools.length > 0 ? 'auto' : undefined,
@@ -1435,6 +1474,8 @@ export async function runAgent(
             const record = records[i];
             const call = turnToolCalls[i];
             toolCallRecords.push(record);
+            workflowState = updateWorkflowStateFromTool(workflowState, record.toolName);
+            workflowState = updateWorkflowStateFromTool(workflowState, record.toolName);
 
             // Dead-letter tracking (Feature 32) -- now uses structured error (Feature 35)
             let toolContent = record.result;
@@ -1657,20 +1698,9 @@ export async function runAgent(
 
   // ---------------------------------------------------------------------------
   // Execution with retry (non-streaming) or single attempt (streaming)
-  // MCP shutdown is guaranteed via the outer finally block (AC-5.5).
+  // Note: MCP shutdown is handled by process exit handlers in projectManager.ts
+  // (Per-Project persistence mode -- connections survive across runs).
   // ---------------------------------------------------------------------------
-
-  const shutdownMcp = async () => {
-    if (mcpManager) {
-      try {
-        await mcpManager.shutdown();
-      } catch (err) {
-        log().warn('MCP shutdown error (non-fatal)', {
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
-    }
-  };
 
   const shutdownTelemetry = async () => {
     if (telemetryInitialized) {
@@ -1755,10 +1785,9 @@ export async function runAgent(
   }
 
   } finally {
-    // Fire-and-forget cleanup: sub-agents, MCP connections, and telemetry.
-    // These are non-critical and should not block runAgent() from returning
-    // to the caller (which would delay the CLI prompt or HTTP response).
-    // Each cleanup step already handles its own errors internally.
+    // Fire-and-forget cleanup: sub-agents and telemetry.
+    // Note: MCP connections are NOT shut down here -- they persist at project level
+    // and are cleaned up by process exit handlers (Feature 63: Per-Project mode).
     if (subAgentManager) {
       subAgentManager.closeAll('run_complete').catch((err) => {
         log().warn('Sub-agent cleanup error (non-fatal)', {
@@ -1766,7 +1795,6 @@ export async function runAgent(
         });
       });
     }
-    shutdownMcp().catch(() => { /* already logged inside */ });
     shutdownTelemetry().catch(() => { /* already logged inside */ });
   }
 }

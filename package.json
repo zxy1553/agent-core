@@ -16,7 +16,7 @@
     "test:all": "jest --forceExit",
     "test:changed": "jest --changedSince=HEAD --selectProjects unit",
     "test:related": "jest --findRelatedTests",
-    "chat": "npm run build && node dist/chat.js",
+    "chat": "node agent-chat.js",
     "serve": "npx ts-node scripts/serve.ts",
     "serve:standalone": "npx ts-node scripts/serve.ts",
     "server": "npx ts-node scripts/start-server.ts",

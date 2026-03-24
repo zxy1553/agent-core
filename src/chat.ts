@@ -26,6 +26,12 @@ import { fileTools } from './tools/fileTools';
 import { shellTools } from './tools/shellTools';
 import { searchTools } from './tools/searchTools';
 import { patchTools } from './tools/patchTools';
+import { webFetchTools } from './tools/webFetchTool';
+import { webSearchTools } from './tools/webSearchTool';
+import { viewImageTools } from './tools/viewImageTool';
+import { memoryTools } from './tools/memoryTool';
+import { planTools } from './tools/planTool';
+import { multiEditTools } from './tools/multiEditTool';
 import type { RunOptions, AgentStreamEvent } from './types';
 import { AgentStreamEventType } from './types';
 import { ConversationSession } from './session';
@@ -43,7 +49,18 @@ configureLogger({
 // Lazy accessor -- always gets the configured singleton
 function log() { return getLogger(); }
 
-const allTools = [...fileTools, ...shellTools, ...searchTools, ...patchTools];
+const allTools = [
+  ...fileTools, 
+  ...shellTools, 
+  ...searchTools, 
+  ...patchTools,
+  ...planTools,
+  ...multiEditTools,
+  ...webFetchTools,
+  ...viewImageTools,
+  ...webSearchTools,
+  ...memoryTools,
+];
 
 /**
  * Print the model picker list to console.
