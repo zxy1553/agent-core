@@ -109,6 +109,9 @@ export interface CLIAdapterOptions extends AdapterOptions {
 
   /** Disable ANSI colors. */
   noColor?: boolean;
+
+  /** Initial collaboration mode. Default: 'code' */
+  mode?: 'plan' | 'code' | 'execute';
 }
 
 // ---------------------------------------------------------------------------
@@ -158,6 +161,9 @@ export class CLIAdapter extends BaseAdapter {
   // Checkpoint manager (Feature 37 integration)
   private _checkpointManager: CheckpointManager | null = null;
 
+  // Collaboration mode (Feature 47)
+  private _mode: 'plan' | 'code' | 'execute' = 'code';
+
   // Streaming state
   private _hasStreamedContent = false;
   private _isThinking = false;
@@ -176,6 +182,7 @@ export class CLIAdapter extends BaseAdapter {
     this._modelDisplay = options.modelDisplay || agent.model;
     this._promptPrefix = options.promptPrefix || 'You';
     this._noColor = options.noColor || false;
+    this._mode = options.mode || 'code';
 
     // Subscribe to all events for rendering
     this._unsubscribe = this.emitter.on((envelope) => {
@@ -243,7 +250,10 @@ export class CLIAdapter extends BaseAdapter {
       `  Model: ${this._style(ANSI.cyan, this._modelDisplay)}`,
     );
     this._writeln(
-      `  Type ${this._style(ANSI.cyan, '/help')} for commands, ${this._style(ANSI.cyan, '/exit')} to quit.`,
+      `  Mode:  ${this._style(ANSI.cyan, this._mode)}`,
+    );
+    this._writeln(
+      `  Type ${this._style(ANSI.cyan, '/help')} for commands, ${this._style(ANSI.cyan, '/mode')} to switch modes.`,
     );
     this._writeln('');
 
@@ -267,7 +277,8 @@ export class CLIAdapter extends BaseAdapter {
 
   /** Get the formatted prompt string. */
   getPromptString(): string {
-    return `${this._promptPrefix} [${this._modelDisplay}]> `;
+    const modeIndicator = this._mode !== 'code' ? ` (${this._mode})` : '';
+    return `${this._promptPrefix} [${this._modelDisplay}${modeIndicator}]> `;
   }
 
   // -----------------------------------------------------------------------
@@ -449,6 +460,45 @@ export class CLIAdapter extends BaseAdapter {
         );
         break;
 
+      // --- Background Task Events (Feature 22) ---
+
+      case 'background_task_spawned':
+        this._write(
+          `  ${this._style(ANSI.cyan, '[bg]')} Started: ${event.label} (id: ${event.taskId})\n`,
+        );
+        break;
+
+      case 'background_task_progress':
+        this._write(
+          `  ${this._style(ANSI.cyan, '[bg]')} ${event.taskId}: ${event.message}\n`,
+        );
+        break;
+
+      case 'background_task_completed': {
+        const duration = (event.elapsedMs / 1000).toFixed(1) + 's';
+        const resultPreview = event.result.length > 120
+          ? event.result.slice(0, 117) + '...'
+          : event.result;
+        this._write(
+          `  ${this._style(ANSI.green, '[bg] Completed')}: ${event.label} (${duration}) -- ${resultPreview}\n`,
+        );
+        break;
+      }
+
+      case 'background_task_failed': {
+        const dur = (event.elapsedMs / 1000).toFixed(1) + 's';
+        this._write(
+          `  ${this._style(ANSI.red, '[bg] Failed')}: ${event.label} (${dur}) -- ${event.error}\n`,
+        );
+        break;
+      }
+
+      case 'background_task_aborted':
+        this._write(
+          `  ${this._style(ANSI.yellow, '[bg] Aborted')}: ${event.label}${event.reason ? ` -- ${event.reason}` : ''}\n`,
+        );
+        break;
+
       default:
         // Unknown event type -- ignore
         break;
@@ -559,14 +609,22 @@ export class CLIAdapter extends BaseAdapter {
   }
 
   private _renderUsage(event: {
-    turn: { usage: { totalTokens: number } };
+    turn: { usage: { totalTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number } };
     totalCost: number;
   }): void {
     const tokens = event.turn.usage.totalTokens;
     const cost = event.totalCost;
     const costStr = cost > 0 ? ` | $${cost.toFixed(4)}` : '';
+
+    // Feature 49: Display cache token statistics when non-zero
+    const cacheRead = event.turn.usage.cacheReadTokens ?? 0;
+    const cacheWrite = event.turn.usage.cacheWriteTokens ?? 0;
+    const cacheStr = (cacheRead > 0 || cacheWrite > 0)
+      ? ` | cache: ${cacheRead} read, ${cacheWrite} write`
+      : '';
+
     this._write(
-      `  ${this._style(ANSI.gray, `[${tokens} tokens${costStr}]`)}\n`,
+      `  ${this._style(ANSI.gray, `[${tokens} tokens${cacheStr}${costStr}]`)}\n`,
     );
   }
 
@@ -674,6 +732,7 @@ export class CLIAdapter extends BaseAdapter {
             hooks: bridge.hooks,
             onEvent: bridge.onEvent,
             signal,
+            mode: this._mode,
           };
 
           const result = await this.runAgentRequest(agentInput, options);
@@ -808,6 +867,41 @@ export class CLIAdapter extends BaseAdapter {
         handler: () => {
           this._writeln(
             `  Current model: ${this._style(ANSI.cyan, this._modelDisplay)}`,
+          );
+          return true;
+        },
+      },
+      {
+        name: '/mode',
+        description: 'Switch collaboration mode (plan/code/execute)',
+        handler: (args: string) => {
+          const arg = args.trim().toLowerCase();
+          if (!arg) {
+            // Show current mode and options
+            this._writeln(`  Current mode: ${this._style(ANSI.cyan, this._mode)}`);
+            this._writeln('');
+            this._writeln('  Available modes:');
+            this._writeln(`    ${this._style(ANSI.cyan, 'plan')}    - Read-only analysis and planning (no file changes)`);
+            this._writeln(`    ${this._style(ANSI.cyan, 'code')}    - Standard coding with tool approval (default)`);
+            this._writeln(`    ${this._style(ANSI.cyan, 'execute')} - Full autonomous execution (no questions)`);
+            this._writeln('');
+            this._writeln(`  Usage: ${this._style(ANSI.gray, '/mode <plan|code|execute>')}`);
+            return true;
+          }
+          if (arg === 'plan' || arg === 'code' || arg === 'execute') {
+            this._mode = arg;
+            const modeDescriptions: Record<string, string> = {
+              plan: 'Read-only analysis and planning',
+              code: 'Standard coding with tool approval',
+              execute: 'Full autonomous execution',
+            };
+            this._writeln(
+              `  ${this._style(ANSI.green, 'Mode switched to:')} ${this._style(ANSI.cyan, arg)} - ${modeDescriptions[arg]}`,
+            );
+            return true;
+          }
+          this._writeln(
+            `  ${this._style(ANSI.yellow, 'Invalid mode:')} ${arg}. Use: plan, code, or execute`,
           );
           return true;
         },
@@ -975,6 +1069,16 @@ export class CLIAdapter extends BaseAdapter {
               `  ${this._style(ANSI.red, 'Failed to list checkpoints')}: ${err instanceof Error ? err.message : String(err)}`,
             );
           }
+          return true;
+        },
+      },
+      {
+        name: '/tasks',
+        description: 'List all background tasks with status',
+        handler: () => {
+          // Access the background task manager via the runner
+          // For now, emit a status message -- the agent can use check_background_tasks tool
+          this._writeln('  Use the check_background_tasks tool or ask the agent to show background task status.');
           return true;
         },
       },

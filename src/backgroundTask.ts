@@ -115,6 +115,9 @@ let bgTaskIdCounter = 0;
 /** Max output size for captured command output (512 KB). */
 const MAX_OUTPUT_SIZE = 512 * 1024;
 
+/** Max output chars included in auto-notification messages (AC-22.17). */
+export const NOTIFICATION_OUTPUT_LIMIT = 2000;
+
 /**
  * BackgroundTaskManager -- manages concurrent background tasks.
  *
@@ -124,6 +127,8 @@ const MAX_OUTPUT_SIZE = 512 * 1024;
 export class BackgroundTaskManager {
   private tasks: Map<string, BackgroundRunningTask> = new Map();
   private eventHandlers: BackgroundTaskEventHandlers;
+  /** Tracks task IDs whose terminal results have been injected into the LLM context. */
+  private notifiedSet: Set<string> = new Set();
 
   constructor(eventHandlers?: BackgroundTaskEventHandlers) {
     this.eventHandlers = eventHandlers ?? {};
@@ -267,10 +272,47 @@ export class BackgroundTaskManager {
     for (const [id, task] of this.tasks.entries()) {
       if (task.state === 'completed' || task.state === 'failed' || task.state === 'aborted') {
         this.tasks.delete(id);
+        this.notifiedSet.delete(id);
         cleared++;
       }
     }
     return cleared;
+  }
+
+  // -----------------------------------------------------------------------
+  // Auto-Notification Injection (Plan C -- AC-22.14, AC-22.15)
+  // -----------------------------------------------------------------------
+
+  /**
+   * Return tasks that reached a terminal state (completed/failed/aborted)
+   * but whose result has NOT yet been injected into the LLM context.
+   *
+   * This is called at turn-start by the runner to build notification messages.
+   */
+  getUnnotifiedCompletions(): BackgroundTaskInfo[] {
+    const results: BackgroundTaskInfo[] = [];
+    for (const [id, task] of this.tasks.entries()) {
+      if (this.notifiedSet.has(id)) continue;
+      if (task.state === 'completed' || task.state === 'failed' || task.state === 'aborted') {
+        results.push(this._toInfo(task));
+      }
+    }
+    return results;
+  }
+
+  /**
+   * Mark task IDs as notified -- their completion has been injected
+   * into the LLM context. Prevents duplicate injection on future turns.
+   */
+  markNotified(taskIds: string[]): void {
+    for (const id of taskIds) {
+      this.notifiedSet.add(id);
+    }
+  }
+
+  /** Check whether a task ID has been marked as notified. */
+  isNotified(taskId: string): boolean {
+    return this.notifiedSet.has(taskId);
   }
 
   // -----------------------------------------------------------------------
@@ -401,6 +443,36 @@ export class BackgroundTaskManager {
       error: task.error,
     };
   }
+}
+
+// ---------------------------------------------------------------------------
+// Notification Message Builder
+// ---------------------------------------------------------------------------
+
+/**
+ * Build a notification message string for a completed background task.
+ * This message is injected into the LLM conversation context at turn-start.
+ *
+ * Output is truncated to the last NOTIFICATION_OUTPUT_LIMIT characters
+ * to avoid excessive context usage (AC-22.17).
+ */
+export function buildNotificationMessage(task: BackgroundTaskInfo): string {
+  const status = task.state;
+  const duration = (task.elapsedMs / 1000).toFixed(1) + 's';
+  let msg = `[System] Background task ${status}: "${task.label}" (${task.taskId})\n`;
+  msg += `  Status: ${status}\n`;
+  msg += `  Duration: ${duration}\n`;
+
+  if (task.error) {
+    msg += `  Error: ${task.error}\n`;
+  }
+  if (task.result) {
+    const output = task.result.length > NOTIFICATION_OUTPUT_LIMIT
+      ? '...(truncated)\n' + task.result.slice(-NOTIFICATION_OUTPUT_LIMIT)
+      : task.result;
+    msg += `  Output:\n${output}\n`;
+  }
+  return msg;
 }
 
 /**

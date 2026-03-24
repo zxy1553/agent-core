@@ -172,6 +172,50 @@ export interface CheckpointRestoredEvent {
   filesRestored: number;
 }
 
+// ---------------------------------------------------------------------------
+// Background Task Events (Feature 22)
+// ---------------------------------------------------------------------------
+
+/** A background task was spawned and started executing. */
+export interface BackgroundTaskSpawnedEvent {
+  type: 'background_task_spawned';
+  taskId: string;
+  label: string;
+}
+
+/** Progress output (stdout chunk) from a running background task. */
+export interface BackgroundTaskProgressEvent {
+  type: 'background_task_progress';
+  taskId: string;
+  message: string;
+}
+
+/** A background task completed successfully. */
+export interface BackgroundTaskCompletedEvent {
+  type: 'background_task_completed';
+  taskId: string;
+  label: string;
+  result: string;
+  elapsedMs: number;
+}
+
+/** A background task failed (non-zero exit or timeout). */
+export interface BackgroundTaskFailedEvent {
+  type: 'background_task_failed';
+  taskId: string;
+  label: string;
+  error: string;
+  elapsedMs: number;
+}
+
+/** A background task was aborted by the user. */
+export interface BackgroundTaskAbortedEvent {
+  type: 'background_task_aborted';
+  taskId: string;
+  label: string;
+  reason?: string;
+}
+
 /**
  * CoreEvent -- the discriminated union of all events emitted by the core engine.
  *
@@ -202,7 +246,12 @@ export type CoreEvent =
   | StatusEvent
   | ErrorEvent
   | CheckpointCreatedEvent
-  | CheckpointRestoredEvent;
+  | CheckpointRestoredEvent
+  | BackgroundTaskSpawnedEvent
+  | BackgroundTaskProgressEvent
+  | BackgroundTaskCompletedEvent
+  | BackgroundTaskFailedEvent
+  | BackgroundTaskAbortedEvent;
 
 /**
  * Envelope that wraps a CoreEvent with metadata.
@@ -530,6 +579,56 @@ function translateStreamEvent(event: AgentStreamEvent): CoreEvent | null {
     case AgentStreamEventType.web_search_call:
       // Pass as status events
       return { type: 'status', message: event.message ?? `${event.type}` };
+
+    case AgentStreamEventType.background_task_spawned: {
+      const data = event.data as Record<string, unknown> | undefined;
+      return {
+        type: 'background_task_spawned',
+        taskId: data?.taskId as string ?? '',
+        label: data?.label as string ?? '',
+      };
+    }
+
+    case AgentStreamEventType.background_task_progress: {
+      const data = event.data as Record<string, unknown> | undefined;
+      return {
+        type: 'background_task_progress',
+        taskId: data?.taskId as string ?? '',
+        message: data?.message as string ?? event.message ?? '',
+      };
+    }
+
+    case AgentStreamEventType.background_task_completed: {
+      const data = event.data as Record<string, unknown> | undefined;
+      return {
+        type: 'background_task_completed',
+        taskId: data?.taskId as string ?? '',
+        label: data?.label as string ?? '',
+        result: data?.result as string ?? '',
+        elapsedMs: (data?.elapsedMs as number) ?? 0,
+      };
+    }
+
+    case AgentStreamEventType.background_task_failed: {
+      const data = event.data as Record<string, unknown> | undefined;
+      return {
+        type: 'background_task_failed',
+        taskId: data?.taskId as string ?? '',
+        label: data?.label as string ?? '',
+        error: data?.error as string ?? '',
+        elapsedMs: (data?.elapsedMs as number) ?? 0,
+      };
+    }
+
+    case AgentStreamEventType.background_task_aborted: {
+      const data = event.data as Record<string, unknown> | undefined;
+      return {
+        type: 'background_task_aborted',
+        taskId: data?.taskId as string ?? '',
+        label: data?.label as string ?? '',
+        reason: data?.reason as string | undefined,
+      };
+    }
 
     default:
       return null;
