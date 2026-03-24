@@ -51,6 +51,8 @@ interface TIMIResponsesRequest {
   stop?: string[];
   stream?: boolean;
   previous_response_id?: string;
+  /** Top-level cache control for auto caching strategy (Feature #49). */
+  cache_control?: { type: 'ephemeral' };
 }
 
 /** A single part inside a multipart content array (Responses API format). */
@@ -228,6 +230,20 @@ export class TIMIProvider implements LLMProvider {
 
     if (request.previousResponseId) {
       wireRequest.previous_response_id = request.previousResponseId;
+    }
+
+    // --- Feature #49: Cache Control ---
+    // Add cache_control directives for Anthropic-style prompt caching.
+    // Only activated when the caller explicitly passes cacheControl.
+    // 'auto' strategy: top-level cache_control lets the provider decide breakpoints.
+    // 'manual' strategy: would need per-block breakpoints (future enhancement).
+    if (request.cacheControl && request.cacheControl.enabled !== false) {
+      const strategy = request.cacheControl.strategy ?? 'auto';
+      if (strategy === 'auto') {
+        wireRequest.cache_control = { type: 'ephemeral' };
+      }
+      // 'manual' strategy: per-block breakpoints on instructions and tools
+      // are a future enhancement -- for now, auto is the recommended default.
     }
 
     return wireRequest;

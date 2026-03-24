@@ -103,6 +103,17 @@ export interface LLMRequest {
   previousResponseId?: string;
   /** Abort signal */
   signal?: AbortSignal;
+  /** Cache control hints for providers that support explicit caching (Feature #49).
+   *  When set, the provider should mark appropriate content blocks with
+   *  cache control directives (e.g., Anthropic's cache_control). */
+  cacheControl?: {
+    /** Enable caching for this request. Default: true when provider supports it. */
+    enabled?: boolean;
+    /** Strategy for placing cache breakpoints.
+     *  - 'auto': Provider decides (e.g., Anthropic auto-caching at top level)
+     *  - 'manual': Place explicit breakpoints on system prompt + tools + last user msg */
+    strategy?: 'auto' | 'manual';
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -139,6 +150,10 @@ export interface LLMUsage {
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;
+  /** Tokens served from prompt cache (provider-reported). Feature #49. */
+  cacheReadTokens?: number;
+  /** Tokens written to prompt cache (provider-reported). Feature #49. */
+  cacheWriteTokens?: number;
 }
 
 // ---------------------------------------------------------------------------

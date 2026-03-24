@@ -43,6 +43,7 @@ interface ChatCompletionsRequest {
   tools?: ChatToolDefinition[];
   tool_choice?: string | { type: string; function?: { name: string } };
   max_tokens?: number;
+  max_completion_tokens?: number;
   temperature?: number;
   top_p?: number;
   stop?: string[];
@@ -193,9 +194,10 @@ export class VenusProvider implements LLMProvider {
     stream: boolean,
   ): ChatCompletionsRequest {
     const messages = this.convertMessages(request);
+    const modelToUse = request.model || this.model;
 
     const wireRequest: ChatCompletionsRequest = {
-      model: request.model || this.model,
+      model: modelToUse,
       messages,
       stream,
     };
@@ -213,7 +215,12 @@ export class VenusProvider implements LLMProvider {
     }
 
     if (request.maxOutputTokens !== undefined) {
-      wireRequest.max_tokens = request.maxOutputTokens;
+      // GPT-5.x models require max_completion_tokens instead of max_tokens
+      if (modelToUse.startsWith('gpt-5')) {
+        wireRequest.max_completion_tokens = request.maxOutputTokens;
+      } else {
+        wireRequest.max_tokens = request.maxOutputTokens;
+      }
     }
 
     if (request.temperature !== undefined) {

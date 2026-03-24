@@ -114,7 +114,8 @@ log().warn(`Unknown finish_reason "${raw}", treating as "stop"`);
 
 /**
  * Normalize usage data from various raw formats into a clean LLMUsage.
- * Handles: null fields, missing fields, snake_case / camelCase variants.
+ * Handles: null fields, missing fields, snake_case / camelCase variants,
+ * and cache token fields from Anthropic / OpenAI responses (Feature #49).
  */
 export function normalizeUsage(raw: Record<string, unknown> | null | undefined): LLMUsage {
   if (!raw) {
@@ -138,7 +139,28 @@ export function normalizeUsage(raw: Record<string, unknown> | null | undefined):
     toNumber(raw.totalTokens) ??
     (inputTokens + outputTokens);
 
-  return { inputTokens, outputTokens, totalTokens };
+  // --- Cache token parsing (Feature #49) ---
+  // Anthropic-style: top-level cache_read_input_tokens / cache_creation_input_tokens
+  // OpenAI-style: nested prompt_tokens_details.cached_tokens
+  const promptDetails = raw.prompt_tokens_details as Record<string, unknown> | undefined;
+  const cacheReadTokens =
+    toNumber(raw.cache_read_input_tokens) ??
+    toNumber(raw.cacheReadTokens) ??
+    toNumber(promptDetails?.cached_tokens) ??
+    0;
+
+  const cacheWriteTokens =
+    toNumber(raw.cache_creation_input_tokens) ??
+    toNumber(raw.cacheWriteTokens) ??
+    0;
+
+  const result: LLMUsage = { inputTokens, outputTokens, totalTokens };
+
+  // Only include cache fields when non-zero to keep backward compatibility
+  if (cacheReadTokens > 0) result.cacheReadTokens = cacheReadTokens;
+  if (cacheWriteTokens > 0) result.cacheWriteTokens = cacheWriteTokens;
+
+  return result;
 }
 
 function toNumber(value: unknown): number | undefined {
