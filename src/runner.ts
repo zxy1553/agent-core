@@ -119,16 +119,44 @@ function log() { return getLogger().child('Runner'); }
 
 /**
  * Convert our ToolDefinition[] into the LLM wire format.
+ *
+ * OpenAI / Chat Completions API requires every function's `parameters`
+ * to be a JSON Schema with `"type": "object"` and a `"properties"` map.
+ * Dynamic tools (e.g. MCP tools using `z.any()`) may produce schemas
+ * without these fields, so we normalise here to guarantee conformance.
  */
 function toLLMTools(tools: ToolDefinition[]): LLMToolDefinition[] {
-  return tools.map((t) => ({
-    type: 'function' as const,
-    function: {
-      name: t.name,
-      description: t.description,
-      parameters: zodToJsonSchema(t.parameters),
-    },
-  }));
+  return tools.map((t) => {
+    const params = normalizeToolParams(zodToJsonSchema(t.parameters));
+
+    return {
+      type: 'function' as const,
+      function: {
+        name: t.name,
+        description: t.description,
+        parameters: params,
+      },
+    };
+  });
+}
+
+/**
+ * Ensure a JSON Schema object conforms to the Chat Completions API
+ * requirements: `type` must be `"object"` and `properties` must exist.
+ *
+ * If the schema is already well-formed it is returned as-is (no copy).
+ */
+function normalizeToolParams(
+  schema: Record<string, unknown>,
+): Record<string, unknown> {
+  const needsFix = !schema.type || !schema.properties;
+  if (!needsFix) return schema;
+
+  return {
+    ...schema,
+    type: schema.type || 'object',
+    properties: schema.properties || {},
+  };
 }
 
 /**
@@ -949,6 +977,9 @@ export async function runAgent(
   // On the first turn of a new session, inject prompt context messages
   // (environment, tools, project instructions, user instructions) before
   // the user message. This follows the Codex multi-section injection model.
+  //
+  // Note: When the workspace changes, all sessions are cleared and a new
+  // session is created, so the environment context is always fresh.
   if (session.turnCount === 0) {
     const projectDocMaxBytes = appConfig?.projectDocMaxBytes;
     const projectInstructions = await discoverProjectInstructions(
