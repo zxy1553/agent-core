@@ -2,6 +2,22 @@
 
 ## Log
 
+[2026-03-23 21:30] Task ID: 49 - Token Caching / Context Caching - Status: DONE
+  - Spec: docs/specs/49.md (full design with Anthropic/OpenAI API reference)
+  - LLMUsage extended: added optional cacheReadTokens/cacheWriteTokens (AC-49.1)
+  - LLMRequest extended: added cacheControl field with enabled/strategy (AC-49.6)
+  - normalizeUsage() enhanced: parses Anthropic cache_read_input_tokens,
+    cache_creation_input_tokens, OpenAI prompt_tokens_details.cached_tokens (AC-49.2/3)
+  - TIMI provider: adds cache_control:{type:"ephemeral"} in auto mode (AC-49.7)
+  - Venus provider: no changes needed, OpenAI auto-caches (AC-49.9)
+  - Config: added caching section (enabled, strategy) to ConfigSchema (AC-49.10/11)
+  - Runner: passes cacheControl from config to LLMRequest construction
+  - Data flow: API response → normalizeUsage → LLMUsage → DetailedUsage → calculateCost
+  - Tests: 31 passed (src/__tests__/token-caching.test.ts)
+  - No regressions: 110 existing related tests still pass
+  - Files modified: src/llm/types.ts, src/llm/normalizer.ts, src/llm/providers/timi.ts,
+    src/config.ts, src/runner.ts
+
 [2026-03-02 09:13] Task ID: 2 - Tool Output Truncation - Status: DONE
   - Unified truncation in runner.ts executeToolCall
   - Created src/tools/truncation.ts
@@ -702,5 +718,35 @@
   - SubAgentManager created after background task tools, tools injected into effectiveTools
   - Sub-agent cleanup (closeAll) in finally block alongside MCP/telemetry shutdown
   - Config priority: RunOptions.enableSubAgents > config.subAgents.enabled > false
-  - Parent signal, model, emitEvent, and runOptions forwarded to SubAgentManager
+  - Parent signal, model, emitEvent, runOptions forwarded to SubAgentManager
   - Zero new compilation errors, all 33 sub-agent tests + 33 config tests pass, 0 lint errors
+
+[2026-03-23 17:20] VS Code Extension Planning - Status: DONE
+  - Analyzed current agent-core architecture and identified gaps for VS Code extension
+  - Registered 5 new features in feature_list.json (IDs 58-62)
+  - Created 5 requirements documents (docs/specs/58.md through 62.md)
+  - Feature breakdown:
+    - 58: Protocol Package Extraction (extract CoreEvent types to @agent-core/protocol)
+    - 59: SDK Package (AgentCoreClient with type-safe HTTP/SSE API)
+    - 60: Server Entry Point (bin/agent-core-server.ts for child process spawning)
+    - 61: VS Code Extension Core (webview chat, commands, status bar)
+    - 62: VS Code Deep Integration (apply to editor, inline diff, context awareness, @mention)
+  - Dependencies: 58 -> 59 -> 61 -> 62, 60 -> 61
+  - Estimated effort: Phase 1 (58-60) ~4 days, Phase 2 (61) ~5-7 days, Phase 3 (62) ~5-10 days
+  - Reference: Continue.dev, Cline, Cursor UX patterns
+
+[2026-03-23 20:45] Task ID: 22 - Background Tasks - Status: DONE
+  - Created src/backgroundTask.ts: BackgroundTaskManager with concurrent task execution
+  - BackgroundTaskManager: spawn, list, get, abort, abortAll, waitForCompletion, clearTerminated
+  - Auto-Notification Injection (Plan C): getUnnotifiedCompletions(), markNotified(), buildNotificationMessage()
+  - Notification output truncated to last 2000 chars (NOTIFICATION_OUTPUT_LIMIT, AC-22.17)
+  - Created src/tools/backgroundTaskTools.ts: 3 LLM tools (spawn_background_task, check_background_tasks, get_background_task_result)
+  - spawn_background_task: requiresApproval='always', supportsParallel=false
+  - get_background_task_result: wait=true support with Codex-style timeout clamping (10s-300s)
+  - 5 CoreEvent types in events.ts: background_task_spawned/progress/completed/failed/aborted
+  - 5 AgentStreamEventType enum values in types.ts
+  - Runner integration: BackgroundTaskManager initialized per run, tools registered, turn-start auto-notification injection
+  - CLI integration: [bg] prefix event rendering, /tasks slash command
+  - 66 unit tests in backgroundTask.test.ts (all passing)
+  - All 18 acceptance criteria (AC-22.1 through AC-22.18) verified
+  - Design reference: Codex spawn_task/wait tools, Gemini CLI is_background, Plan C (tools + auto-notification)

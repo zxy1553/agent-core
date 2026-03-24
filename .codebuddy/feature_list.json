@@ -233,13 +233,13 @@
   {
     "id": 22,
     "title": "Background Tasks",
-    "description": "Async background task execution. Allow agent to spawn long-running tasks (tests, builds, deployments) that run independently from the main conversation loop. Progress reporting via events, task result collection on completion. Ref: codex spawn_task, opencode background-agents plugin.",
+    "description": "Async background task execution. Allow agent to spawn long-running tasks (tests, builds, deployments) that run independently from the main conversation loop. Progress reporting via events, task result collection on completion. Auto-notification injection (Plan C) feeds completed task results into LLM context at turn-start. Ref: codex spawn_task, opencode background-agents plugin.",
     "dependencies": [21],
-    "passes": false,
+    "passes": true,
     "priority": 8,
     "phase": "Phase 9: Multi-Agent",
-    "requirements_doc": null,
-    "test_files": []
+    "requirements_doc": "docs/specs/22.md",
+    "test_files": ["src/__tests__/backgroundTask.test.ts"]
   },
   {
     "id": 23,
@@ -493,15 +493,17 @@
     "phase": "Phase 8: Advanced Features",
     "requirements_doc": "docs/specs/48.md",
     "test_files": ["src/__tests__/plugins.test.ts"]
-  },    "id": 49,
+  },
+  {
+    "id": 49,
     "title": "Token Caching / Context Caching",
-    "description": "API-level token caching to reduce cost. Leverage LLM provider cached content mechanisms (e.g., Gemini context caching, Anthropic prompt caching). Track cache hit rate, expose via /stats or telemetry. Complements #27 Token Counting. Ref: gemini-cli API-level token caching + cache hit rate tracking.",
+    "description": "API-level prompt caching support: LLMUsage cache token fields, normalizeUsage parsing of Anthropic/OpenAI cache data, TIMI provider cache_control auto mode, caching config section, runner integration. Complements #27 Token Counting.",
     "dependencies": [27],
-    "passes": false,
+    "passes": true,
     "priority": 8,
     "phase": "Phase 8: Advanced Features",
-    "requirements_doc": null,
-    "test_files": []
+    "requirements_doc": "docs/specs/49.md",
+    "test_files": ["src/__tests__/token-caching.test.ts"]
   },
   {
     "id": 50,
@@ -590,5 +592,60 @@
     "phase": "Phase 7: Intelligence",
     "requirements_doc": "docs/specs/57.md",
     "test_files": ["src/__tests__/modality-dispatch.test.ts"]
+  },
+  {
+    "id": 58,
+    "title": "Protocol Package Extraction",
+    "description": "Extract CoreEvent, CoreSubmission, CoreEventEnvelope, and API types into standalone @agent-core/protocol package. Enables type-safe communication between core, SDK, and VS Code extension without circular dependencies. Foundation for VS Code extension development.",
+    "dependencies": [10],
+    "passes": false,
+    "priority": 9,
+    "phase": "Phase 11: VS Code Extension",
+    "requirements_doc": "docs/specs/58.md",
+    "test_files": []
+  },
+  {
+    "id": 59,
+    "title": "SDK Package",
+    "description": "Create @agent-core/sdk package with AgentCoreClient class. Encapsulates HTTP Adapter API into type-safe methods: session management, messaging, SSE event subscription, tool approval, interrupt. Provides clean API for VS Code extension to communicate with agent-core server.",
+    "dependencies": [58, 12],
+    "passes": false,
+    "priority": 9,
+    "phase": "Phase 11: VS Code Extension",
+    "requirements_doc": "docs/specs/59.md",
+    "test_files": []
+  },
+  {
+    "id": 60,
+    "title": "Server Entry Point",
+    "description": "Create bin/agent-core-server.ts as standalone HTTP server entry point. Accepts --port flag, outputs bound port on stdout for VS Code extension to read. Supports embedded server mode where extension spawns agent-core as child process. Graceful shutdown handling.",
+    "dependencies": [12],
+    "passes": false,
+    "priority": 9,
+    "phase": "Phase 11: VS Code Extension",
+    "requirements_doc": "docs/specs/60.md",
+    "test_files": []
+  },
+  {
+    "id": 61,
+    "title": "VS Code Extension Core",
+    "description": "VS Code extension skeleton with: extension.ts activate/deactivate, ServerManager (spawn agent-core child process), ConnectionManager (SDK client), ChatViewProvider (webview panel), commands (sendMessage, newSession, selectAgent, interrupt), status bar integration. Webview Chat UI with React/Solid, streaming markdown, tool call cards, approval dialog.",
+    "dependencies": [59, 60],
+    "passes": false,
+    "priority": 10,
+    "phase": "Phase 11: VS Code Extension",
+    "requirements_doc": "docs/specs/61.md",
+    "test_files": []
+  },
+  {
+    "id": 62,
+    "title": "VS Code Deep Integration",
+    "description": "Advanced VS Code integration for Cursor-like experience: Apply to editor (vscode.workspace.applyEdit), inline diff view, accept/reject changes, context awareness (current file/selection), @mention file references, terminal integration for shell tools, file tree decoration for modified files. Optional: inline completion provider.",
+    "dependencies": [61],
+    "passes": false,
+    "priority": 10,
+    "phase": "Phase 11: VS Code Extension",
+    "requirements_doc": "docs/specs/62.md",
+    "test_files": []
   }
 ]
