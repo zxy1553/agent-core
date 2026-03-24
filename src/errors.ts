@@ -237,8 +237,27 @@ export function classifyError(error: unknown): LLMError {
   // Already classified
   if (error instanceof LLMError) return error;
 
-  const msg =
-    error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  // Extract HttpError.responseBody for richer error messages.
+  // The transport captures the full API response body, but previously
+  // only the status line ("HTTP 400: Bad Request") was propagated.
+  let enrichedMessage: string | undefined;
+  if (
+    error instanceof Error &&
+    'responseBody' in error &&
+    (error as { responseBody?: unknown }).responseBody
+  ) {
+    const body = (error as { responseBody?: unknown }).responseBody;
+    try {
+      const bodyStr = typeof body === 'string' ? body : JSON.stringify(body);
+      // Prepend the original message with the API error detail
+      enrichedMessage = `${error.message} -- ${bodyStr.substring(0, 500)}`;
+    } catch {
+      // Ignore stringify errors
+    }
+  }
+
+  const rawMsg = enrichedMessage ?? (error instanceof Error ? error.message : String(error));
+  const msg = rawMsg.toLowerCase();
 
   // Context window
   if (
@@ -305,9 +324,9 @@ export function classifyError(error: unknown): LLMError {
     return new AbortError({ cause: error });
   }
 
-  // Fallback: generic LLMError
+  // Fallback: generic LLMError (use enrichedMessage if available)
   return new LLMError(
-    error instanceof Error ? error.message : String(error),
+    enrichedMessage ?? (error instanceof Error ? error.message : String(error)),
     { code: 'UNKNOWN', retryable: false, cause: error },
   );
 }

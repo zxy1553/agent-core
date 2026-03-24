@@ -564,17 +564,35 @@ export function switchModel(providerName: string, model: string): void {
     log().info(`Switched model to "${model}" on provider "${providerName}"`);
   } else {
     // Different provider -- full switch with overridden model
-    const envConfig = resolveEnvConfig(providerName);
-    if (!envConfig) {
+    // First try to get config from cachedAppConfig (agent-core.json)
+    const appProviderConfig = cachedAppConfig?.providers?.[providerName];
+    let clientConfig: ClientConfig | null = null;
+
+    if (appProviderConfig?.apiKey) {
+      // Use config from agent-core.json
+      clientConfig = {
+        apiKey: appProviderConfig.apiKey,
+        baseURL: appProviderConfig.baseURL || '',
+        model: model,
+      };
+    } else {
+      // Fall back to environment variables
+      clientConfig = resolveEnvConfig(providerName);
+      if (clientConfig) {
+        clientConfig.model = model;
+      }
+    }
+
+    if (!clientConfig) {
       const mapping = PROVIDER_ENV_MAP[providerName];
       const keyEnv = mapping?.apiKeyEnv ?? `${providerName.toUpperCase()}_API_KEY`;
       throw new Error(
         `[AgentCore] Cannot switch to provider "${providerName}": ` +
-        `${keyEnv} environment variable is not set.`,
+        `No config in agent-core.json and ${keyEnv} environment variable is not set.`,
       );
     }
-    envConfig.model = model;
-    switchProvider(providerName, envConfig);
+
+    switchProvider(providerName, clientConfig);
   }
 }
 
@@ -833,5 +851,14 @@ export function cleanupClient(): void {
   storedConfig = null;
   activeProviderName = null;
   isInitialized = false;
+  // Note: cachedAppConfig is NOT cleared here because it's the global
+  // application config that should persist across provider switches.
+  // Only reset it via resetCachedConfig() for testing purposes.
+}
+
+/**
+ * Reset the cached app config (for testing only).
+ */
+export function resetCachedConfig(): void {
   cachedAppConfig = null;
 }
