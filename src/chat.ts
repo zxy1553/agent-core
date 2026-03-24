@@ -30,6 +30,7 @@ import type { RunOptions, AgentStreamEvent } from './types';
 import { AgentStreamEventType } from './types';
 import { ConversationSession } from './session';
 import { configureLogger, getLogger } from './logger';
+import { getMode, type CollaborationModeId } from './modes';
 
 // Configure logger as early as possible -- console silent, file output active.
 // This MUST run before any module calls getLogger(), so we do it at the top
@@ -93,13 +94,17 @@ Available tools:
 
 When the user asks you to do something with files or run commands, use these tools.
 Always provide clear feedback about what you did.
-Working directory: ${process.cwd()}`,
+
+Note: The working directory may change during the session. Use relative paths or confirm the current directory if needed.`,
     model: config.model,
     tools: allTools,
   });
 }
 
 async function main(): Promise<void> {
+  // Current collaboration mode (Feature 47)
+  let currentMode: CollaborationModeId = 'code';
+
   // Load config system (replaces dotenv)
   let appConfig: AgentCoreConfig;
   try {
@@ -155,6 +160,7 @@ async function main(): Promise<void> {
   console.log('  agent-core Interactive Chat');
   console.log('========================================');
   console.log(`  Model: ${getActiveModelDisplay()}`);
+  console.log(`  Mode:  ${currentMode}`);
   console.log('');
   printModelList();
   console.log('');
@@ -192,7 +198,7 @@ async function main(): Promise<void> {
 
   console.log(`Agent created with ${allTools.length} tools.`);
   console.log('Type your message. "exit" to quit. "reset" to start new conversation.');
-  console.log('Commands: /model  /switch  /sessions');
+  console.log('Commands: /model  /switch  /sessions  /mode');
   console.log('----------------------------------------\n');
 
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -200,7 +206,8 @@ async function main(): Promise<void> {
 
   const ask = (): void => {
     const modelTag = getActiveModelDisplay() || 'unknown';
-    rl.question(`You [${modelTag}]> `, async (input: string) => {
+    const modeIndicator = currentMode !== 'code' ? ` (${currentMode})` : '';
+    rl.question(`You [${modelTag}${modeIndicator}]> `, async (input: string) => {
       const trimmed = input.trim();
       if (!trimmed) { ask(); return; }
 
@@ -256,6 +263,44 @@ async function main(): Promise<void> {
         } catch (err) {
           console.error(`  Failed to list sessions: ${err instanceof Error ? err.message : String(err)}`);
         }
+        console.log('');
+        ask();
+        return;
+      }
+
+      // -- /mode: show or switch collaboration mode (Feature 47)
+      if (trimmed.toLowerCase() === '/mode' || trimmed.toLowerCase().startsWith('/mode ')) {
+        const arg = trimmed.slice('/mode'.length).trim().toLowerCase();
+        
+        if (!arg) {
+          // Show current mode and available options
+          console.log(`  Current mode: ${currentMode}`);
+          console.log('');
+          console.log('  Available modes:');
+          console.log('    plan    - Read-only analysis and planning (no file changes)');
+          console.log('    code    - Standard coding with tool approval (default)');
+          console.log('    execute - Full autonomous execution (no questions)');
+          console.log('');
+          console.log('  Usage: /mode <plan|code|execute>');
+          console.log('');
+          ask();
+          return;
+        }
+        
+        if (arg === 'plan' || arg === 'code' || arg === 'execute') {
+          currentMode = arg;
+          const modeDescriptions: Record<string, string> = {
+            plan: 'Read-only analysis and planning',
+            code: 'Standard coding with tool approval',
+            execute: 'Full autonomous execution',
+          };
+          console.log(`  Mode switched to: ${arg} - ${modeDescriptions[arg]}`);
+          console.log('');
+          ask();
+          return;
+        }
+        
+        console.log(`  Invalid mode: ${arg}. Use: plan, code, or execute`);
         console.log('');
         ask();
         return;
@@ -389,6 +434,7 @@ async function main(): Promise<void> {
           stream: true,
           session,
           onEvent,
+          mode: currentMode,
         };
 
         const result = await runAgent(agent, trimmed, options);
