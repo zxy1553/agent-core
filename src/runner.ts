@@ -101,6 +101,12 @@ import { mergeRunHooks } from './plugins/aggregator';
 import { BackgroundTaskManager, buildNotificationMessage } from './backgroundTask';
 import { createBackgroundTaskTools } from './tools/backgroundTaskTools';
 import { SubAgentManager, createSubAgentTools } from './subAgent';
+import {
+  applyToolSelection,
+  ToolSelectorState,
+  createToolDiscoveryTool,
+  type ToolSelectionResult,
+} from './toolSelector';
 
 // ============================================================================
 // Constants
@@ -621,7 +627,15 @@ export async function runAgent(
   input: string | LLMContentPart[],
   options?: RunOptions,
 ): Promise<AgentRunResult> {
-  ensureClientInitialized();
+  // --- Read config early so we can pass it to ensureClientInitialized ---
+  let appConfig: AgentCoreConfig | undefined;
+  try {
+    appConfig = getConfig();
+  } catch {
+    // Config not loaded -- will use defaults
+  }
+
+  ensureClientInitialized(appConfig);
   const provider: LLMProvider = getProvider();
 
   // Start models.dev background refresh (non-blocking, idempotent)
@@ -631,14 +645,13 @@ export async function runAgent(
   let configModel: string | undefined;
   let configInstructions: string | undefined;
   let excludedTools: string[] = [];
-  let appConfig: AgentCoreConfig | undefined;
-  try {
-    appConfig = getConfig();
-    configModel = appConfig.model;
+  if (appConfig) {
+    // Model priority: top-level model > provider-specific model
+    const providerName = appConfig.provider;
+    const providerConf = providerName ? appConfig.providers?.[providerName] : undefined;
+    configModel = appConfig.model || providerConf?.model;
     configInstructions = appConfig.instructions;
     excludedTools = appConfig.tools?.exclude ?? [];
-  } catch {
-    // Config not loaded -- use defaults
   }
 
   const {
@@ -907,15 +920,74 @@ export async function runAgent(
     log().info(`Sub-agent tools registered (${subAgentTools.length} tools)`);
   }
 
-  // --- Tool count limit (OpenAI API enforces max 128 tools) ---
+  // --- Dynamic Tool Selection (Feature 64) ---
+  // Instead of simple truncation, use intent-based tool selection to stay under the
+  // API limit while keeping relevant tools. The meta-tool allows LLM to request more.
+  const toolSelectorConfig = appConfig?.toolSelector;
   const MAX_LLM_TOOLS = 128;
-  if (effectiveTools.length > MAX_LLM_TOOLS) {
+  
+  // State for tracking dynamically loaded tools (used by meta-tool)
+  let toolSelectorState: ToolSelectorState | undefined;
+  let toolSelectionResult: ToolSelectionResult | undefined;
+  
+  // Store all available tools before selection (for dynamic loading)
+  const allAvailableTools = [...effectiveTools];
+  
+  if (toolSelectorConfig?.enabled && effectiveTools.length > MAX_LLM_TOOLS) {
+    // Apply intelligent tool selection based on user input
+    const userInputText = typeof input === 'string'
+      ? input
+      : input.filter(p => p.type === 'text').map(p => p.text).join('\n');
+    
+    toolSelectionResult = applyToolSelection(effectiveTools, userInputText, {
+      enabled: true,
+      maxToolsPerRequest: toolSelectorConfig.maxToolsPerRequest ?? 100,
+      alwaysIncludeCategories: toolSelectorConfig.alwaysIncludeCategories,
+      excludeCategories: toolSelectorConfig.excludeCategories,
+      alwaysIncludeTools: toolSelectorConfig.alwaysIncludeTools,
+      excludeTools: appConfig?.tools?.exclude,
+      maxMcpTools: toolSelectorConfig.maxMcpTools,
+      maxPluginTools: toolSelectorConfig.maxPluginTools,
+    });
+    
+    effectiveTools = toolSelectionResult.tools;
+    
+    log().info('Dynamic tool selection applied', {
+      inputPreview: userInputText.substring(0, 80),
+      totalAvailable: toolSelectionResult.totalAvailable,
+      selected: effectiveTools.length,
+      excluded: toolSelectionResult.excludedTools.length,
+      categories: toolSelectionResult.includedCategories,
+      truncated: toolSelectionResult.truncated,
+    });
+    
+    // Initialize tool selector state for meta-tool
+    if (toolSelectorConfig.enableMetaTool !== false) {
+      toolSelectorState = new ToolSelectorState(allAvailableTools);
+      toolSelectorState.markLoaded(effectiveTools);
+      
+      // Create and add the tool discovery meta-tool
+      const discoveryTool = createToolDiscoveryTool(
+        toolSelectorState,
+        (newTools) => {
+          // Callback when LLM requests more tools
+          // Note: In the current architecture, we can't dynamically add tools mid-run.
+          // The meta-tool will return info about what tools are available,
+          // and the LLM can adjust its approach or the user can re-run with different config.
+          log().info('Tools requested by LLM (informational)', {
+            requested: newTools.map(t => t.name),
+          });
+        },
+      );
+      effectiveTools = [...effectiveTools, discoveryTool];
+      log().info('Tool discovery meta-tool added');
+    }
+  } else if (effectiveTools.length > MAX_LLM_TOOLS) {
+    // Fallback: simple truncation when selector is disabled
     log().warn(
       `Tool count (${effectiveTools.length}) exceeds LLM API limit (${MAX_LLM_TOOLS}). ` +
-      `Truncating to ${MAX_LLM_TOOLS} tools. Consider disabling unused MCP servers.`,
+      `Truncating to ${MAX_LLM_TOOLS} tools. Consider enabling toolSelector in config.`,
     );
-    // Keep built-in tools (added first) and truncate overflow from the tail
-    // (which is typically MCP / plugin tools added last).
     effectiveTools = effectiveTools.slice(0, MAX_LLM_TOOLS);
   }
 
