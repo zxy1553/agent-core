@@ -2,6 +2,31 @@
 
 ## Log
 
+[2026-03-30 16:30] Task ID: 67 - Mid-Run Dynamic Tool Injection - Status: DONE
+  - Phase A: Mid-Run Tool Injection (core fix)
+    - Changed `const llmTools` to `let llmTools` in runner.ts
+    - createToolDiscoveryTool callback now ACTUALLY injects tools into effectiveTools and rebuilds llmTools
+    - Injected tools are functional and available in the next LLM turn
+    - API limit (128 tools) enforced: overflow is dropped with warning
+    - request_tools response now includes `available_next_turn: true` field
+    - Added `tools_injected` event type to AgentStreamEventType for observability
+    - emitEvent moved earlier in runAgent() so tool selection callbacks can use it
+  - Phase B: Tool Description Compression
+    - Created src/toolCompression.ts with compressToolDescription(), pruneParameterDescriptions()
+    - isSelfExplanatoryParam() heuristic: prunes "The file path" from file_path param, etc.
+    - Built-in tool descriptions are NEVER compressed (AC-67.12)
+    - MCP/plugin tool descriptions truncated to configurable max chars (default: 200)
+    - Auto-enabled when tool count > 80, configurable via toolSelector.compressDescriptions
+    - >30% token reduction verified for 100+ tool sets (AC-67.10)
+    - estimateToolTokens() / estimateTotalToolTokens() for token cost measurement
+    - Compression applied in runner.ts after toLLMTools() and in dynamic injection callback
+  - Config: added compressDescriptions to toolSelector schema in config.ts
+  - Exported from index.ts barrel
+  - Tests: 47 toolSelector + 18 toolCompression + 23 runner = 88 tests (all passing)
+  - 0 new lint errors, 0 TypeScript compilation errors
+  - Files modified: src/runner.ts, src/toolSelector.ts, src/types.ts, src/config.ts, src/index.ts
+  - Files created: src/toolCompression.ts, src/__tests__/toolCompression.test.ts
+
 [2026-03-30 15:40] Task ID: 64 - Agent Workflow Enforcement and Command Obedience - Status: DONE
   - Completed Phase C: Recovery-turn enforcement in runner.ts
     - No-tool assistant turn is now treated as candidate completion, not automatic success

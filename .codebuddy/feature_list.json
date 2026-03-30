@@ -686,7 +686,7 @@
     "title": "Mid-Run Dynamic Tool Injection",
     "description": "Make request_tools meta-tool actually work: inject requested tools into next turn's LLM request. Phase A: mutable llmTools in runner loop, callback updates effectiveTools + rebuilds llmTools between turns. Phase B: tool description compression to reduce per-tool token cost (truncate MCP descriptions, prune redundant parameter descriptions). Fixes the 128-tool API limit blocking issue for MCP-heavy setups.",
     "dependencies": [64, 18],
-    "passes": false,
+    "passes": true,
     "priority": 1,
     "phase": "Phase 7: Intelligence",
     "requirements_doc": "docs/specs/67.md",
