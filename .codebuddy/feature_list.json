@@ -647,5 +647,49 @@
     "phase": "Phase 11: VS Code Extension",
     "requirements_doc": "docs/specs/62.md",
     "test_files": []
+  },
+  {
+    "id": 64,
+    "title": "Agent Workflow Enforcement and Command Obedience",
+    "description": "Upgrade agent-core from prompt-guided behavior to protocol-aware execution: authoritative system instruction consolidation, observe-first workflow, plan enforcement for structured tasks, verify-before-finish for mutating tasks, premature-completion recovery turn, and stronger command-obedience handling.",
+    "dependencies": [5, 20, 47],
+    "passes": true,
+    "priority": 1,
+    "phase": "Phase 7: Intelligence",
+    "requirements_doc": "docs/specs/64.md",
+    "test_files": ["src/__tests__/prompt.test.ts", "src/__tests__/runner.test.ts", "src/__tests__/workflow.test.ts"]
+  },
+  {
+    "id": 65,
+    "title": "Bootstrap Layer — Unified Initialization",
+    "description": "Create src/bootstrap.ts as single source of truth for agent-core startup: dotenv loading, config resolution, logger configuration, LLM provider initialization, and agent creation with full tool set. Refactor chat.ts and start-server.ts to thin presentation shells that only handle CLI flags and adapter selection. Fixes: server missing 6 tool categories, server not loading .env, inconsistent instructions between entry points.",
+    "dependencies": [7, 10],
+    "passes": true,
+    "priority": 1,
+    "phase": "Phase 12: Architecture",
+    "requirements_doc": "docs/specs/65.md",
+    "test_files": ["src/__tests__/bootstrap.test.ts"]
+  },
+  {
+    "id": 66,
+    "title": "Config Decoupling — Explicit Parameter Passing",
+    "description": "Eliminate hidden getConfig() singleton calls from runner.ts internal functions and adapter slash commands. Phase A: thread appConfig from runAgent() entry to needsApprovalFallback, getPermissionRules, formatter/lint blocks via explicit parameters. Phase B: add config to adapter options, replace dynamic import getConfig() in /undo, /checkpoints, GET /config. Phase C: deprecate getConfig() accessor.",
+    "dependencies": [65, 7],
+    "passes": true,
+    "priority": 2,
+    "phase": "Phase 12: Architecture",
+    "requirements_doc": "docs/specs/66.md",
+    "test_files": ["src/__tests__/runner.test.ts"]
+  },
+  {
+    "id": 67,
+    "title": "Mid-Run Dynamic Tool Injection",
+    "description": "Make request_tools meta-tool actually work: inject requested tools into next turn's LLM request. Phase A: mutable llmTools in runner loop, callback updates effectiveTools + rebuilds llmTools between turns. Phase B: tool description compression to reduce per-tool token cost (truncate MCP descriptions, prune redundant parameter descriptions). Fixes the 128-tool API limit blocking issue for MCP-heavy setups.",
+    "dependencies": [64, 18],
+    "passes": false,
+    "priority": 1,
+    "phase": "Phase 7: Intelligence",
+    "requirements_doc": "docs/specs/67.md",
+    "test_files": ["src/__tests__/toolSelector.test.ts", "src/__tests__/runner.test.ts", "src/__tests__/toolCompression.test.ts"]
   }
 ]

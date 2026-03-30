@@ -2,6 +2,41 @@
 
 ## Log
 
+[2026-03-30 15:40] Task ID: 64 - Agent Workflow Enforcement and Command Obedience - Status: DONE
+  - Completed Phase C: Recovery-turn enforcement in runner.ts
+    - No-tool assistant turn is now treated as candidate completion, not automatic success
+    - validateWorkflowCompletion() called at completion point, injects recovery turn on violation
+    - Recovery message injected as user-role message with <workflow_correction> XML tag
+    - At most one recovery turn per run; if violation persists, returns success: false
+    - Three violation types enforced: missing_observation, missing_plan, missing_verification
+  - Completed Phase D: Verification and command-obedience hardening
+    - Added validateCommandObedience() for inspect-only / no-changes enforcement
+    - Two new violation types: mutation_in_inspect_only, mutation_in_no_changes
+    - Added COMMAND_OBEDIENCE_POLICY to authoritative system instructions (prompt.ts)
+    - Added WORKFLOW_PROTOCOL rules to authoritative system instructions (prompt.ts)
+    - Enhanced intent detection: inspect-only, no-code-changes, exact-scope regexes expanded
+  - Bug fixes discovered during implementation:
+    - Fixed duplicate updateWorkflowStateFromTool() call in parallel execution path (runner.ts)
+    - Added missing updateWorkflowStateFromTool() to serial execution path (was absent)
+    - Expanded OBSERVATION_TOOLS set to include file_exists, view_image, MCP observation tools
+    - Expanded MUTATION_TOOLS set to include multi_edit_file
+    - Added spawn_background_task to VERIFICATION_TOOLS
+  - Tests: 33 workflow tests (all passing), 23 runner tests (all passing), 35 prompt tests (all passing)
+  - All Feature 64 TDD skeleton tests now pass (were previously red by design)
+  - Files modified: src/workflow.ts, src/runner.ts, src/prompt.ts
+  - Files modified (tests): src/__tests__/workflow.test.ts, src/__tests__/runner.test.ts
+
+[2026-03-24 10:30] Task ID: 64 - Agent Workflow Enforcement and Command Obedience - Status: IN PROGRESS
+  - Added spec: docs/specs/64.md and registered feature in .codebuddy/feature_list.json
+  - Added TDD test skeletons for workflow/prompt/runner behavior (Feature 64 red phase)
+  - Completed Phase A prompt-authority refactor: workflow-critical prompt content now consolidated into authoritative instructions
+  - Added buildSystemPromptBundle(), buildAuthoritativeInstructions(), buildAuxiliaryContextMessages() in src/prompt.ts
+  - Updated runner to pass consolidated instructions through provider-level strongest instruction channel while keeping AGENTS.md/env/tools as auxiliary context
+  - Updated prompt tests for new authority model; Feature 64 enforcement tests remain red by design until later phases
+  - Completed Phase B scaffolding: added src/workflow.ts with workflow classification, state model, tool-based state updates, and completion validation helpers
+  - Integrated non-enforcing workflow bootstrap/state tracking into runner with debug logging
+  - Tests: src/__tests__/workflow.test.ts passing (5/5)
+
 [2026-03-23 21:30] Task ID: 49 - Token Caching / Context Caching - Status: DONE
   - Spec: docs/specs/49.md (full design with Anthropic/OpenAI API reference)
   - LLMUsage extended: added optional cacheReadTokens/cacheWriteTokens (AC-49.1)
@@ -734,6 +769,34 @@
   - Dependencies: 58 -> 59 -> 61 -> 62, 60 -> 61
   - Estimated effort: Phase 1 (58-60) ~4 days, Phase 2 (61) ~5-7 days, Phase 3 (62) ~5-10 days
   - Reference: Continue.dev, Cline, Cursor UX patterns
+
+[2026-03-28 16:20] Task ID: 65 - Bootstrap Layer -- Unified Initialization - Status: DONE
+  - Created src/bootstrap.ts: single-source initialization (dotenv, config, logger, LLM client, agent)
+  - bootstrap() function: 6-step deterministic pipeline
+  - DEFAULT_INSTRUCTIONS constant: unified instructions for all entry points
+  - createSession(), resumeSession(), resumeLastSession() helpers
+  - BootstrapOptions, BootstrapResult types exported
+  - Refactored chat.ts: removed 10 direct imports, replaced with bootstrap() + createSession()
+  - Refactored start-server.ts: removed 7 direct imports, replaced with single bootstrap() call
+  - Both entry points now thin presentation shells (CLI flags + adapter creation only)
+  - Added bootstrap public API to index.ts barrel export
+  - Fixes: server now has all tool categories, consistent instructions, programmatic dotenv
+  - 28 unit tests in bootstrap.test.ts (all passing)
+
+[2026-03-28 16:20] Task ID: 66 - Config Decoupling -- Explicit Parameter Passing - Status: DONE
+  - Phase A: Threaded appConfig through runner.ts internal functions
+    - needsApprovalFallback() now takes toolsConfig parameter (no getConfig())
+    - getPermissionRules() now takes userRules parameter (no getConfig())
+    - executeToolCall() takes appConfig parameter, passes to formatter/lint blocks (no getConfig())
+  - Phase B: Injected config into adapters via AdapterOptions
+    - Added config field to AdapterOptions interface in base.ts
+    - BaseAdapter stores config in protected field
+    - CLI /undo and /checkpoints use this.config instead of dynamic import getConfig()
+    - HTTP GET /config uses this.config instead of require('../config').getConfig()
+    - chat.ts and start-server.ts pass config to adapters
+  - Phase C: Deprecated getConfig() in config.ts with JSDoc @deprecated notice
+  - Tests: 138 adapter/bootstrap/config tests pass, runner 21/23 pass (2 pre-existing Feature 64 failures)
+  - TypeScript: 0 compilation errors
 
 [2026-03-23 20:45] Task ID: 22 - Background Tasks - Status: DONE
   - Created src/backgroundTask.ts: BackgroundTaskManager with concurrent task execution

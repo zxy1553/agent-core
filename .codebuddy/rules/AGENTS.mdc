@@ -1,7 +1,11 @@
 ---
-# Please note: Do not modify the header of this document. If modified, CodeBuddy (Internal Edition) will apply the default logic settings.
-type: always
+description: 
+alwaysApply: true
+enabled: true
+updatedAt: 2026-03-28T08:55:06.556Z
+provider: 
 ---
+
 # agent-core Development Protocol
 
 > You should always reference the implementation of codex, gemini cli, opencode, and aider in workspace to design and build this agent-core project.
