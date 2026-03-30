@@ -178,13 +178,13 @@
   {
     "id": 17,
     "title": "Repository Map",
-    "description": "Tree-sitter WASM-based codebase indexing: extract symbol definitions (classes, functions, signatures), build dependency graph, PageRank-like ranking for relevant context injection. Aider-style approach. Deferred -- use tool-based exploration initially.",
-    "dependencies": [5],
-    "passes": false,
-    "priority": 9,
-    "phase": "Phase 8: Advanced Features",
-    "requirements_doc": null,
-    "test_files": []
+    "description": "Tree-sitter WASM (web-tree-sitter) symbol extraction + Merkle tree incremental index (Cursor-inspired). Extract def/ref tags, build dependency graph, PageRank ranking, token-budgeted rendering. Merkle tree enables O(changed) re-indexing: directory hashes propagate up, unchanged subtrees skipped entirely. Injected as <repository_map> prompt section. Phase A complete (TS/JS). Multi-language (Phase B) and session refresh (Phase C) planned as follow-up.",
+    "dependencies": [5, 51],
+    "passes": true,
+    "priority": 2,
+    "phase": "Phase 7: Intelligence",
+    "requirements_doc": "docs/specs/17.md",
+    "test_files": ["src/__tests__/repoMap-merkle.test.ts", "src/__tests__/repoMap-parser.test.ts", "src/__tests__/repoMap-analysis.test.ts"]
   },
   {
     "id": 18,

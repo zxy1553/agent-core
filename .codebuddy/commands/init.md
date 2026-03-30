@@ -10,8 +10,7 @@ Execute the following steps in order to restore project context:
    - Node.js / npm / TypeScript versions
    - Whether `node_modules` and `dist/` exist
    - Whether `.env` is present with required keys
-6. Read `TODO.md` -- understand the roadmap and next priorities.
-7. Summarize the current state to the user:
+6. Summarize the current state to the user:
    - Which tasks are in progress / completed / blocked
    - Any uncommitted changes
    - Environment warnings (missing deps, build, config)

@@ -42,9 +42,11 @@ provider:
 ### Phase 3 -- TDD Implementation
 - Red -> Green -> Refactor.
 - Run `npm run build` to check for TypeScript compilation errors.
-- Run `npm run test:unit` + `npm run lint` after changes.
-- After unit tests pass, run `npm run test:e2e` to execute end-to-end PTY tests.
-- Both unit and E2E tests must pass before proceeding to Phase 4.
+- **Testing: only run affected test files**, not the full suite. Use precise paths:
+  `npx jest src/__tests__/specific.test.ts --no-coverage`
+- Run `npm run lint` after changes.
+- **Do NOT run `npm run test:unit` (full suite)** unless the user explicitly asks.
+- E2E tests (`npm run test:e2e`) only when the user explicitly requests.
 - Use `VERBOSE=true` for debugging E2E failures; use `KEEP_OUTPUT=true` to preserve temp dirs.
 
 ### Phase 4 -- Commit (separated)

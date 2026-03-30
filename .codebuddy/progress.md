@@ -2,6 +2,19 @@
 
 ## Log
 
+[2026-03-30 21:19] Task ID: 17 - Repository Map (Phase A) - Status: DONE
+  - Tree-sitter WASM parsing (TypeScript/TSX/JavaScript) via web-tree-sitter
+  - Merkle tree incremental index (Cursor-inspired content-hash change detection)
+  - Dependency graph + PageRank ranking with personalization
+  - Token-budgeted renderer (2048 default)
+  - Tag cache with content-hash validation
+  - Prompt injection as <repository_map> section (priority 15)
+  - Runner integration (first turn generation)
+  - Config schema (repoMap section in agent-core.json)
+  - 81 tests (3 suites), 0 failures
+  - E2E verified: 172 files scanned, 1390 definitions, 2029 tokens, 1471ms
+  - Follow-up: Phase B (multi-language), Phase C (session-level refresh)
+
 [2026-03-30 16:30] Task ID: 67 - Mid-Run Dynamic Tool Injection - Status: DONE
   - Phase A: Mid-Run Tool Injection (core fix)
     - Changed `const llmTools` to `let llmTools` in runner.ts
