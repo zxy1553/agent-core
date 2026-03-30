@@ -29,6 +29,8 @@ export const McpStdioServerSchema = z.object({
   cwd: z.string().optional(),
   timeout: z.number().positive().optional(),
   disabled: z.boolean().optional(),
+  /** Semantic categories for this server's tools (e.g., ["memory", "search"]). Used by tool selector. */
+  categories: z.array(z.string()).optional(),
 });
 
 /**
@@ -40,6 +42,8 @@ export const McpHttpServerSchema = z.object({
   headers: z.record(z.string(), z.string()).optional(),
   timeout: z.number().positive().optional(),
   disabled: z.boolean().optional(),
+  /** Semantic categories for this server's tools (e.g., ["planning", "search"]). Used by tool selector. */
+  categories: z.array(z.string()).optional(),
 });
 
 /**

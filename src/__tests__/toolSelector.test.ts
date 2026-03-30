@@ -8,6 +8,7 @@ import {
   applyToolSelection,
   ToolSelectorState,
   createToolDiscoveryTool,
+  getToolCategory,
 } from '../toolSelector';
 import type { ToolDefinition } from '../types';
 
@@ -347,5 +348,150 @@ describe('createToolDiscoveryTool', () => {
     // Should only contain web_fetch, not read_file (already loaded)
     expect(requestedTools).toHaveLength(1);
     expect(requestedTools[0].name).toBe('web_fetch');
+  });
+});
+
+// --- MCP Semantic Categorization Tests ---
+
+describe('getToolCategory (MCP semantic classification)', () => {
+  it('should classify built-in tools from hardcoded table', () => {
+    const tool = createMockTool('read_file');
+    expect(getToolCategory(tool)).toEqual([ToolCategory.FILE_CORE]);
+  });
+
+  it('should classify MCP tools by description keywords', () => {
+    const tool = createMockTool(
+      'codebuddy-mem__search',
+      'Search memory observations by query. Returns matching results from stored memories.',
+    );
+    const categories = getToolCategory(tool);
+    expect(categories).toContain(ToolCategory.MCP);
+    expect(categories).toContain(ToolCategory.SEARCH);
+    expect(categories).toContain(ToolCategory.MEMORY);
+  });
+
+  it('should use config-driven _serverCategories over description matching', () => {
+    const tool = createMockTool(
+      'tapd__get_stories',
+      'Get all stories in a project iteration',
+    ) as ToolDefinition & { _serverCategories?: string[] };
+    tool._serverCategories = ['planning'];
+
+    const categories = getToolCategory(tool);
+    expect(categories).toContain(ToolCategory.MCP);
+    expect(categories).toContain(ToolCategory.PLANNING);
+    // Should NOT have categories from description matching since config overrides
+    expect(categories).toHaveLength(2);
+  });
+
+  it('should return MCP-only when description has no matching keywords', () => {
+    const tool = createMockTool(
+      'random-server__do_something',
+      'A very specialized tool with no matching keywords whatsoever',
+    );
+    const categories = getToolCategory(tool);
+    expect(categories).toEqual([ToolCategory.MCP]);
+  });
+
+  it('should detect web-related MCP tools from description', () => {
+    const tool = createMockTool(
+      'playwright__navigate',
+      'Navigate to a URL in the browser and fetch the page content',
+    );
+    const categories = getToolCategory(tool);
+    expect(categories).toContain(ToolCategory.MCP);
+    expect(categories).toContain(ToolCategory.WEB);
+  });
+
+  it('should detect shell-related MCP tools from description', () => {
+    const tool = createMockTool(
+      'terminal__run_command',
+      'Execute a shell command in a terminal session and return the output',
+    );
+    const categories = getToolCategory(tool);
+    expect(categories).toContain(ToolCategory.MCP);
+    expect(categories).toContain(ToolCategory.SHELL);
+  });
+});
+
+describe('selectTools (MCP intent-based filtering)', () => {
+  const mixedTools: ToolDefinition[] = [
+    createMockTool('read_file'),
+    createMockTool('write_file'),
+    createMockTool('grep_search'),
+    createMockTool('execute_command'),
+    // MCP tools with semantic descriptions
+    createMockTool('mem__search', 'Search through saved memories and context'),
+    createMockTool('mem__save', 'Save a memory observation for later recall'),
+    createMockTool('tapd__get_bugs', 'Retrieve bugs and track progress on sprint tasks'),
+    createMockTool('tapd__create_story', 'Create a new task for planning and tracking work'),
+    createMockTool('git__create_mr', 'Create a merge request in the git repository'),
+    createMockTool('figma__get_design', 'Fetch a design component image from Figma'),
+  ];
+
+  it('should include MCP tools that match user intent by description', () => {
+    const result = selectTools(mixedTools, 'search my memory for the last decision', {
+      maxTools: 100,
+    });
+
+    // mem__search should be included (description matches SEARCH + MEMORY)
+    expect(result.tools.some(t => t.name === 'mem__search')).toBe(true);
+    // tapd tools should be excluded (no match for search/memory intent)
+    expect(result.tools.some(t => t.name === 'tapd__get_bugs')).toBe(false);
+  });
+
+  it('should include MCP tools matching planning intent', () => {
+    const result = selectTools(mixedTools, 'create a task to track the bug fix progress', {
+      maxTools: 100,
+    });
+
+    // tapd tools should match (description has "task", "sprint", "bugs")
+    expect(result.tools.some(t => t.name === 'tapd__get_bugs')).toBe(true);
+    expect(result.tools.some(t => t.name === 'tapd__create_story')).toBe(true);
+  });
+
+  it('should fall back to including all MCP tools when none match semantically', () => {
+    const result = selectTools(mixedTools, 'hello there', {
+      maxTools: 100,
+      maxMcpTools: 50,
+    });
+
+    // "hello" doesn't match any specific intent → defaults applied
+    // MCP tools have no semantic match → fallback: include up to maxMcpTools
+    const mcpToolCount = result.tools.filter(t => t.name.includes('__')).length;
+    expect(mcpToolCount).toBeGreaterThan(0);
+  });
+
+  it('should respect maxMcpTools even for semantically matched tools', () => {
+    const result = selectTools(mixedTools, 'search memories and find bugs in sprint', {
+      maxTools: 100,
+      maxMcpTools: 2,
+    });
+
+    const mcpToolCount = result.tools.filter(t => t.name.includes('__')).length;
+    expect(mcpToolCount).toBeLessThanOrEqual(2);
+  });
+
+  it('should use config-driven categories for MCP tool selection', () => {
+    // Create tools with _serverCategories attached
+    const toolsWithConfig = [
+      createMockTool('read_file'),
+      createMockTool('write_file'),
+      Object.assign(createMockTool('custom__tool_a', 'No matching keywords'), {
+        _serverCategories: ['web'],
+      }),
+      Object.assign(createMockTool('custom__tool_b', 'No matching keywords either'), {
+        _serverCategories: ['planning'],
+      }),
+    ];
+
+    const result = selectTools(toolsWithConfig, 'fetch the website content', {
+      maxTools: 100,
+    });
+
+    // tool_a has config category 'web', should match web intent
+    expect(result.tools.some(t => t.name === 'custom__tool_a')).toBe(true);
+    // tool_b has config category 'planning', should not match web intent
+    expect(result.tools.some(t => t.name === 'custom__tool_b')).toBe(false);
   });
 });

@@ -16,6 +16,14 @@
 import type { ToolDefinition } from './types';
 import { getLogger } from './logger';
 
+/**
+ * Extended ToolDefinition with optional metadata attached by runner during MCP init.
+ * _serverCategories is set from mcpServers.*.categories config.
+ */
+interface ToolDefinitionWithMeta extends ToolDefinition {
+  _serverCategories?: string[];
+}
+
 const log = () => getLogger().child('ToolSelector');
 
 // ============================================================================
@@ -274,10 +282,14 @@ export interface ToolSelectionResult {
 
 /**
  * Get the category for a tool by name.
- * MCP tools (containing '__') are categorized as MCP.
- * Plugin tools are detected by metadata.
+ *
+ * For built-in tools: hardcoded category table.
+ * For MCP tools: config-driven categories (if set) > description-based keyword matching > MCP-only.
+ * For plugin tools: detected by metadata.
+ *
+ * MCP tools always retain the MCP category tag in addition to any semantic categories.
  */
-function getToolCategory(tool: ToolDefinition): ToolCategory[] {
+export function getToolCategory(tool: ToolDefinition): ToolCategory[] {
   // Check if it's a known built-in tool
   if (TOOL_CATEGORIES[tool.name]) {
     return TOOL_CATEGORIES[tool.name];
@@ -285,7 +297,31 @@ function getToolCategory(tool: ToolDefinition): ToolCategory[] {
   
   // MCP tools contain '__' in their name (e.g., 'serverName__toolName')
   if (tool.name.includes('__')) {
-    return [ToolCategory.MCP];
+    const matched: ToolCategory[] = [ToolCategory.MCP];
+
+    // 1. Config-driven categories (highest priority, set via mcpServers.*.categories)
+    //    Attached to tool as _serverCategories by runner during MCP init.
+    const configCats = (tool as ToolDefinitionWithMeta)._serverCategories;
+    if (configCats && configCats.length > 0) {
+      for (const cat of configCats) {
+        if (Object.values(ToolCategory).includes(cat as ToolCategory)) {
+          matched.push(cat as ToolCategory);
+        }
+      }
+      return matched;
+    }
+
+    // 2. Description-based keyword matching (automatic fallback)
+    const desc = (tool.description || '').toLowerCase();
+    for (const [category, keywords] of Object.entries(INTENT_KEYWORDS)) {
+      const cat = category as ToolCategory;
+      if (cat === ToolCategory.MCP || cat === ToolCategory.PLUGIN) continue; // skip meta-categories
+      if (keywords.some(kw => desc.includes(kw.toLowerCase()))) {
+        matched.push(cat);
+      }
+    }
+
+    return matched;
   }
   
   // Check for plugin marker in metadata (extensible tools may have this property)
@@ -368,9 +404,43 @@ export function selectTools(
     }
   }
   
-  // Apply limits to MCP and plugin tools
-  const selectedMcp = mcpTools.slice(0, maxMcpTools);
-  const excludedMcp = mcpTools.slice(maxMcpTools);
+  // Select MCP tools based on semantic categories (not just quantity truncation)
+  // MCP tools with semantic categories participate in intent-based filtering.
+  // MCP tools with only the MCP tag (no semantic match) are included as fallback
+  // up to maxMcpTools limit.
+  const selectedMcp: ToolDefinition[] = [];
+  const excludedMcp: ToolDefinition[] = [];
+
+  for (const tool of mcpTools) {
+    const categories = getToolCategory(tool);
+    const hasSemanticMatch = categories.some(
+      cat => cat !== ToolCategory.MCP && targetCategories.has(cat),
+    );
+    const isAlwaysInclude = alwaysIncludeTools.includes(tool.name);
+
+    if (isAlwaysInclude || hasSemanticMatch) {
+      selectedMcp.push(tool);
+    } else {
+      excludedMcp.push(tool);
+    }
+  }
+
+  // If no MCP tools matched by semantics, include up to maxMcpTools as fallback
+  // (preserves backward compatibility when no categories are configured/detected)
+  if (selectedMcp.length === 0 && excludedMcp.length > 0) {
+    const fallbackCount = Math.min(excludedMcp.length, maxMcpTools);
+    selectedMcp.push(...excludedMcp.splice(0, fallbackCount));
+    log().debug('MCP fallback: no semantic match, including first N tools', {
+      fallbackCount,
+      totalMcp: mcpTools.length,
+    });
+  }
+
+  // Apply maxMcpTools cap even for semantically matched tools
+  if (selectedMcp.length > maxMcpTools) {
+    const overflow = selectedMcp.splice(maxMcpTools);
+    excludedMcp.push(...overflow);
+  }
   
   const selectedPlugins = pluginTools.slice(0, maxPluginTools);
   const excludedPlugins = pluginTools.slice(maxPluginTools);

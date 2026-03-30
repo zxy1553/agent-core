@@ -894,7 +894,18 @@ export async function runAgent(
       mcpProjectManager = getMcpProjectManager(process.cwd(), appConfig.mcpServers);
       const mcpTools = await mcpProjectManager.getTools();
       mcpManager = mcpProjectManager.getConnectionManager() ?? undefined;
+
+      // Attach config-driven categories to MCP tools for semantic tool selection
       if (mcpTools.length > 0) {
+        for (const tool of mcpTools) {
+          const parsed = tool.name.includes('__') ? tool.name.split('__')[0] : null;
+          if (parsed && appConfig.mcpServers[parsed]) {
+            const serverConfig = appConfig.mcpServers[parsed] as Record<string, unknown>;
+            if (Array.isArray(serverConfig.categories)) {
+              (tool as unknown as Record<string, unknown>)._serverCategories = serverConfig.categories;
+            }
+          }
+        }
         log().info(`Merged ${mcpTools.length} MCP tool(s) with ${effectiveTools.length} built-in tool(s)`);
         effectiveTools = [...effectiveTools, ...mcpTools];
       }
