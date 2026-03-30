@@ -209,6 +209,8 @@ export interface PromptContext {
   modeInstructions?: string;
   /** Plugin-bundled context files (Feature 48) */
   pluginContext?: string;
+  /** Repository map text (Feature 17) */
+  repoMap?: string;
 }
 
 // ============================================================================
@@ -496,6 +498,14 @@ export function buildAuxiliaryContextMessages(ctx: PromptContext): LLMMessage[] 
       tag: 'agent_memory',
       content: ctx.userMemory,
       priority: 35,
+    });
+  }
+
+  if (ctx.repoMap && ctx.repoMap.trim().length > 0) {
+    sections.push({
+      tag: 'repository_map',
+      content: ctx.repoMap,
+      priority: 15,
     });
   }
 

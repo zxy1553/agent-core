@@ -413,3 +413,36 @@ export {
   estimateTotalToolTokens,
   DEFAULT_MAX_DESC_CHARS,
 } from './toolCompression';
+
+// Repository Map (Feature #17)
+export {
+  RepoMapGenerator,
+  TreeSitterParser,
+  TagCache,
+  buildGraph,
+  getDefinitionsMap,
+  pageRank,
+  rankFiles,
+  renderMap,
+  estimateTokens as estimateMapTokens,
+  buildMerkleTree,
+  diffMerkleTree,
+  hashContent,
+  hashFile,
+  hashDirectory,
+} from './repoMap';
+export type {
+  Tag,
+  FileParseResult,
+  MerkleNode,
+  MerkleTree as RepoMerkleTree,
+  MerkleDiff,
+  GraphNode,
+  GraphEdge,
+  DependencyGraph,
+  RankOptions,
+  RenderOptions,
+  RepoMapConfig,
+  RepoMapResult,
+  RankedFileEntry,
+} from './repoMap';

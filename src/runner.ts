@@ -117,6 +117,7 @@ import {
   compressToolDescriptions,
   estimateTotalToolTokens,
 } from './toolCompression';
+import { RepoMapGenerator } from './repoMap';
 
 // ============================================================================
 // Constants
@@ -1304,6 +1305,37 @@ export async function runAgent(
       }
     }
 
+    // Generate repository map (Feature 17)
+    let repoMapText: string | undefined;
+    const repoMapConfig = appConfig?.repoMap;
+    if (repoMapConfig?.enabled !== false) {
+      try {
+        const repoMapGenerator = new RepoMapGenerator(repoMapConfig);
+        await repoMapGenerator.init();
+        const userInputText = typeof input === 'string'
+          ? input
+          : input.filter(p => p.type === 'text').map(p => p.text).join('\n');
+        const repoMapResult = await repoMapGenerator.generate(
+          process.cwd(),
+          userInputText,
+        );
+        if (repoMapResult.mapText.length > 0) {
+          repoMapText = repoMapResult.mapText;
+          log().info('Repository map generated', {
+            filesScanned: repoMapResult.filesScanned,
+            filesIncluded: repoMapResult.filesIncluded,
+            estimatedTokens: repoMapResult.estimatedTokens,
+            generationTimeMs: repoMapResult.generationTimeMs,
+          });
+        }
+        repoMapGenerator.dispose();
+      } catch (err) {
+        log().warn('Repository map generation failed (continuing without)', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
     const promptCtx = createPromptContext(effectiveTools, {
       projectInstructions: projectInstructions ?? undefined,
       customInstructions: configInstructions || options?.customInstructions,
@@ -1313,6 +1345,8 @@ export async function runAgent(
       pluginContext: pluginResults?.contextContents.length
         ? pluginResults.contextContents.join('\n\n')
         : undefined,
+      // Repository map (Feature 17)
+      repoMap: repoMapText,
     });
     const promptBundle = buildSystemPromptBundle(agent.instructions, promptCtx);
 

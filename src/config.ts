@@ -209,6 +209,24 @@ export const ConfigSchema = z.object({
     exportInterval: z.number().int().positive().optional(),
   }).optional(),
 
+  // Repository Map (Feature 17)
+  repoMap: z.object({
+    /** Enable/disable repo map generation. Default: true. */
+    enabled: z.boolean().optional(),
+    /** Maximum tokens for the rendered map. Default: 2048. */
+    maxTokens: z.number().int().positive().optional(),
+    /** Maximum files to scan. Default: 5000. */
+    maxFiles: z.number().int().positive().optional(),
+    /** Glob patterns for files to include. */
+    include: z.array(z.string()).optional(),
+    /** Glob patterns for files to exclude. */
+    exclude: z.array(z.string()).optional(),
+    /** Display mode: 'signature' or 'name-only'. Default: 'signature'. */
+    displayMode: z.enum(['signature', 'name-only']).optional(),
+    /** Group output by directory. Default: true. */
+    groupByDirectory: z.boolean().optional(),
+  }).optional(),
+
   // Dynamic Tool Selection (Feature 64)
   toolSelector: z.object({
     /** Enable dynamic tool selection based on intent. Default: false (backward compat). */
