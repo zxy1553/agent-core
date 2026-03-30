@@ -189,6 +189,28 @@ describe('VenusProvider streaming', () => {
     expect(toolCallsDone[0].toolCall!.function.name).toBe('search');
   });
 
+  it('should synthesize tool call ids when streaming chunks omit them', async () => {
+    const provider = createProvider();
+    mockSSEStream([
+      chatChunk({
+        tool_calls: [{ index: 0, function: { name: 'read_file', arguments: '' } }],
+      }),
+      chatChunk({
+        tool_calls: [{ index: 0, function: { arguments: '{"path":"test.ts"}' } }],
+      }),
+      chatChunk({}, { finish_reason: 'tool_calls', id: 'chatcmpl-missing-id' }),
+      usageChunk(12, 6),
+    ]);
+
+    const events = await collectEvents(provider.stream(makeRequest()));
+    const toolCallsDone = events.filter(e => e.type === 'tool_call_done');
+    expect(toolCallsDone).toHaveLength(1);
+    expect(toolCallsDone[0].toolCall!.id).toBe('call_chatcmpl-missing-id_read_file_0');
+    expect(toolCallsDone[0].toolCall!.function.name).toBe('read_file');
+    expect(toolCallsDone[0].toolCall!.function.arguments).toBe('{"path":"test.ts"}');
+  });
+
+
   // --------------------------------------------------------------------------
   // Streaming -- edge cases
   // --------------------------------------------------------------------------

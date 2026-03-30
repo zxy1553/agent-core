@@ -1,0 +1,297 @@
+/**
+ * Tests for Dynamic Tool Selection (Feature 64)
+ */
+import {
+  ToolCategory,
+  detectIntent,
+  selectTools,
+  applyToolSelection,
+  ToolSelectorState,
+  createToolDiscoveryTool,
+} from '../toolSelector';
+import type { ToolDefinition } from '../types';
+
+// Mock logger
+jest.mock('../logger', () => ({
+  getLogger: () => ({
+    child: () => ({
+      info: jest.fn(),
+      debug: jest.fn(),
+      warn: jest.fn(),
+      error: jest.fn(),
+    }),
+  }),
+}));
+
+// Helper to create mock tools
+function createMockTool(name: string, description?: string): ToolDefinition {
+  return {
+    name,
+    description: description || `Mock tool: ${name}`,
+    parameters: { type: 'object', properties: {} },
+    execute: jest.fn().mockResolvedValue('success'),
+  };
+}
+
+describe('detectIntent', () => {
+  it('should detect file-related intent', () => {
+    const result = detectIntent('read the config file');
+    expect(result.categories).toContain(ToolCategory.FILE_CORE);
+    expect(result.matchedKeywords).toContain('file');
+    expect(result.matchedKeywords).toContain('read');
+  });
+
+  it('should detect edit-related intent', () => {
+    const result = detectIntent('write a new function to the file');
+    expect(result.categories).toContain(ToolCategory.FILE_EDIT);
+    expect(result.matchedKeywords).toContain('write');
+  });
+
+  it('should detect web-related intent', () => {
+    const result = detectIntent('fetch the content from https://example.com');
+    expect(result.categories).toContain(ToolCategory.WEB);
+    expect(result.matchedKeywords.some(k => k.includes('http') || k.includes('fetch'))).toBe(true);
+  });
+
+  it('should detect shell-related intent', () => {
+    const result = detectIntent('run npm install and build the project');
+    expect(result.categories).toContain(ToolCategory.SHELL);
+    expect(result.matchedKeywords.some(k => k === 'run' || k === 'npm' || k === 'build')).toBe(true);
+  });
+
+  it('should detect search-related intent', () => {
+    const result = detectIntent('find all functions that use the API');
+    expect(result.categories).toContain(ToolCategory.SEARCH);
+    expect(result.matchedKeywords).toContain('find');
+  });
+
+  it('should detect Chinese keywords', () => {
+    const result = detectIntent('读取配置文件并修改');
+    expect(result.categories).toContain(ToolCategory.FILE_CORE);
+    expect(result.categories).toContain(ToolCategory.FILE_EDIT);
+  });
+
+  it('should include default categories when no specific intent', () => {
+    const result = detectIntent('hello');
+    // Should at least have FILE_CORE (always included)
+    expect(result.categories).toContain(ToolCategory.FILE_CORE);
+    // Should have defaults since no specific intent detected
+    expect(result.categories.length).toBeGreaterThan(1);
+  });
+
+  it('should return confidence based on keyword matches', () => {
+    const highConfidence = detectIntent('read file, search for code, run tests, and edit');
+    const lowConfidence = detectIntent('hi');
+    
+    expect(highConfidence.confidence).toBeGreaterThan(lowConfidence.confidence);
+  });
+});
+
+describe('selectTools', () => {
+  const mockTools: ToolDefinition[] = [
+    createMockTool('read_file'),
+    createMockTool('write_file'),
+    createMockTool('list_dir'),
+    createMockTool('grep_search'),
+    createMockTool('execute_command'),
+    createMockTool('web_fetch'),
+    createMockTool('web_search'),
+    createMockTool('mcp_server__some_tool'),  // MCP tool
+    createMockTool('mcp_server__another_tool'),
+  ];
+
+  it('should select tools based on input intent', () => {
+    const result = selectTools(mockTools, 'read the config.json file');
+    
+    expect(result.tools).toBeDefined();
+    expect(result.includedCategories).toContain(ToolCategory.FILE_CORE);
+    expect(result.tools.some(t => t.name === 'read_file')).toBe(true);
+  });
+
+  it('should include MCP tools by default', () => {
+    const result = selectTools(mockTools, 'use the external tool', { includeMcp: true });
+    
+    expect(result.tools.some(t => t.name.includes('mcp_server'))).toBe(true);
+  });
+
+  it('should exclude MCP tools when disabled', () => {
+    const result = selectTools(mockTools, 'use the external tool', { includeMcp: false });
+    
+    expect(result.tools.some(t => t.name.includes('mcp_server'))).toBe(false);
+  });
+
+  it('should respect maxTools limit', () => {
+    const manyTools = Array.from({ length: 200 }, (_, i) => createMockTool(`tool_${i}`));
+    const result = selectTools(manyTools, 'do something', { maxTools: 50 });
+    
+    expect(result.tools.length).toBeLessThanOrEqual(50);
+    expect(result.truncated).toBe(true);
+    expect(result.excludedTools.length).toBeGreaterThan(0);
+  });
+
+  it('should respect alwaysIncludeTools', () => {
+    const result = selectTools(mockTools, 'something unrelated', {
+      alwaysIncludeTools: ['web_fetch'],
+    });
+    
+    expect(result.tools.some(t => t.name === 'web_fetch')).toBe(true);
+  });
+
+  it('should respect excludeTools', () => {
+    const result = selectTools(mockTools, 'read files and execute commands', {
+      excludeTools: ['execute_command'],
+    });
+    
+    expect(result.tools.some(t => t.name === 'execute_command')).toBe(false);
+  });
+});
+
+describe('applyToolSelection', () => {
+  const mockTools: ToolDefinition[] = [
+    createMockTool('read_file'),
+    createMockTool('write_file'),
+    createMockTool('execute_command'),
+  ];
+
+  it('should return all tools when disabled', () => {
+    const result = applyToolSelection(mockTools, 'anything', { enabled: false });
+    
+    expect(result.tools.length).toBe(mockTools.length);
+    expect(result.excludedTools.length).toBe(0);
+  });
+
+  it('should apply selection when enabled', () => {
+    const result = applyToolSelection(mockTools, 'read file', {
+      enabled: true,
+      maxToolsPerRequest: 100,
+    });
+    
+    expect(result.tools.length).toBeGreaterThan(0);
+    expect(result.intent.categories.length).toBeGreaterThan(0);
+  });
+});
+
+describe('ToolSelectorState', () => {
+  const mockTools: ToolDefinition[] = [
+    createMockTool('read_file'),
+    createMockTool('write_file'),
+    createMockTool('grep_search'),
+    createMockTool('web_fetch'),
+  ];
+
+  it('should track loaded tools', () => {
+    const state = new ToolSelectorState(mockTools);
+    
+    state.markLoaded([mockTools[0], mockTools[1]]);
+    
+    const unloaded = state.listUnloadedTools();
+    expect(unloaded).toContain('grep_search');
+    expect(unloaded).toContain('web_fetch');
+    expect(unloaded).not.toContain('read_file');
+    expect(unloaded).not.toContain('write_file');
+  });
+
+  it('should return unloaded tools by category', () => {
+    const state = new ToolSelectorState(mockTools);
+    
+    // Mark file tools as loaded
+    state.markLoaded([mockTools[0], mockTools[1]]);
+    
+    const searchTools = state.getUnloadedByCategory(ToolCategory.SEARCH);
+    expect(searchTools.some(t => t.name === 'grep_search')).toBe(true);
+  });
+
+  it('should get unloaded tool by name', () => {
+    const state = new ToolSelectorState(mockTools);
+    
+    const tool = state.getUnloadedByName('web_fetch');
+    expect(tool).toBeDefined();
+    expect(tool?.name).toBe('web_fetch');
+    
+    state.markLoaded([mockTools[3]]);
+    
+    const loadedTool = state.getUnloadedByName('web_fetch');
+    expect(loadedTool).toBeUndefined();
+  });
+
+  it('should list all available tools', () => {
+    const state = new ToolSelectorState(mockTools);
+    
+    const all = state.listAvailableTools();
+    expect(all.length).toBe(mockTools.length);
+    expect(all).toContain('read_file');
+    expect(all).toContain('web_fetch');
+  });
+});
+
+describe('createToolDiscoveryTool', () => {
+  const mockTools: ToolDefinition[] = [
+    createMockTool('read_file'),
+    createMockTool('web_fetch'),
+    createMockTool('grep_search'),
+  ];
+
+  it('should create a valid tool definition', () => {
+    const state = new ToolSelectorState(mockTools);
+    const onRequested = jest.fn();
+    
+    const discoveryTool = createToolDiscoveryTool(state, onRequested);
+    
+    expect(discoveryTool.name).toBe('request_tools');
+    expect(discoveryTool.description).toContain('Request additional tools');
+    expect(discoveryTool.execute).toBeDefined();
+  });
+
+  it('should list available tools', async () => {
+    const state = new ToolSelectorState(mockTools);
+    state.markLoaded([mockTools[0]]); // Mark read_file as loaded
+    const onRequested = jest.fn();
+    
+    const discoveryTool = createToolDiscoveryTool(state, onRequested);
+    const result = await discoveryTool.execute({ list_available: true });
+    
+    const parsed = JSON.parse(result as string);
+    expect(parsed.unloadedTools).toContain('web_fetch');
+    expect(parsed.unloadedTools).toContain('grep_search');
+    expect(parsed.unloadedTools).not.toContain('read_file');
+  });
+
+  it('should load tools by category', async () => {
+    const state = new ToolSelectorState(mockTools);
+    const onRequested = jest.fn();
+    
+    const discoveryTool = createToolDiscoveryTool(state, onRequested);
+    const result = await discoveryTool.execute({ category: 'search' });
+    
+    const parsed = JSON.parse(result as string);
+    expect(parsed.loadedTools).toBeDefined();
+    expect(onRequested).toHaveBeenCalled();
+  });
+
+  it('should load specific tools by name', async () => {
+    const state = new ToolSelectorState(mockTools);
+    const onRequested = jest.fn();
+    
+    const discoveryTool = createToolDiscoveryTool(state, onRequested);
+    const result = await discoveryTool.execute({ tool_names: ['web_fetch'] });
+    
+    const parsed = JSON.parse(result as string);
+    expect(parsed.loadedTools.some((t: { name: string }) => t.name === 'web_fetch')).toBe(true);
+    expect(onRequested).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ name: 'web_fetch' })])
+    );
+  });
+
+  it('should handle no tools to load', async () => {
+    const state = new ToolSelectorState(mockTools);
+    state.markLoaded(mockTools); // All loaded
+    const onRequested = jest.fn();
+    
+    const discoveryTool = createToolDiscoveryTool(state, onRequested);
+    const result = await discoveryTool.execute({ category: 'file_core' });
+    
+    const parsed = JSON.parse(result as string);
+    expect(parsed.message).toContain('No new tools to load');
+    expect(onRequested).not.toHaveBeenCalled();
+  });
+});

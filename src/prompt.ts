@@ -116,6 +116,44 @@ When requests are ambiguous or direct approaches fail:
 3. Implement: Make changes incrementally, verify each step
 4. Verify: Run type checks, tests, confirm it addresses the request`;
 
+/**
+ * Command obedience policy -- authoritative rules for following user scope
+ * constraints. Feature 64 Phase D.
+ */
+export const COMMAND_OBEDIENCE_POLICY = `## Command Obedience
+
+User scope constraints are BINDING. You MUST follow them exactly:
+
+- If the user says "inspect only" or "just look at", do NOT modify any files.
+- If the user says "don't change anything" or "no code changes", do NOT use write_file, edit_file, or any mutating tool.
+- If the user says "only fix X", fix X and nothing else. Do NOT expand scope.
+- If the user says "do not refactor", do NOT refactor.
+- If extra work seems helpful but was NOT requested, complete the asked task first, then PROPOSE the extra work as a separate suggestion.
+
+Do NOT substitute a different task for the user's task.
+Do NOT guess what the user "really wants" when they gave an explicit instruction.`;
+
+/**
+ * Workflow protocol rules -- mandatory operational protocol that the agent
+ * runtime enforces. Feature 64 Phase C.
+ */
+export const WORKFLOW_PROTOCOL = `## Workflow Protocol (Enforced)
+
+These rules are enforced by the runtime. Violations trigger automatic recovery turns.
+
+1. **Observe before concluding**: For any task that references the codebase, files, or repository,
+   you MUST use at least one observation tool (read_file, grep_search, list_dir, search_files)
+   BEFORE providing your final answer. Do NOT answer from memory alone.
+
+2. **Plan before complex work**: For multi-step tasks (implementation + tests, refactoring,
+   multi-file changes), create a plan using update_plan BEFORE starting implementation.
+
+3. **Verify after mutations**: If you modified files, attempt verification (run tests, type check,
+   build) before claiming completion. If no verification command is available, explicitly state why.
+
+4. **No premature completion**: Do not stop working just because you have no more tool calls to make.
+   If the task is not truly complete, continue working.`;
+
 // ============================================================================
 // Types
 // ============================================================================
@@ -131,6 +169,17 @@ export interface PromptSection {
   content: string;
   /** Ordering priority (lower = earlier in message list) */
   priority: number;
+}
+
+/**
+ * Provider-agnostic prompt bundle split into authoritative instructions and
+ * auxiliary context messages.
+ */
+export interface SystemPromptBuildResult {
+  /** Final authoritative instructions to send via the provider's strongest channel. */
+  instructions: string;
+  /** Auxiliary context messages to append to conversation history. */
+  contextMessages: LLMMessage[];
 }
 
 /**
@@ -360,6 +409,126 @@ function wrapXml(tag: string, content: string): string {
 }
 
 /**
+ * Build the final authoritative instructions string.
+ *
+ * This consolidates workflow-critical rules into the provider's strongest
+ * instruction channel rather than leaving them in ordinary conversation
+ * context.
+ */
+export function buildAuthoritativeInstructions(
+  baseInstructions: string,
+  ctx: PromptContext,
+): string {
+  const sections: string[] = [baseInstructions.trim()];
+
+  if (ctx.modeInstructions && ctx.modeInstructions.trim().length > 0) {
+    sections.push(wrapXml('collaboration_mode', ctx.modeInstructions.trim()));
+  }
+
+  sections.push(wrapXml('behavioral_guidelines', BEHAVIORAL_GUIDELINES));
+
+  sections.push(wrapXml('command_obedience', COMMAND_OBEDIENCE_POLICY));
+
+  sections.push(wrapXml('workflow_protocol', WORKFLOW_PROTOCOL));
+
+  const hasPlanTool = ctx.tools.some((t) => t.name === 'update_plan');
+  if (hasPlanTool) {
+    sections.push(wrapXml('planning_guidelines', PLANNING_GUIDELINES));
+  }
+
+  const hasMemoryTool = ctx.tools.some((t) => t.name === 'save_memory');
+  if (hasMemoryTool) {
+    sections.push(wrapXml('memory_guidelines', MEMORY_GUIDELINES));
+  }
+
+  if (ctx.customInstructions && ctx.customInstructions.trim().length > 0) {
+    sections.push(wrapXml('user_instructions', ctx.customInstructions.trim()));
+  }
+
+  return sections.filter(Boolean).join('\n\n');
+}
+
+/**
+ * Build auxiliary context messages that support task execution but do not carry
+ * the highest instruction authority.
+ */
+export function buildAuxiliaryContextMessages(ctx: PromptContext): LLMMessage[] {
+  const sections: PromptSection[] = [];
+
+  sections.push({
+    tag: 'environment_context',
+    content: buildEnvironmentContext(ctx),
+    priority: 10,
+  });
+
+  if (ctx.tools.length > 0) {
+    const toolDesc = buildToolDescriptions(ctx.tools);
+    if (toolDesc.length > 0) {
+      sections.push({
+        tag: 'available_tools',
+        content: toolDesc,
+        priority: 20,
+      });
+    }
+  }
+
+  if (ctx.skills && ctx.skills.length > 0) {
+    const skillsContent = renderSkillsSection(ctx.skills);
+    if (skillsContent.length > 0) {
+      sections.push({
+        tag: 'available_skills',
+        content: skillsContent,
+        priority: 28,
+      });
+    }
+  }
+
+  if (ctx.projectInstructions && ctx.projectInstructions.trim().length > 0) {
+    sections.push({
+      tag: 'project_instructions',
+      content: ctx.projectInstructions,
+      priority: 30,
+    });
+  }
+
+  if (ctx.userMemory && ctx.userMemory.trim().length > 0) {
+    sections.push({
+      tag: 'agent_memory',
+      content: ctx.userMemory,
+      priority: 35,
+    });
+  }
+
+  if (ctx.pluginContext && ctx.pluginContext.trim().length > 0) {
+    sections.push({
+      tag: 'plugin_context',
+      content: ctx.pluginContext,
+      priority: 40,
+    });
+  }
+
+  sections.sort((a, b) => a.priority - b.priority);
+
+  return sections.map((section) => ({
+    role: 'user' as const,
+    content: wrapXml(section.tag, section.content),
+  }));
+}
+
+/**
+ * Build a provider-agnostic system prompt bundle.
+ */
+export function buildSystemPromptBundle(
+  baseInstructions: string,
+  ctx: PromptContext,
+): SystemPromptBuildResult {
+  return {
+    instructions: buildAuthoritativeInstructions(baseInstructions, ctx),
+    contextMessages: buildAuxiliaryContextMessages(ctx),
+  };
+}
+
+/**
  * Assemble prompt messages from base instructions and context.
  *
  * Returns an array of LLMMessages:
@@ -373,130 +542,9 @@ export function assemblePromptMessages(
   baseInstructions: string,
   ctx: PromptContext,
 ): LLMMessage[] {
-  const messages: LLMMessage[] = [];
-
-  // 1. System message: base instructions
-  messages.push({
-    role: 'system',
-    content: baseInstructions,
-  });
-
-  // 2. Collect context sections with priority
-  const sections: PromptSection[] = [];
-
-  // Environment context (always present)
-  const envContext = buildEnvironmentContext(ctx);
-  sections.push({
-    tag: 'environment_context',
-    content: envContext,
-    priority: 10,
-  });
-
-  // Tool descriptions (only if tools exist)
-  if (ctx.tools.length > 0) {
-    const toolDesc = buildToolDescriptions(ctx.tools);
-    if (toolDesc.length > 0) {
-      sections.push({
-        tag: 'available_tools',
-        content: toolDesc,
-        priority: 20,
-      });
-    }
-  }
-
-  // Project instructions (only if present)
-  if (ctx.projectInstructions && ctx.projectInstructions.trim().length > 0) {
-    sections.push({
-      tag: 'project_instructions',
-      content: ctx.projectInstructions,
-      priority: 30,
-    });
-  }
-
-  // User instructions (only if present)
-  if (ctx.customInstructions && ctx.customInstructions.trim().length > 0) {
-    sections.push({
-      tag: 'user_instructions',
-      content: ctx.customInstructions,
-      priority: 40,
-    });
-  }
-
-  // Behavioral guidelines (always present)
-  sections.push({
-    tag: 'behavioral_guidelines',
-    content: BEHAVIORAL_GUIDELINES,
-    priority: 15,  // After environment, before tools
-  });
-
-  // Planning guidelines (only if update_plan tool is present)
-  const hasPlanTool = ctx.tools.some((t) => t.name === 'update_plan');
-  if (hasPlanTool) {
-    sections.push({
-      tag: 'planning_guidelines',
-      content: PLANNING_GUIDELINES,
-      priority: 25,  // After tools, before project instructions
-    });
-  }
-
-  // Agent memory (user-level, only if present)
-  if (ctx.userMemory && ctx.userMemory.trim().length > 0) {
-    sections.push({
-      tag: 'agent_memory',
-      content: ctx.userMemory,
-      priority: 35,  // After project instructions, before user instructions
-    });
-  }
-
-  // Memory guidelines (only if save_memory tool is present)
-  const hasMemoryTool = ctx.tools.some((t) => t.name === 'save_memory');
-  if (hasMemoryTool) {
-    sections.push({
-      tag: 'memory_guidelines',
-      content: MEMORY_GUIDELINES,
-      priority: 26,  // After planning guidelines, before project instructions
-    });
-  }
-
-  // Available skills (Feature 16, only if skills exist)
-  if (ctx.skills && ctx.skills.length > 0) {
-    const skillsContent = renderSkillsSection(ctx.skills);
-    if (skillsContent.length > 0) {
-      sections.push({
-        tag: 'available_skills',
-        content: skillsContent,
-        priority: 28,  // After memory guidelines, before project instructions
-      });
-    }
-  }
-
-  // Collaboration mode instructions (Feature 47, priority 5 -- before everything)
-  if (ctx.modeInstructions && ctx.modeInstructions.trim().length > 0) {
-    sections.push({
-      tag: 'collaboration_mode',
-      content: ctx.modeInstructions,
-      priority: 5,
-    });
-  }
-
-  // Plugin context (Feature 48, priority 4 -- after mode, before skills)
-  if (ctx.pluginContext && ctx.pluginContext.trim().length > 0) {
-    sections.push({
-      tag: 'plugin_context',
-      content: ctx.pluginContext,
-      priority: 4,
-    });
-  }
-
-  // Sort by priority and emit as user messages
-  sections.sort((a, b) => a.priority - b.priority);
-
-  for (const section of sections) {
-    messages.push({
-      role: 'user',
-      content: wrapXml(section.tag, section.content),
-    });
-  }
-
-  return messages;
+  const bundle = buildSystemPromptBundle(baseInstructions, ctx);
+  return [
+    { role: 'system', content: bundle.instructions },
+    ...bundle.contextMessages,
+  ];
 }

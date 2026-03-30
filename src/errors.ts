@@ -259,6 +259,40 @@ export function classifyError(error: unknown): LLMError {
   const rawMsg = enrichedMessage ?? (error instanceof Error ? error.message : String(error));
   const msg = rawMsg.toLowerCase();
 
+  if (error instanceof Error && 'code' in error) {
+    const httpCode = String((error as { code?: unknown }).code ?? '');
+    const httpStatus = typeof (error as unknown as { status?: unknown }).status === 'number'
+      ? (error as unknown as { status: number }).status
+      : undefined;
+
+    if (httpCode === 'TIMEOUT') {
+      return new NetworkError({ message: rawMsg, statusCode: httpStatus, cause: error });
+    }
+    if (httpCode === 'NETWORK_ERROR') {
+      return new NetworkError({ message: rawMsg, statusCode: httpStatus, cause: error });
+    }
+    if (httpCode === 'RATE_LIMIT') {
+      return new RateLimitError({ message: rawMsg, cause: error });
+    }
+    if (httpCode === 'AUTH_ERROR') {
+      return new LLMError(rawMsg, {
+        code: 'AUTH_ERROR',
+        retryable: false,
+        statusCode: httpStatus,
+        cause: error,
+      });
+    }
+    if (httpCode === 'API_ERROR') {
+      return new LLMError(rawMsg, {
+        code: 'API_ERROR',
+        retryable: httpStatus !== undefined ? httpStatus >= 500 : false,
+        statusCode: httpStatus,
+        cause: error,
+      });
+    }
+  }
+
+
   // Context window
   if (
     msg.includes('context window') ||

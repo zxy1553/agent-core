@@ -107,6 +107,9 @@ export class Logger {
   private correlationId?: string;
   private fileStream: fs.WriteStream | null = null;
 
+  /** Buffer for log entries emitted before final configuration. */
+  private _pendingBuffer: LogEntry[] | null = null;
+
   constructor(namespace: string = 'AgentCore', options: LoggerOptions = {}) {
     this.namespace = namespace;
     this.level = options.level ?? (process.env.LOG_LEVEL as LogLevel) ?? 'info';
@@ -117,6 +120,43 @@ export class Logger {
 
     if (this.fileOutput) {
       this._ensureLogDir();
+    }
+  }
+
+  /**
+   * Enable buffered mode: log entries are stored in memory instead of
+   * being written to console/file. Call reconfigure() to flush them
+   * with the final log level settings.
+   */
+  enableBuffer(): void {
+    this._pendingBuffer = [];
+  }
+
+  /**
+   * Re-configure the logger with final settings and flush any buffered entries.
+   * Entries below the new level thresholds are silently dropped.
+   */
+  reconfigure(options: LoggerOptions): void {
+    this.level = options.level ?? this.level;
+    this.consoleLevel = options.consoleLevel ?? this.consoleLevel;
+    if (options.fileOutput !== undefined) this.fileOutput = options.fileOutput;
+    if (options.logDir) {
+      this.logDir = options.logDir;
+      if (this.fileOutput) this._ensureLogDir();
+    }
+    if (options.color !== undefined) this.color = options.color;
+
+    // Flush pending buffer with new settings
+    if (this._pendingBuffer) {
+      const pending = this._pendingBuffer;
+      this._pendingBuffer = null;
+      for (const entry of pending) {
+        const levelPriority = LEVEL_PRIORITY[entry.level];
+        const shouldConsole = levelPriority >= LEVEL_PRIORITY[this.consoleLevel];
+        const shouldFile = this.fileOutput && levelPriority >= LEVEL_PRIORITY[this.level];
+        if (shouldConsole) this._writeConsole(entry);
+        if (shouldFile) this._writeFile(entry);
+      }
     }
   }
 
@@ -176,14 +216,6 @@ export class Logger {
   // -- Private --------------------------------------------------------------
 
   private _log(level: LogLevel, message: string, data?: Record<string, unknown>): void {
-    const levelPriority = LEVEL_PRIORITY[level];
-    const shouldConsole = levelPriority >= LEVEL_PRIORITY[this.consoleLevel];
-    const shouldFile = this.fileOutput && levelPriority >= LEVEL_PRIORITY[this.level];
-
-    if (!shouldConsole && !shouldFile) {
-      return;
-    }
-
     const entry: LogEntry = {
       timestamp: localISOString(),
       level,
@@ -192,6 +224,20 @@ export class Logger {
       ...(this.correlationId ? { correlationId: this.correlationId } : {}),
       ...(data ? { data } : {}),
     };
+
+    // If buffering, store and return
+    if (this._pendingBuffer) {
+      this._pendingBuffer.push(entry);
+      return;
+    }
+
+    const levelPriority = LEVEL_PRIORITY[level];
+    const shouldConsole = levelPriority >= LEVEL_PRIORITY[this.consoleLevel];
+    const shouldFile = this.fileOutput && levelPriority >= LEVEL_PRIORITY[this.level];
+
+    if (!shouldConsole && !shouldFile) {
+      return;
+    }
 
     // Console output (respects consoleLevel)
     if (shouldConsole) {

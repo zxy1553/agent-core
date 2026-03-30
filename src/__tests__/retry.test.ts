@@ -31,6 +31,8 @@ import {
   MaxTurnsExceededError,
   ToolApprovalDeniedError,
 } from '../errors';
+import { HttpError } from '../http/types';
+
 
 // ============================================================================
 // computeBackoff
@@ -364,6 +366,22 @@ describe('retryWithBackoff', () => {
       expect(result).toBe('ok');
       expect(fn).toHaveBeenCalledTimes(2);
     });
+
+    it('should not retry HTTP 400 API errors', async () => {
+      const fn = jest.fn().mockRejectedValue(new HttpError(
+        'HTTP 400: Bad Request',
+        'API_ERROR',
+        400,
+        { error: { type: 'invalid_request_error', message: 'tool_use ids must be unique' } },
+      ));
+
+      await expect(
+        retryWithBackoff(fn, { maxAttempts: 3, initialDelayMs: 10, maxDelayMs: 50 }),
+      ).rejects.toMatchObject({ code: 'API_ERROR', retryable: false, statusCode: 400 });
+
+      expect(fn).toHaveBeenCalledTimes(1);
+    });
+
   });
 
   // ==========================================================================

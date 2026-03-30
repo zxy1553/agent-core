@@ -208,6 +208,26 @@ export const ConfigSchema = z.object({
     /** Export interval in ms. Default: 5000. */
     exportInterval: z.number().int().positive().optional(),
   }).optional(),
+
+  // Dynamic Tool Selection (Feature 64)
+  toolSelector: z.object({
+    /** Enable dynamic tool selection based on intent. Default: false (backward compat). */
+    enabled: z.boolean().optional(),
+    /** Maximum tools to send per API request. Default: 100. */
+    maxToolsPerRequest: z.number().int().min(10).max(128).optional(),
+    /** Tool categories to always include. */
+    alwaysIncludeCategories: z.array(z.string()).optional(),
+    /** Tool categories to exclude. */
+    excludeCategories: z.array(z.string()).optional(),
+    /** Specific tool names to always include. */
+    alwaysIncludeTools: z.array(z.string()).optional(),
+    /** Maximum MCP tools per request. Default: 50. */
+    maxMcpTools: z.number().int().min(0).optional(),
+    /** Maximum plugin tools per request. Default: 30. */
+    maxPluginTools: z.number().int().min(0).optional(),
+    /** Enable meta-tool for LLM to request more tools. Default: true when enabled. */
+    enableMetaTool: z.boolean().optional(),
+  }).optional(),
 }).strict();
 
 export type AgentCoreConfig = z.infer<typeof ConfigSchema>;
@@ -460,6 +480,11 @@ export async function resolveConfig(
 
 /**
  * Get the current config singleton.
+ *
+ * @deprecated Prefer receiving config via bootstrap() result or explicit
+ * parameter passing. This global accessor will be removed in a future version.
+ * Existing usage in plugins and tests is still supported.
+ *
  * @throws Error if resolveConfig() has not been called.
  */
 export function getConfig(): AgentCoreConfig {

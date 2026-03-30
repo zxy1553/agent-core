@@ -132,21 +132,52 @@ describe('assemblePromptMessages', () => {
     const allContent = messages.map((m) => m.content).join('\n');
 
     expect(allContent).toContain('<behavioral_guidelines>');
-    expect(allContent).toContain('Observe-Propose-Confirm');
+    expect(allContent).toContain('Observe → Propose → Confirm');
   });
 
-  it('should place behavioral guidelines after environment_context and before available_tools', () => {
+  it('should place behavioral guidelines inside the authoritative system instruction', () => {
     const tools = [makeMockTool('test_tool', 'A tool')];
     const ctx = makePromptContext({ tools });
     const messages = assemblePromptMessages('base', ctx);
+    const systemMsg = messages.find((m) => m.role === 'system');
+
+    expect(systemMsg).toBeDefined();
+    expect(systemMsg!.content).toContain('<behavioral_guidelines>');
+    expect(systemMsg!.content).toContain('Proactive Problem-Solving');
+  });
+});
+
+// ============================================================================
+// Feature 64: Workflow enforcement / prompt authority (TDD skeleton)
+// ============================================================================
+
+describe('Feature 64: workflow prompt authority', () => {
+  it('should eventually move workflow-critical rules into the authoritative system instruction', () => {
+    const ctx = makePromptContext({
+      tools: [makeMockTool('read_file', 'Read a file')],
+      customInstructions: 'User says be careful.',
+    });
+
+    const messages = assemblePromptMessages('base instructions', ctx);
+    const systemMsg = messages.find((m) => m.role === 'system');
+
+    expect(systemMsg).toBeDefined();
+    // TDD expectation for Feature 64:
+    // workflow-critical content should be promoted into the real authoritative instructions.
+    expect(systemMsg!.content).toContain('Proactive Problem-Solving');
+    expect(systemMsg!.content).toContain('Do what is asked — nothing more, nothing less.');
+  });
+
+  it('should eventually keep environment/tool inventory as auxiliary context instead of the sole workflow carrier', () => {
+    const ctx = makePromptContext({
+      tools: [makeMockTool('read_file', 'Read a file')],
+    });
+
+    const messages = assemblePromptMessages('base instructions', ctx);
     const allContent = messages.map((m) => m.content).join('\n');
 
-    const envIdx = allContent.indexOf('<environment_context>');
-    const behavioralIdx = allContent.indexOf('<behavioral_guidelines>');
-    const toolsIdx = allContent.indexOf('<available_tools>');
-
-    expect(envIdx).toBeLessThan(behavioralIdx);
-    expect(behavioralIdx).toBeLessThan(toolsIdx);
+    expect(allContent).toContain('<environment_context>');
+    expect(allContent).toContain('<available_tools>');
   });
 });
 

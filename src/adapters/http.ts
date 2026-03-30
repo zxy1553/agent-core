@@ -873,11 +873,8 @@ export class HTTPAdapter extends BaseAdapter {
   // -----------------------------------------------------------------------
 
   private _handleGetConfig(res: ServerResponse): void {
-    try {
-      // Lazy import to avoid circular dependencies and handle uninitialized config
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { getConfig } = require('../config');
-      const config = getConfig();
+    const config = this.config;
+    if (config) {
       sendJSON(res, 200, {
         model: config.model,
         provider: config.provider,
@@ -886,13 +883,13 @@ export class HTTPAdapter extends BaseAdapter {
         context: config.context,
         workspace: process.cwd(),
       });
-    } catch {
-      // Config may not be initialized
+    } else {
+      // Config may not be provided via options
       sendJSON(res, 200, {
         model: this.agent.model,
         provider: undefined,
         workspace: process.cwd(),
-        note: 'Config not yet initialized',
+        note: 'Config not available via adapter options',
       });
     }
   }

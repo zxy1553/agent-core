@@ -1,66 +1,39 @@
 /**
  * Interactive Chat Script for agent-core
  *
- * Creates an agent with ALL built-in tools (file + shell) and supports
- * multi-turn conversation.
+ * Thin presentation shell: parses CLI flags and creates the adapter.
+ * All initialization is delegated to bootstrap().
  *
  * Usage:
  *   npm run chat
  */
 import * as readline from 'readline';
 import {
-  ensureClientInitialized,
-  getProviderConfig,
   getAvailableProviders,
   switchProvider,
   switchModel,
   getModelDisplayList,
   getActiveModelDisplay,
+  getProviderConfig,
 } from './client';
-import { resolveConfig } from './config';
-import type { AgentCoreConfig } from './config';
 import { createAgent } from './agent';
 import type { Agent } from './agent';
 import { runAgent } from './runner';
-import { fileTools } from './tools/fileTools';
-import { shellTools } from './tools/shellTools';
-import { searchTools } from './tools/searchTools';
-import { patchTools } from './tools/patchTools';
-import { webFetchTools } from './tools/webFetchTool';
-import { webSearchTools } from './tools/webSearchTool';
-import { viewImageTools } from './tools/viewImageTool';
-import { memoryTools } from './tools/memoryTool';
-import { planTools } from './tools/planTool';
-import { multiEditTools } from './tools/multiEditTool';
+import { allTools } from './tools';
 import type { RunOptions, AgentStreamEvent } from './types';
 import { AgentStreamEventType } from './types';
 import { ConversationSession } from './session';
-import { configureLogger, getLogger } from './logger';
+import { getLogger } from './logger';
 import { getMode, type CollaborationModeId } from './modes';
-
-// Configure logger as early as possible -- console silent, file output active.
-// This MUST run before any module calls getLogger(), so we do it at the top
-// level. Log level can be overridden by config later.
-configureLogger({
-  level: (process.env.LOG_LEVEL as 'debug' | 'info' | 'warn' | 'error') || 'info',
-  consoleLevel: 'silent',
-});
+import {
+  bootstrap,
+  createSession,
+  DEFAULT_INSTRUCTIONS,
+} from './bootstrap';
+import type { AgentCoreConfig } from './config';
 
 // Lazy accessor -- always gets the configured singleton
 function log() { return getLogger(); }
-
-const allTools = [
-  ...fileTools, 
-  ...shellTools, 
-  ...searchTools, 
-  ...patchTools,
-  ...planTools,
-  ...multiEditTools,
-  ...webFetchTools,
-  ...viewImageTools,
-  ...webSearchTools,
-  ...memoryTools,
-];
 
 /**
  * Print the model picker list to console.
@@ -82,10 +55,7 @@ function printModelList(): void {
  * Create a new ConversationSession for the current model.
  */
 function buildSession(): ConversationSession {
-  const config = getProviderConfig();
-  return new ConversationSession({
-    model: config.model,
-  });
+  return createSession();
 }
 
 /**
@@ -95,24 +65,7 @@ function buildAgent(): Agent {
   const config = getProviderConfig();
   return createAgent({
     name: 'AgentCore',
-    instructions: `You are a helpful development assistant with access to local file system tools, shell command execution, search tools, and a structured patch tool.
-
-Available tools:
-- read_file: Read file content with line numbers
-- write_file: Create or overwrite files
-- edit_file: Search and replace text in files
-- delete_file: Delete files or empty directories
-- list_dir: List directory contents
-- file_exists: Check if a file/directory exists
-- execute_command: Run whitelisted shell commands (npm, node, git read-only, ls, cat, etc.)
-- grep_search: Search file contents using regex patterns
-- search_files: Find files by glob pattern
-- apply_patch: Apply structured patches to create/update/delete files
-
-When the user asks you to do something with files or run commands, use these tools.
-Always provide clear feedback about what you did.
-
-Note: The working directory may change during the session. Use relative paths or confirm the current directory if needed.`,
+    instructions: DEFAULT_INSTRUCTIONS,
     model: config.model,
     tools: allTools,
   });
@@ -122,41 +75,16 @@ async function main(): Promise<void> {
   // Current collaboration mode (Feature 47)
   let currentMode: CollaborationModeId = 'code';
 
-  // Load config system (replaces dotenv)
+  // --- Bootstrap: single-source initialization ---
   let appConfig: AgentCoreConfig;
   try {
-    appConfig = await resolveConfig();
-    log().info('Configuration loaded', {
-      provider: appConfig.provider,
-      model: appConfig.model,
-      logLevel: appConfig.logLevel,
-    });
-
-    // Re-configure logger if config specifies a log level
-    if (appConfig.logLevel) {
-      configureLogger({
-        level: appConfig.logLevel,
-        consoleLevel: 'silent',
-      });
-    }
+    const result = await bootstrap();
+    appConfig = result.config;
   } catch (err) {
-    log().error('Failed to load configuration', { error: String(err) });
-    console.error('Configuration error:', err instanceof Error ? err.message : String(err));
+    console.error('Startup error:', err instanceof Error ? err.message : String(err));
     console.log('');
     console.log('Hint: create agent-core.json in your project directory.');
     console.log('See docs/specs/phase3-configuration.md for the schema.');
-    process.exit(1);
-  }
-
-  // Auto-initialize from config (with env var fallback)
-  try {
-    ensureClientInitialized(appConfig);
-  } catch (err) {
-    log().error('Failed to initialize LLM provider', { error: String(err) });
-    console.error(err instanceof Error ? err.message : String(err));
-    console.log('');
-    console.log('Hint: set up provider config in agent-core.json or set API key env vars.');
-    console.log(`  Available providers: ${getAvailableProviders().join(', ')}`);
     process.exit(1);
   }
 

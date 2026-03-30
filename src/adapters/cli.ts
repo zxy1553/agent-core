@@ -1005,9 +1005,8 @@ export class CLIAdapter extends BaseAdapter {
         description: 'Undo last file changes (restore latest checkpoint)',
         handler: async () => {
           try {
-            const { getConfig } = await import('../config');
-            const config = getConfig();
-            if (config.checkpointing?.enabled !== true) {
+            const config = this.config;
+            if (!config || config.checkpointing?.enabled !== true) {
               this._writeln('  Checkpointing is not enabled. Set checkpointing.enabled=true in agent-core.json.');
               return true;
             }
@@ -1039,9 +1038,8 @@ export class CLIAdapter extends BaseAdapter {
         description: 'List available checkpoints',
         handler: async () => {
           try {
-            const { getConfig } = await import('../config');
-            const config = getConfig();
-            if (config.checkpointing?.enabled !== true) {
+            const config = this.config;
+            if (!config || config.checkpointing?.enabled !== true) {
               this._writeln('  Checkpointing is not enabled. Set checkpointing.enabled=true in agent-core.json.');
               return true;
             }

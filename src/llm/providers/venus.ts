@@ -94,6 +94,17 @@ export class VenusProvider implements LLMProvider {
   private readonly httpClient: HttpClient;
   private readonly model: string;
 
+  private createFallbackToolCallId(
+    toolName: string,
+    index: number,
+    responseId?: string,
+  ): string {
+    const safeToolName = (toolName || 'tool').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const safeResponseId = (responseId || 'chat').replace(/[^a-zA-Z0-9_-]/g, '_');
+    return `call_${safeResponseId}_${safeToolName}_${index}`;
+  }
+
+
   constructor(config: LLMProviderConfig) {
     const transport = new NodeFetchTransport();
     this.httpClient = new HttpClient(transport, {
@@ -161,11 +172,11 @@ export class VenusProvider implements LLMProvider {
     }
 
     // Emit completed tool calls that may not have had an explicit "done"
-    for (const [_index, acc] of toolCallAccumulator) {
+    for (const [index, acc] of toolCallAccumulator) {
       yield {
         type: 'tool_call_done',
         toolCall: {
-          id: acc.id,
+          id: acc.id || this.createFallbackToolCallId(acc.name, index, responseId),
           type: 'function',
           function: {
             name: acc.name,
@@ -174,6 +185,7 @@ export class VenusProvider implements LLMProvider {
         },
       };
     }
+
     toolCallAccumulator.clear();
 
     // Always emit a final 'done' event
@@ -462,11 +474,11 @@ export class VenusProvider implements LLMProvider {
 
       // If finish reason is tool_calls, flush accumulated tool calls
       if (finishReason === 'tool_calls') {
-        for (const [_index, acc] of toolCallAccumulator) {
+        for (const [index, acc] of toolCallAccumulator) {
           events.push({
             type: 'tool_call_done',
             toolCall: {
-              id: acc.id,
+              id: acc.id || this.createFallbackToolCallId(acc.name, index, responseId),
               type: 'function',
               function: {
                 name: acc.name,
@@ -477,6 +489,7 @@ export class VenusProvider implements LLMProvider {
         }
         toolCallAccumulator.clear();
       }
+
 
       events.push({
         type: 'done',

@@ -61,7 +61,13 @@ import {
 import { truncateOutput, type TruncationOptions } from './tools/truncation';
 import { getLogger } from './logger';
 import { buildSystemPromptBundle, createPromptContext, discoverProjectInstructions } from './prompt';
-import { classifyWorkflow, updateWorkflowStateFromTool } from './workflow';
+import {
+  classifyWorkflow,
+  updateWorkflowStateFromTool,
+  validateWorkflowCompletion,
+  validateCommandObedience,
+  buildRecoveryMessage,
+} from './workflow';
 import { discoverSkills } from './skills';
 import { getConfig, type AgentCoreConfig } from './config';
 import { evaluatePermission, type PermissionRule } from './permissions';
@@ -197,21 +203,91 @@ function parseToolArgs(argsStr: string): Record<string, unknown> {
   }
 }
 
+function createFallbackToolCallId(
+  toolName: string,
+  index: number,
+  responseId?: string,
+): string {
+  const safeToolName = (toolName || 'tool').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const safeResponseId = (responseId || 'stream').replace(/[^a-zA-Z0-9_-]/g, '_');
+  return `call_${safeResponseId}_${safeToolName}_${index}`;
+}
+
+function ensureUniqueToolCallId(
+  preferredId: string,
+  fallbackBaseId: string,
+  usedIds: Set<string>,
+): string {
+  let candidate = preferredId.trim();
+
+  if (!candidate || usedIds.has(candidate)) {
+    candidate = fallbackBaseId;
+  }
+
+  let suffix = 1;
+  while (usedIds.has(candidate)) {
+    candidate = `${fallbackBaseId}_${suffix}`;
+    suffix += 1;
+  }
+
+  usedIds.add(candidate);
+  return candidate;
+}
+
+function ensureToolCallId(
+  toolCall: LLMToolCall,
+  index: number,
+  usedIds: Set<string>,
+  responseId?: string,
+): LLMToolCall {
+  const rawId = toolCall.id?.trim() ?? '';
+  const fallbackId = createFallbackToolCallId(
+    toolCall.function.name,
+    index,
+    responseId,
+  );
+
+  if (!rawId) {
+    log().warn('Tool call missing id; generated fallback id', {
+      toolName: toolCall.function.name,
+      fallbackId,
+      responseId,
+    });
+  } else if (usedIds.has(rawId)) {
+    log().warn('Tool call id duplicated within turn; generated unique fallback id', {
+      toolName: toolCall.function.name,
+      duplicatedId: rawId,
+      fallbackId,
+      responseId,
+    });
+  }
+
+  const normalizedId = ensureUniqueToolCallId(rawId, fallbackId, usedIds);
+
+  if (normalizedId === rawId) {
+    return toolCall;
+  }
+
+  return {
+    ...toolCall,
+    id: normalizedId,
+  };
+}
+
+
+
 /**
  * Determine whether a tool needs user approval.
  * Checks config-level approval policy first, then per-tool setting.
  * This is the fallback when no permission rule matches.
  */
-function needsApprovalFallback(tool: ToolDefinition): boolean {
-  // Check config-level global approval policy
-  try {
-    const config = getConfig();
-    if (config.tools?.approval === 'always') return true;
-    if (config.tools?.approval === 'never') return false;
-    // 'auto' or undefined: fall through to per-tool setting
-  } catch {
-    // Config not loaded yet -- fall through to per-tool setting
-  }
+function needsApprovalFallback(
+  tool: ToolDefinition,
+  toolsConfig?: { approval?: string },
+): boolean {
+  if (toolsConfig?.approval === 'always') return true;
+  if (toolsConfig?.approval === 'never') return false;
+  // 'auto' or undefined: fall through to per-tool setting
 
   return tool.requiresApproval === 'always' ||
     tool.requiresApproval === 'auto';
@@ -223,20 +299,14 @@ function needsApprovalFallback(tool: ToolDefinition): boolean {
  * Mode permission overrides are prepended to user-defined rules,
  * leveraging first-match-wins semantics to enforce mode constraints.
  */
-function getPermissionRules(modeId?: string): PermissionRule[] | undefined {
-  try {
-    const config = getConfig();
-    const userRules = config.tools?.rules;
-    if (modeId) {
-      return getModePermissionRules(modeId, userRules);
-    }
-    return userRules;
-  } catch {
-    if (modeId) {
-      return getModePermissionRules(modeId);
-    }
-    return undefined;
+function getPermissionRules(
+  modeId?: string,
+  userRules?: PermissionRule[],
+): PermissionRule[] | undefined {
+  if (modeId) {
+    return getModePermissionRules(modeId, userRules);
   }
+  return userRules;
 }
 
 /**
@@ -250,6 +320,7 @@ async function executeToolCall(
   turnCtx: TurnContext,
   truncationOptions?: TruncationOptions,
   modeId?: string,
+  appConfig?: AgentCoreConfig,
 ): Promise<ToolCallRecord> {
   const tool = tools.find((t) => t.name === call.function.name);
   const timestamp = Date.now();
@@ -267,7 +338,7 @@ async function executeToolCall(
   const args = parseToolArgs(call.function.arguments);
 
   // --- Permission rule evaluation (Feature 13 + 47) ---
-  const rules = getPermissionRules(modeId);
+  const rules = getPermissionRules(modeId, appConfig?.tools?.rules);
   const permissionDecision = evaluatePermission(tool.name, args, rules);
 
   if (permissionDecision === 'deny') {
@@ -284,7 +355,7 @@ async function executeToolCall(
   if (permissionDecision === 'allow') {
     // Skip approval -- rule explicitly allows this call.
     log().debug(`Tool call auto-allowed by policy: ${tool.name}`);
-  } else if (permissionDecision === 'ask' || needsApprovalFallback(tool)) {
+  } else if (permissionDecision === 'ask' || needsApprovalFallback(tool, appConfig?.tools)) {
     // Either a rule says 'ask', or no rule matched and the fallback says approval needed.
     if (hooks?.onToolApproval) {
       const approvalReq: ToolApprovalRequest = {
@@ -350,8 +421,7 @@ async function executeToolCall(
   // Run formatter BEFORE lint check so lint sees properly formatted code
   if (isFileFormattingTool(tool.name) && !structured.error) {
     try {
-      const config = getConfig();
-      const formatterConfig = config.formatter;
+      const formatterConfig = appConfig?.formatter;
       // Default to enabled if not explicitly disabled
       const formatterEnabled = formatterConfig?.enabled !== false;
       if (formatterEnabled) {
@@ -392,8 +462,7 @@ async function executeToolCall(
   // --- Lint-after-edit (Feature 30) ---
   if (isFileEditingTool(tool.name) && !structured.error) {
     try {
-      const config = getConfig();
-      const lintConfig = config.lint;
+      const lintConfig = appConfig?.lint;
       if (lintConfig?.enabled) {
         log().info('Running lint after edit', {
           tool: tool.name,
@@ -437,7 +506,7 @@ async function executeToolCall(
 
   // Determine approval status for the record
   const wasApprovalRequired = permissionDecision === 'ask' ||
-    (permissionDecision === null && needsApprovalFallback(tool));
+    (permissionDecision === null && needsApprovalFallback(tool, appConfig?.tools));
 
   return {
     toolName: tool.name,
@@ -484,8 +553,10 @@ async function executeStreamTurn(
   >();
 
   let eventCount = 0;
+  const usedToolCallIds = new Set<string>();
 
   for await (const event of provider.stream(request)) {
+
     eventCount++;
     log().debug(`Stream event #${eventCount}: type=${event.type}`, {
       hasContentDelta: !!event.contentDelta,
@@ -542,18 +613,26 @@ async function executeStreamTurn(
 
       case 'tool_call_done':
         if (event.toolCall) {
-          turnToolCalls.push(event.toolCall);
+          const normalizedToolCall = ensureToolCallId(
+            event.toolCall,
+            turnToolCalls.length,
+            usedToolCallIds,
+            responseId,
+          );
+
+          turnToolCalls.push(normalizedToolCall);
           emitEvent({
             type: AgentStreamEventType.tool_call,
-            message: `Calling tool: ${event.toolCall.function.name}`,
+            message: `Calling tool: ${normalizedToolCall.function.name}`,
             data: {
-              toolName: event.toolCall.function.name,
-              args: event.toolCall.function.arguments,
-              callId: event.toolCall.id,
+              toolName: normalizedToolCall.function.name,
+              args: normalizedToolCall.function.arguments,
+              callId: normalizedToolCall.id,
             },
           });
         }
         break;
+
 
       case 'done':
         if (event.responseId) responseId = event.responseId;
@@ -562,19 +641,23 @@ async function executeStreamTurn(
         }
         // Assemble partial tool calls if no tool_call_done events
         if (turnToolCalls.length === 0 && partialToolCalls.size > 0) {
+          let partialIndex = 0;
           for (const [, partial] of partialToolCalls) {
             if (partial.name) {
-              turnToolCalls.push({
-                id: partial.id || `call_${Date.now()}`,
+              turnToolCalls.push(ensureToolCallId({
+                id: partial.id,
                 type: 'function',
                 function: {
                   name: partial.name,
                   arguments: partial.arguments,
                 },
-              });
+              }, partialIndex, usedToolCallIds, responseId));
+
+              partialIndex += 1;
             }
           }
         }
+
         break;
 
       case 'error':
@@ -1330,10 +1413,15 @@ export async function runAgent(
           // Non-streaming path
           const response: LLMResponse = await provider.complete(request);
           turnContent = response.content;
-          turnToolCalls = response.toolCalls;
           turnResponseId = response.id || '';
+          const usedToolCallIds = new Set<string>();
+          turnToolCalls = response.toolCalls.map((call, index) =>
+            ensureToolCallId(call, index, usedToolCallIds, turnResponseId)
+          );
+
           turnUsage = response.usage;
           fullText += turnContent;
+
         }
 
         // End LLM span on success
@@ -1460,6 +1548,37 @@ export async function runAgent(
 
       // --- Handle tool calls ---
       if (turnToolCalls.length > 0) {
+        // --- Deduplicate tool calls by content (name + arguments) ---
+        // LLMs occasionally return identical tool calls (same name and args)
+        // within a single turn. Executing duplicates wastes tokens and time.
+        if (turnToolCalls.length > 1) {
+          const seen = new Set<string>();
+          const deduped: LLMToolCall[] = [];
+          for (const call of turnToolCalls) {
+            const key = `${call.function.name}::${call.function.arguments}`;
+            if (seen.has(key)) {
+              log().warn('Duplicate tool call removed (same name + arguments)', {
+                toolName: call.function.name,
+                droppedId: call.id,
+              });
+              // Still add a tool result message so the LLM doesn't stall
+              // waiting for a response to the dropped call ID.
+              session.addMessage({
+                role: 'tool',
+                content: '[Duplicate call — merged with identical request]',
+                toolCallId: call.id,
+              });
+            } else {
+              seen.add(key);
+              deduped.push(call);
+            }
+          }
+          if (deduped.length < turnToolCalls.length) {
+            log().info(`Deduplicated tool calls: ${turnToolCalls.length} → ${deduped.length}`);
+            turnToolCalls = deduped;
+          }
+        }
+
         const toolNames = turnToolCalls.map((tc) => tc.function.name);
         log().info(`${turnToolCalls.length} tool call(s) requested: [${toolNames.join(', ')}]`);
 
@@ -1534,7 +1653,7 @@ export async function runAgent(
               log().info(`  Tool: ${call.function.name}`, {
                 args: call.function.arguments,
               });
-              return executeToolCall(effectiveTools, call, hooks, turnCtx, truncation, activeMode.id);
+              return executeToolCall(effectiveTools, call, hooks, turnCtx, truncation, activeMode.id, appConfig);
             }),
           );
 
@@ -1546,7 +1665,6 @@ export async function runAgent(
             const record = records[i];
             const call = turnToolCalls[i];
             toolCallRecords.push(record);
-            workflowState = updateWorkflowStateFromTool(workflowState, record.toolName);
             workflowState = updateWorkflowStateFromTool(workflowState, record.toolName);
 
             // Dead-letter tracking (Feature 32) -- now uses structured error (Feature 35)
@@ -1621,9 +1739,11 @@ export async function runAgent(
               turnCtx,
               truncation,
               activeMode.id,
+              appConfig,
             );
 
             toolCallRecords.push(record);
+            workflowState = updateWorkflowStateFromTool(workflowState, record.toolName);
 
             // Dead-letter tracking (Feature 32) -- now uses structured error (Feature 35)
             let toolContent = record.result;
@@ -1714,8 +1834,86 @@ export async function runAgent(
         continue;
       }
 
-      // --- No tool calls -- done ---
+      // --- No tool calls -- candidate completion ---
+      // Phase C (Feature 64): validate workflow obligations before accepting completion.
+      // Phase D (Feature 64): validate command obedience (inspect-only, no-changes).
+
+      // Check command obedience first (Phase D) -- violations here are hard failures
+      const obedienceViolation = validateCommandObedience(workflow.intent, workflowState);
+      if (obedienceViolation) {
+        log().warn('Command obedience violation detected', {
+          type: obedienceViolation.type,
+          message: obedienceViolation.message,
+          hasMutatedFiles: workflowState.hasMutatedFiles,
+          intent: workflow.intent,
+        });
+        emitEvent({
+          type: AgentStreamEventType.status,
+          message: `Workflow violation: ${obedienceViolation.type}`,
+          data: { violation: obedienceViolation },
+        });
+      }
+
+      // Check workflow completion obligations (Phase C)
+      const workflowViolation = validateWorkflowCompletion(workflowState);
+      const violation = obedienceViolation || workflowViolation;
+
+      if (violation && !workflowState.recoveryTurnUsed) {
+        // Inject recovery turn and continue
+        workflowState.recoveryTurnUsed = true;
+        const recoveryMsg = buildRecoveryMessage(violation);
+
+        log().info('Workflow violation detected, injecting recovery turn', {
+          violationType: violation.type,
+          turn: turn + 1,
+          workflowLevel: workflow.level,
+        });
+
+        emitEvent({
+          type: AgentStreamEventType.status,
+          message: `Recovery turn: ${violation.type}`,
+          data: {
+            violationType: violation.type,
+            violationMessage: violation.message,
+            recoveryMessage: recoveryMsg,
+          },
+        });
+
+        // Add recovery message as user message so the LLM sees it
+        session.addMessage({
+          role: 'user',
+          content: recoveryMsg,
+        });
+
+        // Continue the loop -- LLM will get another turn
+        continue;
+      }
+
+      // If violation persists after recovery turn, mark as failure
+      if (violation && workflowState.recoveryTurnUsed) {
+        log().warn('Workflow violation persists after recovery turn', {
+          violationType: violation.type,
+          workflowLevel: workflow.level,
+        });
+
+        const result: AgentRunResult = {
+          success: false,
+          output: fullText || `Task incomplete: ${violation.message}`,
+          toolCalls: toolCallRecords,
+          lastResponseId: turnResponseId || undefined,
+          error: new Error(`Workflow violation: ${violation.type} -- ${violation.message}`),
+          sessionId: session.id,
+        };
+        await hooks?.onRunComplete?.(result);
+        return result;
+      }
+
+      // All obligations met -- accept completion
       log().info(`Completed. Tool calls: ${toolCallRecords.length}, finishReason: stop`);
+      log().debug('Workflow state at completion', {
+        level: workflow.level,
+        state: workflowState,
+      });
 
       if (stream) {
         emitEvent({
@@ -1824,21 +2022,33 @@ export async function runAgent(
 
     // If we have partial results (especially in streaming), return them
     if (fullText.length > 0 || toolCallRecords.length > 0) {
+      log().warn('Run failed after partial results', {
+        toolCallCount: toolCallRecords.length,
+        outputLength: fullText.length,
+        errorCode: classified.code,
+        errorMessage: classified.message,
+      });
       if (stream) {
         emitEvent({
           type: AgentStreamEventType.done,
           message: 'Stream completed with partial results',
         });
       }
+      const partialOutput = fullText || (
+        `Agent completed ${toolCallRecords.length} tool call(s), ` +
+        `but failed before generating a final response: ${classified.message} ` +
+        `(code: ${classified.code}).`
+      );
       const result: AgentRunResult = {
         success: true,
-        output: fullText || `Agent completed with ${toolCallRecords.length} tool call(s).`,
+        output: partialOutput,
         toolCalls: toolCallRecords,
         sessionId: session.id,
       };
       await hooks?.onRunComplete?.(result);
       return result;
     }
+
 
     if (stream) {
       emitEvent({ type: AgentStreamEventType.error, message: classified.message });

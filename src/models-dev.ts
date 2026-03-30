@@ -4,14 +4,17 @@
  * Fetches model metadata (context window, output limits, capabilities) from
  * the community-maintained models.dev API (https://models.dev/api.json).
  *
- * Architecture (following OpenCode's approach):
- *   1. On first access, load from local cache file (~/.agent-core/cache/models.json)
- *   2. If cache miss, fall back to built-in snapshot (BUILTIN_MODEL_REGISTRY in client.ts)
- *   3. Background refresh from models.dev API (non-blocking, hourly)
+ * Architecture (optimized for fast startup):
+ *   1. **Primary: Built-in snapshot** (src/models-snapshot.json) -- generated at build time
+ *   2. Fallback: Local cache file (~/.agent-core/cache/models.json)
+ *   3. Background refresh from models.dev API (non-blocking, hourly, optional)
  *   4. User config (agent-core.json providers.*.models) always takes priority
  *
- * This module is intentionally lazy -- it never blocks startup. If the network
- * is unavailable, the system gracefully degrades to built-in + config data.
+ * The built-in snapshot eliminates startup latency -- no network request needed.
+ * Background refresh updates the cache for future runs but never blocks startup.
+ *
+ * To regenerate the snapshot:
+ *   npx ts-node scripts/generate-models-snapshot.ts
  *
  * Reference: opencode/packages/opencode/src/provider/models.ts
  */
@@ -21,6 +24,26 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { getLogger } from './logger';
+
+// Built-in snapshot (generated at build time)
+// Falls back to empty object if not yet generated
+let builtinSnapshot: ModelsDevData | null = null;
+let builtinSnapshotGeneratedAt: number | null = null;
+try {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const snapshot = require('./models-snapshot.json');
+  builtinSnapshot = snapshot.data ?? snapshot;
+  const generatedAt = snapshot?._meta?.generatedAt;
+  if (typeof generatedAt === 'string') {
+    const parsed = Date.parse(generatedAt);
+    if (Number.isFinite(parsed)) {
+      builtinSnapshotGeneratedAt = parsed;
+    }
+  }
+} catch {
+  // Snapshot not generated yet -- will use cache or fetch
+}
+
 
 function log() { return getLogger().child('ModelsDev'); }
 
@@ -155,6 +178,30 @@ function writeCacheFile(data: string): void {
   }
 }
 
+function getCacheFileTimestamp(): number | null {
+  try {
+    if (!fs.existsSync(CACHE_FILE)) return null;
+    return fs.statSync(CACHE_FILE).mtimeMs;
+  } catch (err) {
+    log().debug('Failed to stat models cache file', { error: String(err) });
+    return null;
+  }
+}
+
+function getNewestKnownDataTimestamp(): number | null {
+  const candidates = [builtinSnapshotGeneratedAt, getCacheFileTimestamp()]
+    .filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
+  if (candidates.length === 0) return null;
+  return Math.max(...candidates);
+}
+
+function shouldRefreshImmediately(now = Date.now()): boolean {
+  const newestKnownTimestamp = getNewestKnownDataTimestamp();
+  if (!newestKnownTimestamp) return true;
+  return now - newestKnownTimestamp >= REFRESH_INTERVAL_MS;
+}
+
+
 // ============================================================================
 // Network fetch
 // ============================================================================
@@ -200,15 +247,26 @@ async function fetchModelsDevApi(): Promise<string | null> {
 
 /**
  * Load models.dev data. Resolution order:
- *   1. Local cache file (~/.agent-core/cache/models.json)
- *   2. null (caller falls back to built-in registry)
+ *   1. Built-in snapshot (src/models-snapshot.json) -- fastest, no I/O
+ *   2. Local cache file (~/.agent-core/cache/models.json)
+ *   3. null (caller falls back to built-in registry)
  *
- * This function is synchronous and fast -- it only reads from disk.
- * Network fetch happens asynchronously via refresh().
+ * This function is synchronous and fast -- it prefers the bundled snapshot.
+ * Network fetch happens asynchronously via refresh() and never blocks.
  */
 function loadData(): ModelsDevData | null {
   if (cachedData) return cachedData;
 
+  // 1. Try built-in snapshot first (fastest -- no disk I/O)
+  if (builtinSnapshot && Object.keys(builtinSnapshot).length > 0) {
+    cachedData = builtinSnapshot;
+    log().debug('Models data loaded from built-in snapshot', {
+      providerCount: Object.keys(builtinSnapshot).length,
+    });
+    return cachedData;
+  }
+
+  // 2. Fall back to disk cache
   const fromCache = readCacheFile();
   if (fromCache) {
     cachedData = fromCache;
@@ -374,10 +432,18 @@ export function initModelsDev(): void {
 
   // Start background refresh if not already running
   if (!refreshTimer && !DISABLE_FETCH) {
-    // Immediate async refresh (fire-and-forget)
-    refreshModelsDev().catch(() => {
-      // Errors already logged inside refreshModelsDev
-    });
+    const shouldRefreshNow = shouldRefreshImmediately();
+
+    if (shouldRefreshNow) {
+      // Immediate async refresh only when local data is stale or absent.
+      refreshModelsDev().catch(() => {
+        // Errors already logged inside refreshModelsDev
+      });
+    } else {
+      log().debug('Skipping immediate models.dev refresh; local data is still fresh', {
+        intervalMs: REFRESH_INTERVAL_MS,
+      });
+    }
 
     // Periodic refresh
     refreshTimer = setInterval(() => {
@@ -392,9 +458,11 @@ export function initModelsDev(): void {
     log().debug('Models.dev background refresh initialized', {
       intervalMs: REFRESH_INTERVAL_MS,
       disabled: DISABLE_FETCH,
+      immediateRefresh: shouldRefreshNow,
     });
   }
 }
+
 
 /**
  * Stop the background refresh timer.

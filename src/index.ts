@@ -390,3 +390,14 @@ export type {
   ApplyAgentConfigOptions,
   AppliedAgentConfig,
 } from './agents';
+
+// Bootstrap (unified initialization -- Feature #65)
+export {
+  bootstrap,
+  createSession,
+  resumeSession,
+  resumeLastSession,
+  DEFAULT_AGENT_NAME,
+  DEFAULT_INSTRUCTIONS,
+} from './bootstrap';
+export type { BootstrapResult, BootstrapOptions } from './bootstrap';

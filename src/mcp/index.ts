@@ -1,7 +1,7 @@
 /**
  * MCP Module -- barrel export
  *
- * Re-exports all public types and the McpConnectionManager class.
+ * Re-exports all public types, McpConnectionManager, and McpProjectManager.
  */
 
 // Types
@@ -29,3 +29,14 @@ export type {
 
 // Client
 export { McpConnectionManager } from './client';
+
+// Project Manager (Feature 63: Per-Project Persistent Connection Mode)
+export {
+  McpProjectManager,
+  getMcpProjectManager,
+  shutdownAllMcpManagers,
+  clearProjectCache,
+  getProjectCacheSize,
+  computeConfigFingerprint,
+} from './projectManager';
+export type { McpProjectManagerOptions } from './projectManager';

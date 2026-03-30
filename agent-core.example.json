@@ -72,5 +72,15 @@
       "args": ["-y", "some-mcp-server"],
       "disabled": true
     }
+  },
+  "toolSelector": {
+    "enabled": true,
+    "maxToolsPerRequest": 100,
+    "alwaysIncludeCategories": ["file_core", "file_edit", "search"],
+    "excludeCategories": [],
+    "alwaysIncludeTools": ["execute_command"],
+    "maxMcpTools": 50,
+    "maxPluginTools": 30,
+    "enableMetaTool": true
   }
 }

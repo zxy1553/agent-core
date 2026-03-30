@@ -2,6 +2,7 @@ import type { Agent } from '../agent';
 import type { AgentRunResult, RunOptions } from '../types';
 import type { LLMContentPart } from '../llm/types';
 import type { CoreEvent } from '../events';
+import type { AgentCoreConfig } from '../config';
 import { runAgent } from '../runner';
 
 /**
@@ -46,11 +47,13 @@ export abstract class BaseAdapter implements AgentAdapter {
   abstract readonly type: string;
 
   protected agent: Agent;
+  protected config?: AgentCoreConfig;
   protected running: boolean = false;
   protected options: AdapterOptions;
 
   constructor(agent: Agent, options: AdapterOptions = {}) {
     this.agent = agent;
+    this.config = options.config;
     this.options = options;
   }
 
@@ -88,6 +91,12 @@ export abstract class BaseAdapter implements AgentAdapter {
  * Adapter configuration options
  */
 export interface AdapterOptions {
+  /**
+   * Application config from bootstrap(). Used by adapters to access
+   * config without calling getConfig() singleton.
+   */
+  config?: AgentCoreConfig;
+
   /**
    * Enable logging
    */

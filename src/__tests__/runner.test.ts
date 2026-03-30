@@ -194,6 +194,24 @@ model: 'gpt-5.4-pro',
       expect(result.error).toBeDefined();
     });
 
+    it('should send consolidated authoritative instructions to the provider', async () => {
+      const provider = createMockProvider();
+
+      cleanupClient();
+      registerProvider('mock-instructions-bundle', () => provider);
+      initializeClient(
+        { apiKey: 'test-key', baseURL: 'https://test.example.com' },
+        'mock-instructions-bundle',
+      );
+
+      await runAgent(mockAgent, 'Hello');
+
+      const firstRequest = (provider.complete as jest.Mock).mock.calls[0][0] as LLMRequest;
+      expect(firstRequest.instructions).toContain('Test instructions');
+      expect(firstRequest.instructions).toContain('Proactive Problem-Solving');
+      expect(firstRequest.instructions).toContain('Do what is asked — nothing more, nothing less.');
+    });
+
     it('should handle aborted signal', async () => {
       const controller = new AbortController();
       controller.abort();
@@ -204,6 +222,71 @@ model: 'gpt-5.4-pro',
 
       expect(result.success).toBe(false);
       expect(result.error).toBeDefined();
+    });
+
+    it('should eventually reject premature completion for repository-grounded inspect tasks without observation', async () => {
+      const provider = createMockProvider({
+        completeResult: {
+          content: 'I inspected the implementation. It is fine.',
+          toolCalls: [],
+          finishReason: 'stop',
+          message: { role: 'assistant', content: 'I inspected the implementation. It is fine.' },
+        },
+      });
+
+      cleanupClient();
+      registerProvider('mock-feature64-observe', () => provider);
+      initializeClient(
+        { apiKey: 'test-key', baseURL: 'https://test.example.com' },
+        'mock-feature64-observe',
+      );
+
+      const result = await runAgent(mockAgent, 'Look at how prompt.ts is implemented and tell me why it is passive.');
+
+      // TDD expectation for Feature 64:
+      // this should not be accepted as immediate success without any read/search action.
+      expect(result.success).toBe(false);
+    });
+
+    it('should eventually require a plan for structured multi-step tasks when update_plan is available', async () => {
+      const agentWithPlan: Agent = Object.freeze({
+        name: 'PlanAgent',
+        instructions: 'Use plans for structured work',
+        model: 'gpt-5.4-pro',
+        tools: [
+          {
+            name: 'update_plan',
+            description: 'Update a plan',
+            parameters: { type: 'object', properties: { plan: { type: 'array' } }, required: ['plan'] },
+            execute: jest.fn().mockReturnValue('Plan updated successfully.'),
+          },
+        ],
+      });
+
+      const provider = createMockProvider({
+        completeResult: {
+          content: 'Done. I changed the implementation, added tests, and verified everything.',
+          toolCalls: [],
+          finishReason: 'stop',
+          message: { role: 'assistant', content: 'Done. I changed the implementation, added tests, and verified everything.' },
+        },
+      });
+
+      cleanupClient();
+      registerProvider('mock-feature64-plan', () => provider);
+      initializeClient(
+        { apiKey: 'test-key', baseURL: 'https://test.example.com' },
+        'mock-feature64-plan',
+      );
+
+      const result = await runAgent(
+        agentWithPlan,
+        'Implement the improvement, add tests, and explain the workflow changes.',
+      );
+
+      // TDD expectation for Feature 64:
+      // structured tasks should not complete successfully before planning.
+      expect(result.success).toBe(false);
     });
   });
 
@@ -245,7 +328,253 @@ model: 'gpt-5.4-pro',
       expect(result.success).toBe(false);
     });
 
+    it('should include the final error when streaming fails after tool calls', async () => {
+      const testTool = {
+        name: 'test_tool',
+        description: 'A test tool',
+        parameters: {
+          type: 'object',
+          properties: { input: { type: 'string' } },
+          required: ['input'],
+        },
+        execute: jest.fn().mockResolvedValue('tool result'),
+      };
+
+      const agentWithTool: Agent = Object.freeze({
+        name: 'PartialFailureAgent',
+        instructions: 'Use the tool when needed',
+        model: 'gpt-5.4-pro',
+        tools: [testTool],
+      });
+
+      let streamCallCount = 0;
+      const partialFailureProvider: LLMProvider = {
+        name: 'mock-partial-failure',
+        complete: jest.fn(),
+        stream: jest.fn().mockImplementation(async function* () {
+          streamCallCount++;
+          if (streamCallCount === 1) {
+            yield {
+              type: 'tool_call_done' as const,
+              toolCall: {
+                id: 'call_1',
+                type: 'function' as const,
+                function: { name: 'test_tool', arguments: '{"input":"hello"}' },
+              },
+            };
+            yield {
+              type: 'done' as const,
+              responseId: 'resp_turn1',
+              usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+            };
+            return;
+          }
+
+          throw new Error('HTTP 400: Bad Request -- invalid tool result payload');
+        }),
+      };
+
+      cleanupClient();
+      registerProvider('mock-partial-failure', () => partialFailureProvider);
+      initializeClient(
+        { apiKey: 'test-key', baseURL: 'https://test.example.com' },
+        'mock-partial-failure',
+      );
+
+      const events: any[] = [];
+      const result = await runAgentStream(agentWithTool, 'Hello', {
+        onEvent: (event: any) => events.push(event),
+      });
+
+      expect(result.success).toBe(true);
+      expect(result.error).toBeUndefined();
+      expect(result.toolCalls).toHaveLength(1);
+      expect(result.toolCalls[0].toolName).toBe('test_tool');
+      expect(result.output).toContain('Agent completed 1 tool call(s), but failed before generating a final response');
+      expect(result.output).toContain('HTTP 400: Bad Request -- invalid tool result payload');
+      expect(result.output).toContain('(code: UNKNOWN)');
+      expect(events.some((e: any) => e.type === AgentStreamEventType.done)).toBe(true);
+      expect(testTool.execute).toHaveBeenCalledWith({ input: 'hello' });
+    });
+
+    it('should synthesize missing tool call ids before the follow-up turn', async () => {
+      const testTool = {
+        name: 'test_tool',
+        description: 'A test tool',
+        parameters: {
+          type: 'object',
+          properties: { input: { type: 'string' } },
+          required: ['input'],
+        },
+        execute: jest.fn().mockResolvedValue('tool result'),
+      };
+
+      const agentWithTool: Agent = Object.freeze({
+        name: 'MissingIdAgent',
+        instructions: 'Use the tool when needed',
+        model: 'gpt-5.4-pro',
+        tools: [testTool],
+      });
+
+      const seenRequests: LLMRequest[] = [];
+      let streamCallCount = 0;
+      const missingIdProvider: LLMProvider = {
+        name: 'mock-missing-id',
+        complete: jest.fn(),
+        stream: jest.fn().mockImplementation(async function* (request: LLMRequest) {
+          seenRequests.push(request);
+          streamCallCount++;
+          if (streamCallCount === 1) {
+            yield {
+              type: 'tool_call_done' as const,
+              toolCall: {
+                id: '',
+                type: 'function' as const,
+                function: { name: 'test_tool', arguments: '{"input":"hello"}' },
+              },
+            };
+            yield {
+              type: 'done' as const,
+              responseId: 'resp_missing_id',
+              usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+            };
+            return;
+          }
+
+          yield { type: 'content_delta' as const, contentDelta: 'Recovered answer' };
+          yield { type: 'content_done' as const };
+          yield {
+            type: 'done' as const,
+            responseId: 'resp_turn2',
+            usage: { inputTokens: 20, outputTokens: 10, totalTokens: 30 },
+          };
+        }),
+      };
+
+      cleanupClient();
+      registerProvider('mock-missing-id', () => missingIdProvider);
+      initializeClient(
+        { apiKey: 'test-key', baseURL: 'https://test.example.com' },
+        'mock-missing-id',
+      );
+
+      const result = await runAgentStream(agentWithTool, 'Hello');
+
+      expect(result.success).toBe(true);
+      expect(result.output).toBe('Recovered answer');
+      expect(result.toolCalls).toHaveLength(1);
+      expect(result.toolCalls[0].toolName).toBe('test_tool');
+      expect((missingIdProvider.stream as jest.Mock).mock.calls).toHaveLength(2);
+
+      const followUpRequest = seenRequests[1];
+      const assistantMsg = followUpRequest.messages.find((msg) => msg.role === 'assistant');
+      const toolMsg = followUpRequest.messages.find((msg) => msg.role === 'tool');
+
+      expect(assistantMsg?.toolCalls).toHaveLength(1);
+      expect(assistantMsg?.toolCalls?.[0].id).toBeTruthy();
+      expect(assistantMsg?.toolCalls?.[0].id).toMatch(/^call_/);
+      expect(toolMsg?.toolCallId).toBe(assistantMsg?.toolCalls?.[0].id);
+      expect(testTool.execute).toHaveBeenCalledWith({ input: 'hello' });
+
+    });
+
+    it('should de-duplicate repeated tool call ids before the follow-up turn', async () => {
+      const testTool = {
+        name: 'web_fetch',
+        description: 'Fetch a URL',
+        parameters: {
+          type: 'object',
+          properties: { url: { type: 'string' } },
+          required: ['url'],
+        },
+        execute: jest.fn()
+          .mockResolvedValueOnce('first result')
+          .mockResolvedValueOnce('second result'),
+      };
+
+      const agentWithTool: Agent = Object.freeze({
+        name: 'DuplicateIdAgent',
+        instructions: 'Use the tool when needed',
+        model: 'gpt-5.4-pro',
+        tools: [testTool],
+      });
+
+      const seenRequests: LLMRequest[] = [];
+      let streamCallCount = 0;
+      const duplicateIdProvider: LLMProvider = {
+        name: 'mock-duplicate-id',
+        complete: jest.fn(),
+        stream: jest.fn().mockImplementation(async function* (request: LLMRequest) {
+          seenRequests.push(request);
+          streamCallCount++;
+          if (streamCallCount === 1) {
+            yield {
+              type: 'tool_call_done' as const,
+              toolCall: {
+                id: 'dup_call',
+                type: 'function' as const,
+                function: { name: 'web_fetch', arguments: '{"url":"https://example.com/a"}' },
+              },
+            };
+            yield {
+              type: 'tool_call_done' as const,
+              toolCall: {
+                id: 'dup_call',
+                type: 'function' as const,
+                function: { name: 'web_fetch', arguments: '{"url":"https://example.com/b"}' },
+              },
+            };
+            yield {
+              type: 'done' as const,
+              responseId: 'resp_duplicate',
+              usage: { inputTokens: 20, outputTokens: 10, totalTokens: 30 },
+            };
+            return;
+          }
+
+          yield { type: 'content_delta' as const, contentDelta: 'Recovered duplicate-id answer' };
+          yield { type: 'content_done' as const };
+          yield {
+            type: 'done' as const,
+            responseId: 'resp_turn2',
+            usage: { inputTokens: 30, outputTokens: 15, totalTokens: 45 },
+          };
+        }),
+      };
+
+      cleanupClient();
+      registerProvider('mock-duplicate-id', () => duplicateIdProvider);
+      initializeClient(
+        { apiKey: 'test-key', baseURL: 'https://test.example.com' },
+        'mock-duplicate-id',
+      );
+
+      const result = await runAgentStream(agentWithTool, 'Fetch these two URLs for me please');
+
+      expect(result.success).toBe(true);
+      expect(result.output).toBe('Recovered duplicate-id answer');
+      expect(result.toolCalls).toHaveLength(2);
+      expect(result.toolCalls[0].toolName).toBe('web_fetch');
+      expect(result.toolCalls[1].toolName).toBe('web_fetch');
+      expect(result.toolCalls[0].args).toEqual({ url: 'https://example.com/a' });
+      expect(result.toolCalls[1].args).toEqual({ url: 'https://example.com/b' });
+
+      const followUpRequest = seenRequests[1];
+      const assistantMsg = followUpRequest.messages.find((msg) => msg.role === 'assistant');
+      const toolMessages = followUpRequest.messages.filter((msg) => msg.role === 'tool');
+      const toolCallIds = assistantMsg?.toolCalls?.map((toolCall) => toolCall.id) ?? [];
+
+      expect(toolCallIds).toHaveLength(2);
+      expect(new Set(toolCallIds).size).toBe(2);
+      expect(toolMessages.map((msg) => msg.toolCallId)).toEqual(toolCallIds);
+      expect(testTool.execute).toHaveBeenNthCalledWith(1, { url: 'https://example.com/a' });
+      expect(testTool.execute).toHaveBeenNthCalledWith(2, { url: 'https://example.com/b' });
+    });
+
     it('should emit text_delta events after multi-turn tool calls (HTML file read scenario)', async () => {
+
+
+
       // This test simulates the exact scenario:
       // User: "Read my HTML report and tell me how it looks"
       // Turn 1: LLM returns tool calls (file_exists + read_file)

@@ -102,3 +102,12 @@ export function deepClone<T>(obj: T): T {
   }
   return cloned as T;
 }
+
+/**
+ * Count the number of vowels (a, e, i, o, u) in a string.
+ * Case-insensitive.
+ */
+export function countVowels(input: string): number {
+  if (typeof input !== 'string') return 0;
+  return (input.match(/[aeiou]/gi) ?? []).length;
+}
