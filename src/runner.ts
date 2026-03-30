@@ -1037,7 +1037,7 @@ export async function runAgent(
   // Store all available tools before selection (for dynamic loading)
   const allAvailableTools = [...effectiveTools];
   
-  if (toolSelectorConfig?.enabled && effectiveTools.length > MAX_LLM_TOOLS) {
+  if (toolSelectorConfig?.enabled) {
     // Apply intelligent tool selection based on user input
     const userInputText = typeof input === 'string'
       ? input
