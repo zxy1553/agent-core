@@ -227,6 +227,8 @@ export const ConfigSchema = z.object({
     maxPluginTools: z.number().int().min(0).optional(),
     /** Enable meta-tool for LLM to request more tools. Default: true when enabled. */
     enableMetaTool: z.boolean().optional(),
+    /** Compress MCP/plugin tool descriptions to reduce token cost. Default: auto (when >80 tools). */
+    compressDescriptions: z.boolean().optional(),
   }).optional(),
 }).strict();
 

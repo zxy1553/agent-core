@@ -590,7 +590,8 @@ The system will load relevant tools and inform you what's now available.`,
       onToolsRequested(toolsToLoad);
       
       return JSON.stringify({
-        message: `Loaded ${toolsToLoad.length} additional tool(s)`,
+        message: `Loaded ${toolsToLoad.length} additional tool(s). They will be available in your next turn.`,
+        available_next_turn: true,
         loadedTools: toolsToLoad.map(t => ({
           name: t.name,
           description: t.description?.substring(0, 100),

@@ -113,6 +113,10 @@ import {
   createToolDiscoveryTool,
   type ToolSelectionResult,
 } from './toolSelector';
+import {
+  compressToolDescriptions,
+  estimateTotalToolTokens,
+} from './toolCompression';
 
 // ============================================================================
 // Constants
@@ -1003,11 +1007,28 @@ export async function runAgent(
     log().info(`Sub-agent tools registered (${subAgentTools.length} tools)`);
   }
 
+  // Event emitter helper (no-op when not streaming) -- defined early so
+  // that tool selection callbacks (Feature 67) can reference it via closure.
+  const emitEvent = (event: AgentStreamEvent): void => {
+    if (!onEvent) return;
+    try {
+      onEvent(event);
+    } catch (err) {
+      log().error('Error in onEvent callback', { error: String(err) });
+    }
+  };
+
   // --- Dynamic Tool Selection (Feature 64) ---
   // Instead of simple truncation, use intent-based tool selection to stay under the
   // API limit while keeping relevant tools. The meta-tool allows LLM to request more.
   const toolSelectorConfig = appConfig?.toolSelector;
   const MAX_LLM_TOOLS = 128;
+
+  // --- Tool Description Compression config (Feature 67, Phase B) ---
+  // Declared early so the dynamic injection callback can reference them.
+  const compressionEnabled = toolSelectorConfig?.compressDescriptions === true ||
+    (toolSelectorConfig?.compressDescriptions !== false && effectiveTools.length > 80);
+  const compressionMaxChars = 200;
   
   // State for tracking dynamically loaded tools (used by meta-tool)
   let toolSelectorState: ToolSelectorState | undefined;
@@ -1050,15 +1071,43 @@ export async function runAgent(
       toolSelectorState.markLoaded(effectiveTools);
       
       // Create and add the tool discovery meta-tool
+      // Feature 67 Phase A: The callback now ACTUALLY injects tools into the
+      // mutable effectiveTools and rebuilds llmTools for the next turn.
       const discoveryTool = createToolDiscoveryTool(
         toolSelectorState,
         (newTools) => {
-          // Callback when LLM requests more tools
-          // Note: In the current architecture, we can't dynamically add tools mid-run.
-          // The meta-tool will return info about what tools are available,
-          // and the LLM can adjust its approach or the user can re-run with different config.
-          log().info('Tools requested by LLM (informational)', {
-            requested: newTools.map(t => t.name),
+          for (const tool of newTools) {
+            if (!effectiveTools.find(t => t.name === tool.name)) {
+              effectiveTools.push(tool);
+            }
+          }
+          // Enforce API limit
+          if (effectiveTools.length > MAX_LLM_TOOLS) {
+            const overflow = effectiveTools.length - MAX_LLM_TOOLS;
+            effectiveTools = effectiveTools.slice(0, MAX_LLM_TOOLS);
+            log().warn('Tool injection capped at API limit', {
+              maxTools: MAX_LLM_TOOLS,
+              overflowDropped: overflow,
+            });
+          }
+          // Rebuild llmTools for next turn
+          llmTools = toLLMTools(effectiveTools);
+          // Apply compression if configured
+          if (compressionEnabled) {
+            llmTools = compressToolDescriptions(llmTools, compressionMaxChars);
+          }
+          log().info('Tools dynamically injected', {
+            injected: newTools.map(t => t.name),
+            newTotal: effectiveTools.length,
+          });
+          // Emit observability event
+          emitEvent({
+            type: AgentStreamEventType.tools_injected,
+            message: `Injected ${newTools.length} tool(s)`,
+            data: {
+              injected: newTools.map(t => t.name),
+              newTotal: effectiveTools.length,
+            },
           });
         },
       );
@@ -1080,7 +1129,20 @@ export async function runAgent(
     names: effectiveTools.map(t => t.name),
   });
 
-  const llmTools = toLLMTools(effectiveTools);
+  let llmTools = toLLMTools(effectiveTools);
+
+  if (compressionEnabled) {
+    const tokensBefore = estimateTotalToolTokens(llmTools);
+    llmTools = compressToolDescriptions(llmTools, compressionMaxChars);
+    const tokensAfter = estimateTotalToolTokens(llmTools);
+    const reduction = tokensBefore > 0 ? ((tokensBefore - tokensAfter) / tokensBefore * 100).toFixed(1) : '0';
+    log().info('Tool description compression applied', {
+      tokensBefore,
+      tokensAfter,
+      reductionPercent: reduction,
+      toolCount: effectiveTools.length,
+    });
+  }
   const toolCallRecords: ToolCallRecord[] = [];
   let fullText = '';
 
@@ -1262,16 +1324,6 @@ export async function runAgent(
 
   // Add the user message to the session
   session.addMessage({ role: 'user', content: input });
-
-  // Event emitter helper (no-op when not streaming)
-  const emitEvent = (event: AgentStreamEvent): void => {
-    if (!onEvent) return;
-    try {
-      onEvent(event);
-    } catch (err) {
-      log().error('Error in onEvent callback', { error: String(err) });
-    }
-  };
 
   // ---------------------------------------------------------------------------
   // Core agent loop (shared between streaming and non-streaming)

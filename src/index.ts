@@ -401,3 +401,15 @@ export {
   DEFAULT_INSTRUCTIONS,
 } from './bootstrap';
 export type { BootstrapResult, BootstrapOptions } from './bootstrap';
+
+// Tool Compression (Feature #67, Phase B)
+export {
+  compressToolDescription,
+  compressToolDescriptions,
+  pruneParameterDescriptions,
+  isSelfExplanatoryParam,
+  isBuiltinTool,
+  estimateToolTokens,
+  estimateTotalToolTokens,
+  DEFAULT_MAX_DESC_CHARS,
+} from './toolCompression';

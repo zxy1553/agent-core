@@ -294,4 +294,58 @@ describe('createToolDiscoveryTool', () => {
     expect(parsed.message).toContain('No new tools to load');
     expect(onRequested).not.toHaveBeenCalled();
   });
+
+  // --- Feature 67 Phase A tests ---
+
+  it('should include available_next_turn in response (AC-67.5)', async () => {
+    const state = new ToolSelectorState(mockTools);
+    const onRequested = jest.fn();
+    
+    const discoveryTool = createToolDiscoveryTool(state, onRequested);
+    const result = await discoveryTool.execute({ category: 'web' });
+    
+    const parsed = JSON.parse(result as string);
+    expect(parsed.available_next_turn).toBe(true);
+    expect(parsed.message).toContain('next turn');
+  });
+
+  it('should call onToolsRequested callback with tools by category (AC-67.1)', async () => {
+    const state = new ToolSelectorState(mockTools);
+    const onRequested = jest.fn();
+    
+    const discoveryTool = createToolDiscoveryTool(state, onRequested);
+    await discoveryTool.execute({ category: 'web' });
+    
+    expect(onRequested).toHaveBeenCalledTimes(1);
+    const requestedTools = onRequested.mock.calls[0][0];
+    expect(requestedTools.some((t: { name: string }) => t.name === 'web_fetch')).toBe(true);
+  });
+
+  it('should call onToolsRequested with specific tool names (AC-67.2)', async () => {
+    const state = new ToolSelectorState(mockTools);
+    const onRequested = jest.fn();
+    
+    const discoveryTool = createToolDiscoveryTool(state, onRequested);
+    await discoveryTool.execute({ tool_names: ['grep_search'] });
+    
+    expect(onRequested).toHaveBeenCalledTimes(1);
+    const requestedTools = onRequested.mock.calls[0][0];
+    expect(requestedTools).toHaveLength(1);
+    expect(requestedTools[0].name).toBe('grep_search');
+  });
+
+  it('should not include already-loaded tools in callback (AC-67.4)', async () => {
+    const state = new ToolSelectorState(mockTools);
+    state.markLoaded([mockTools[0]]); // read_file already loaded
+    const onRequested = jest.fn();
+    
+    const discoveryTool = createToolDiscoveryTool(state, onRequested);
+    await discoveryTool.execute({ tool_names: ['read_file', 'web_fetch'] });
+    
+    expect(onRequested).toHaveBeenCalledTimes(1);
+    const requestedTools = onRequested.mock.calls[0][0];
+    // Should only contain web_fetch, not read_file (already loaded)
+    expect(requestedTools).toHaveLength(1);
+    expect(requestedTools[0].name).toBe('web_fetch');
+  });
 });

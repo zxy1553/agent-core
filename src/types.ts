@@ -183,6 +183,7 @@ export enum AgentStreamEventType {
   background_task_completed = 'background_task_completed',
   background_task_failed = 'background_task_failed',
   background_task_aborted = 'background_task_aborted',
+  tools_injected = 'tools_injected',
   done = 'done',
 }
 
