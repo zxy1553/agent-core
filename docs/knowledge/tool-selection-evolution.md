@@ -1,7 +1,8 @@
 # Tool Selection Evolution Path
 
 > Date: 2026-03-30
-> Context: agent-core is a to-B digital worker that connects to 10-50+ MCP servers
+> Context: agent-core is a to-B digital worker execution engine that connects to 10-50+ MCP servers.
+>          It is the "doing" layer — orchestration (task routing, workspace, MR) is external.
 > Problem: 128 tool API limit + MCP tools treated as undifferentiated blob
 
 ---

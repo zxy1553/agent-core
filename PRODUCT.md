@@ -8,36 +8,52 @@
 ## One-Liner
 
 **agent-core is a configuration-driven digital worker runtime that autonomously
-completes software engineering tasks and delivers merge requests.**
+completes software engineering tasks within a given workspace.**
 
 ---
 
-## Product Model
+## Boundary: What agent-core IS and IS NOT
 
 ```
-Task Assignment (API / Queue / Webhook)
-    |
-    v
-┌─────────────────────────────────────────────────────────┐
-│  agent-core instance (disposable worker)                 │
-│                                                          │
-│  1. Receive task (description + repo + config)           │
-│  2. Clone / checkout worktree                            │
-│  3. Understand codebase (observe)                        │
-│  4. Plan (update_plan)                                   │
-│  5. Execute (edit, test, lint, iterate)                   │
-│  6. Verify (build, test, lint pass)                       │
-│  7. Create MR / PR with summary                          │
-│  8. Clean up workspace                                   │
-│  9. Report result (success/failure + artifacts)           │
-│                                                          │
-│  Zero human interaction during execution.                │
-│  All behavior defined by configuration data.             │
-└─────────────────────────────────────────────────────────┘
-    |
-    v
-Output: Merge Request + Execution Report
+┌──────────────────────────────────────────────────────────────────┐
+│  Orchestrator (external: Symphony / custom / CI pipeline)         │
+│                                                                   │
+│  Responsibilities (NOT agent-core):                               │
+│  - Task queue / assignment / scheduling                           │
+│  - Workspace creation (git clone / worktree)                      │
+│  - Invoking agent-core with task + config                         │
+│  - Collecting results, creating MR / PR                           │
+│  - Cleaning up workspace                                          │
+│  - Multi-agent coordination across tasks                          │
+│                                                                   │
+│  Reference: github.com/openai/symphony or similar orchestrators   │
+└──────────────────┬───────────────────────────────────────────────┘
+                   │  headless API call (-p "task description")
+                   │  or HTTP POST /message
+                   v
+┌──────────────────────────────────────────────────────────────────┐
+│  agent-core (this project)                                        │
+│                                                                   │
+│  Input:  task description + working directory + configuration     │
+│  Output: execution result (success/fail + file diffs + report)    │
+│                                                                   │
+│  Responsibilities (agent-core scope):                             │
+│  1. Understand the task and codebase (observe)                    │
+│  2. Plan the approach (update_plan)                               │
+│  3. Execute changes (edit, create, delete files)                  │
+│  4. Verify quality (build, test, lint — iterate until pass)       │
+│  5. Return structured result with diffs and execution report      │
+│                                                                   │
+│  Zero human interaction during execution.                         │
+│  All behavior defined by configuration data.                      │
+│  Does NOT manage workspace lifecycle or create MRs.               │
+└──────────────────────────────────────────────────────────────────┘
 ```
+
+agent-core is the **execution engine**, not the **orchestration layer**.
+It takes a working directory and a task, does the work, and reports back.
+Everything above (task routing, workspace management, MR creation, cleanup)
+is the orchestrator's responsibility.
 
 ---
 
@@ -158,31 +174,18 @@ not as an undifferentiated blob.
 
 ---
 
-## Execution Lifecycle (Detailed)
+## Execution Lifecycle (agent-core scope only)
 
-### Phase 0: Task Receipt
+The orchestrator calls agent-core with a task description and a working directory.
+agent-core executes the following phases:
 
-```typescript
-interface TaskInput {
-  description: string;          // What to do
-  repository: string;           // Git URL or local path
-  branch?: string;              // Base branch (default: main)
-  targetBranch?: string;        // MR target branch
-  config: AgentCoreConfig;      // Full configuration (inline or path)
-  agentDefinition?: string;     // Which "digital employee" persona
-  timeout?: number;             // Max execution time (minutes)
-  callbackUrl?: string;         // Webhook for result notification
-}
-```
-
-### Phase 1: Workspace Setup
+### Phase 1: Initialization
 
 ```
-1. Create isolated workspace (git worktree or fresh clone)
-2. Install dependencies if needed
-3. Load configuration (agent-core.json + agent definition)
-4. Initialize MCP servers
-5. Initialize tools, plugins, ignore rules
+1. Load configuration (agent-core.json + agent definition)
+2. Initialize MCP servers and discover tools
+3. Initialize tools, plugins, ignore rules
+4. Apply tool selection (intent-based filtering)
 ```
 
 ### Phase 2: Autonomous Execution
@@ -197,24 +200,18 @@ interface TaskInput {
 
 This is `runAgent()` in execute mode with workflow enforcement.
 
-### Phase 3: Delivery
+### Phase 3: Result Reporting
 
 ```
-1. Stage changes (git add)
-2. Commit with structured message
-3. Push branch
-4. Create MR/PR via API (git platform MCP tool or direct API)
-5. Attach execution summary to MR description
+1. Collect execution result (success/failure)
+2. Collect file diffs (Feature 29: diff tracking)
+3. Collect token usage and cost
+4. Collect execution trace (tool calls, turns, timing)
+5. Return structured AgentRunResult to caller
 ```
 
-### Phase 4: Cleanup
-
-```
-1. Shut down MCP connections
-2. Remove workspace (worktree or clone)
-3. Report result to callback URL
-4. Exit process
-```
+The orchestrator then takes this result and handles git commit, push, MR
+creation, and workspace cleanup.
 
 ---
 
@@ -228,9 +225,7 @@ This is `runAgent()` in execute mode with workflow enforcement.
 | Workflow enforcement (#64) | Done | Prevents premature completion |
 | Lint-after-edit (#30) | Done | Quality gate |
 | Tool selection (#64, #67) | Done | Scale to 100+ tools |
-| Git integration (worktree) | #26 Not Started | Workspace isolation |
-| MR creation tool | Not Planned | Delivery mechanism |
-| Task runner / orchestrator | Not Planned | Task lifecycle management |
+| Structured result output | Partial | Orchestrator needs structured result (diffs, status, report) |
 
 ### Important (improves reliability)
 
@@ -258,13 +253,16 @@ This is `runAgent()` in execute mode with workflow enforcement.
 ### 1. Entry Point Hierarchy
 
 ```
-Production:  TaskRunner → bootstrap() → runAgent(execute mode) → createMR() → cleanup()
-API Server:  HTTP POST /task → TaskRunner → ...
+Production:  Orchestrator → headless mode (-p "task") → AgentRunResult
+API Server:  Orchestrator → HTTP POST /message → SSE events → result
 Development: CLI REPL → runAgent(code mode) → interactive
 ```
 
-`TaskRunner` is the missing top-level orchestrator that manages the full
-task lifecycle (workspace setup → execution → delivery → cleanup).
+agent-core exposes two production entry points:
+- **Headless CLI**: `agent-core -p "implement feature X"` — single prompt, structured output, exit
+- **HTTP API**: `POST /message` + `GET /events` — for long-running tasks with progress streaming
+
+Both are thin shells over `runAgent()`. The orchestrator chooses which to use.
 
 ### 2. Configuration as the Product Surface
 
@@ -303,6 +301,10 @@ report usage, respect gateway policies).
 - agent-core is NOT a chatbot — conversation is a means, not the product
 - agent-core is NOT an IDE — VS Code extension is a convenience layer
 - agent-core is NOT a platform — it is a runtime that platforms orchestrate
+- agent-core is NOT an orchestrator — task routing, workspace lifecycle, MR
+  creation, and cleanup belong to the external orchestrator (e.g., Symphony)
+- agent-core does NOT manage git operations beyond file edits — the orchestrator
+  handles clone, branch, commit, push, MR creation
 - agent-core does NOT manage its own deployment — it is deployed by
   infrastructure (K8s, serverless, CI/CD pipeline)
 
