@@ -724,5 +724,16 @@
     "phase": "Phase 14: Daemon",
     "requirements_doc": "docs/specs/70.md",
     "test_files": ["src/__tests__/daemon.test.ts"]
+  },
+  {
+    "id": 71,
+    "title": "Configuration Separation -- Multi-File Config Architecture",
+    "description": "Split monolithic agent-core.json into concern-separated config files: mcp.json for MCP servers, ~/.agent-core/config.json for providers/secrets, .agent-core/agents/ for agent definitions (already exists), slim agent-core.json for runtime behavior only. Backward compatible -- old fields still read if present. Ref: claude-code .mcp.json + settings layers, opencode .opencode/ directory, gemini-cli extensions/.",
+    "dependencies": [7, 9, 38, 48],
+    "passes": true,
+    "priority": 2,
+    "phase": "Phase 12: Architecture",
+    "requirements_doc": "docs/specs/71.md",
+    "test_files": ["src/__tests__/config.test.ts"]
   }
 ]

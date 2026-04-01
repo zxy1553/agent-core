@@ -868,3 +868,30 @@
   - 42 unit tests in agentAssembly.test.ts (all passing)
   - Backward compatible: all new fields optional, no agentDef = identical behavior
   - Design reference: OpenCode per-agent Permission + tool wildcards, Gemini CLI Extension manifest per-agent bundling, Codex CollaborationMode per role
+
+[2026-04-01 15:49] Task ID: 71 - Configuration Separation (Multi-File Architecture) - Status: DONE
+  - Phase 1: MCP config separation -- mcp.json as standalone file
+    - Added MCP_CONFIG_FILENAME constant and McpFileSchema (Zod validation)
+    - Layer 3.5 in loadConfig(): reads mcp.json, deep-merges mcpServers over agent-core.json
+    - {env:VAR} substitution works in mcp.json values
+    - Invalid mcp.json warned but does not crash (graceful degradation)
+  - Phase 2: Providers separation -- ~/.agent-core/config.json
+    - Providers (with apiKey, baseURL, models) moved to home config
+    - agent-core.json now only references provider name + model
+  - Phase 3: Agent definitions deprecated in config
+    - agents field in ConfigSchema marked deprecated (use .agent-core/agents/ markdown files)
+    - CLI /agents hint updated to reference .agent-core/agents/ and ~/.agent-core/agents/
+  - Phase 4: Plugin config simplified
+    - plugins in agent-core.json reduced to { enabled: true } flag only
+    - Plugin directories auto-discovered from .agent-core/plugins/
+  - Config files created/updated:
+    - Created mcp.json (extracted from agent-core.json, gitignored)
+    - Created ~/.agent-core/config.json (providers with {env:} references)
+    - Slimmed agent-core.json to runtime-only config
+    - Updated agent-core.example.json to match new slim format
+  - Updated verify-mcp.ts to reference mcp.json as recommended location
+  - Updated .gitignore to include mcp.json
+  - 7 new tests (AC-71.1 through AC-71.4 + edge cases), 40 total config tests passing
+  - Build: 0 TypeScript errors, 0 new lint errors
+  - Backward compatible: old fields in agent-core.json still read if present
+  - Design reference: Claude Code .claude/settings.json + .mcp.json separation, OpenCode .opencode/ directory structure, Gemini CLI ~/.gemini/settings.json + extensions/, Aider .env + .aider.conf.yml split
