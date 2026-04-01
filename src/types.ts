@@ -398,7 +398,7 @@ export interface RunOptions<TContext = unknown> {
   /**
    * Collaboration mode for this run (Feature 47).
    * Overrides the config-level mode setting.
-   * Valid values: 'plan', 'code', 'execute'. Default: 'code'.
+   * Valid values: 'plan', 'code', 'execute'. Default: 'execute'.
    */
   mode?: string;
 

@@ -292,20 +292,22 @@ describe('Logger', () => {
       expect(a).toBe(b);
     });
 
-    it('configureLogger() replaces the default instance', () => {
+    it('configureLogger() reconfigures the existing instance in-place', () => {
       const first = configureLogger({ level: 'info', fileOutput: false, namespace: 'First' });
       const second = configureLogger({ level: 'debug', fileOutput: false, namespace: 'Second' });
 
+      // Now reconfigures in-place: same instance, updated settings
+      expect(getLogger()).toBe(first);
       expect(getLogger()).toBe(second);
-      expect(getLogger()).not.toBe(first);
     });
 
-    it('configureLogger() applies custom namespace', () => {
-      configureLogger({ namespace: 'CustomNS', level: 'info', fileOutput: false, color: false });
+    it('configureLogger() applies custom log level', () => {
+      configureLogger({ level: 'error', consoleLevel: 'error', fileOutput: false, color: false });
       const logger = getLogger();
 
-      const output = captureStdout(() => logger.info('custom'));
-      expect(output).toContain('[CustomNS]');
+      // info should be suppressed when consoleLevel is error
+      const output = captureStdout(() => logger.info('should-not-appear'));
+      expect(output).toBe('');
     });
   });
 

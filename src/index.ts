@@ -67,7 +67,6 @@ export {
 // Runner (agent loop)
 export {
   runAgent,
-  runAgentStream,
   createRunOptions,
   createStreamEvent,
   DEFAULT_RUN_OPTIONS,

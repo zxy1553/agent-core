@@ -1,6 +1,5 @@
-import {
+﻿import {
   runAgent,
-  runAgentStream,
   createRunOptions,
   createStreamEvent,
   DEFAULT_RUN_OPTIONS,
@@ -209,7 +208,7 @@ model: 'gpt-5.4-pro',
       const firstRequest = (provider.complete as jest.Mock).mock.calls[0][0] as LLMRequest;
       expect(firstRequest.instructions).toContain('Test instructions');
       expect(firstRequest.instructions).toContain('Proactive Problem-Solving');
-      expect(firstRequest.instructions).toContain('Do what is asked — nothing more, nothing less.');
+      expect(firstRequest.instructions).toContain('Do what is asked 鈥?nothing more, nothing less.');
     });
 
     it('should handle aborted signal', async () => {
@@ -290,16 +289,17 @@ model: 'gpt-5.4-pro',
     });
   });
 
-  describe('runAgentStream', () => {
+  describe('runAgent (stream mode)', () => {
     it('should not throw when onEvent is not provided', async () => {
-      const result = await runAgentStream(mockAgent, 'Hello', {});
+      const result = await runAgent(mockAgent, 'Hello', { stream: true });
       expect(result).toBeDefined();
       expect(result.success).toBe(true);
     });
 
     it('should emit events during streaming', async () => {
       const events: any[] = [];
-      const result = await runAgentStream(mockAgent, 'Hello', {
+      const result = await runAgent(mockAgent, 'Hello', {
+        stream: true,
         onEvent: (event: any) => events.push(event),
       });
 
@@ -321,7 +321,8 @@ model: 'gpt-5.4-pro',
       );
 
       const events: any[] = [];
-      const result = await runAgentStream(mockAgent, 'Hello', {
+      const result = await runAgent(mockAgent, 'Hello', {
+        stream: true,
         onEvent: (event: any) => events.push(event),
       });
 
@@ -382,7 +383,8 @@ model: 'gpt-5.4-pro',
       );
 
       const events: any[] = [];
-      const result = await runAgentStream(agentWithTool, 'Hello', {
+      const result = await runAgent(agentWithTool, 'Hello', {
+        stream: true,
         onEvent: (event: any) => events.push(event),
       });
 
@@ -458,7 +460,7 @@ model: 'gpt-5.4-pro',
         'mock-missing-id',
       );
 
-      const result = await runAgentStream(agentWithTool, 'Hello');
+      const result = await runAgent(agentWithTool, 'Hello', { stream: true });
 
       expect(result.success).toBe(true);
       expect(result.output).toBe('Recovered answer');
@@ -549,7 +551,7 @@ model: 'gpt-5.4-pro',
         'mock-duplicate-id',
       );
 
-      const result = await runAgentStream(agentWithTool, 'Fetch these two URLs for me please');
+      const result = await runAgent(agentWithTool, 'Fetch these two URLs for me please', { stream: true });
 
       expect(result.success).toBe(true);
       expect(result.output).toBe('Recovered duplicate-id answer');
@@ -647,7 +649,8 @@ model: 'gpt-5.4-pro',
       );
 
       const events: any[] = [];
-      const result = await runAgentStream(agentWithFileTools, 'Read my HTML report', {
+      const result = await runAgent(agentWithFileTools, 'Read my HTML report', {
+        stream: true,
         onEvent: (event: any) => events.push(event),
       });
 
@@ -911,7 +914,8 @@ model: 'gpt-5.4-pro',
       );
 
       const events: any[] = [];
-      const result = await runAgentStream(agent2, 'Run tools', {
+      const result = await runAgent(agent2, 'Run tools', {
+        stream: true,
         onEvent: (event: any) => events.push(event),
       });
 

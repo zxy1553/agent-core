@@ -106,9 +106,20 @@ export class Logger {
   private color: boolean;
   private correlationId?: string;
   private fileStream: fs.WriteStream | null = null;
+  private _parent: Logger | null = null;
 
   /** Buffer for log entries emitted before final configuration. */
   private _pendingBuffer: LogEntry[] | null = null;
+
+  /** Effective console level: reads from parent if this is a child logger. */
+  private get _effectiveConsoleLevel(): LogLevel {
+    return this._parent ? this._parent._effectiveConsoleLevel : this.consoleLevel;
+  }
+
+  /** Effective file level: reads from parent if this is a child logger. */
+  private get _effectiveLevel(): LogLevel {
+    return this._parent ? this._parent._effectiveLevel : this.level;
+  }
 
   constructor(namespace: string = 'AgentCore', options: LoggerOptions = {}) {
     this.namespace = namespace;
@@ -190,6 +201,7 @@ export class Logger {
       logDir: this.logDir,
       color: this.color,
     });
+    child._parent = this;
     child.correlationId = this.correlationId;
     // Share the same file stream to avoid multiple handles
     child.fileStream = this.fileStream;
@@ -232,8 +244,8 @@ export class Logger {
     }
 
     const levelPriority = LEVEL_PRIORITY[level];
-    const shouldConsole = levelPriority >= LEVEL_PRIORITY[this.consoleLevel];
-    const shouldFile = this.fileOutput && levelPriority >= LEVEL_PRIORITY[this.level];
+    const shouldConsole = levelPriority >= LEVEL_PRIORITY[this._effectiveConsoleLevel];
+    const shouldFile = this.fileOutput && levelPriority >= LEVEL_PRIORITY[this._effectiveLevel];
 
     if (!shouldConsole && !shouldFile) {
       return;
@@ -327,9 +339,15 @@ export function getLogger(): Logger {
 }
 
 /**
- * Configure the default logger. Must be called before getLogger() for settings to take effect.
+ * Configure the default logger. If a logger already exists (e.g. created by
+ * early getLogger() calls from module-level code), reconfigure it in-place
+ * so that existing child loggers also pick up the new settings.
  */
 export function configureLogger(options: LoggerOptions & { namespace?: string }): Logger {
-  _defaultLogger = new Logger(options.namespace ?? 'AgentCore', options);
+  if (_defaultLogger) {
+    _defaultLogger.reconfigure(options);
+  } else {
+    _defaultLogger = new Logger(options.namespace ?? 'AgentCore', options);
+  }
   return _defaultLogger;
 }

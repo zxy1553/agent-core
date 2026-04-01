@@ -244,12 +244,12 @@ export const BUILTIN_MODES: Map<string, CollaborationMode> = new Map([
 /**
  * Get a collaboration mode by ID.
  *
- * @param id - Mode identifier. Defaults to 'code' if undefined.
+ * @param id - Mode identifier. Defaults to 'execute' if undefined.
  * @returns The collaboration mode definition.
  * @throws Error if the mode ID is not recognized.
  */
 export function getMode(id?: string): CollaborationMode {
-  const effectiveId = id ?? 'code';
+  const effectiveId = id ?? 'execute';
   const mode = BUILTIN_MODES.get(effectiveId);
   if (!mode) {
     throw new Error(

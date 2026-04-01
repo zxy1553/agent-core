@@ -110,16 +110,16 @@ describe('AC-47.2: getMode returns correct preset', () => {
 });
 
 // ============================================================================
-// AC-47.3: getMode() returns 'code' as default
+// AC-47.3: getMode() returns 'execute' as default
 // ============================================================================
 
-describe('AC-47.3: getMode default is code', () => {
-  it('should return CODE_MODE when no id is specified', () => {
-    expect(getMode()).toBe(CODE_MODE);
+describe('AC-47.3: getMode default is execute', () => {
+  it('should return EXECUTE_MODE when no id is specified', () => {
+    expect(getMode()).toBe(EXECUTE_MODE);
   });
 
-  it('should return CODE_MODE when undefined is passed', () => {
-    expect(getMode(undefined)).toBe(CODE_MODE);
+  it('should return EXECUTE_MODE when undefined is passed', () => {
+    expect(getMode(undefined)).toBe(EXECUTE_MODE);
   });
 });
 

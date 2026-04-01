@@ -20,6 +20,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
+import * as os from 'os';
 import type { LLMMessage } from './llm';
 import type { ToolDefinition } from './types';
 import { getLogger } from './logger';
@@ -191,10 +192,22 @@ export interface PromptContext {
   cwd: string;
   /** Operating system platform */
   os: string;
+  /** Detailed OS version (e.g. "Linux 6.6.98", "Windows_NT 10.0.22631") */
+  osVersion: string;
+  /** Machine hostname */
+  hostname: string;
+  /** CPU architecture (e.g. "x64", "arm64") */
+  arch: string;
   /** Default shell */
   shell: string;
   /** Node.js version */
   nodeVersion: string;
+  /** Agent name (e.g. "main") */
+  agentName?: string;
+  /** Active model identifier */
+  model?: string;
+  /** Active collaboration mode */
+  mode?: string;
   /** Available tools */
   tools: ToolDefinition[];
   /** Custom per-run instructions from config or API */
@@ -222,11 +235,22 @@ export interface PromptContext {
  * Contains OS, CWD, shell, and Node.js version.
  */
 export function buildEnvironmentContext(ctx: PromptContext): string {
+  // Compact runtime summary line (OpenClaw-style)
+  const runtimeParts = [
+    ctx.agentName ? `agent=${ctx.agentName}` : null,
+    `host=${ctx.hostname}`,
+    `os=${ctx.osVersion}`,
+    `arch=${ctx.arch}`,
+    `node=${ctx.nodeVersion}`,
+    ctx.model ? `model=${ctx.model}` : null,
+    ctx.mode ? `mode=${ctx.mode}` : null,
+  ].filter(Boolean);
+
   const lines = [
+    `Runtime: ${runtimeParts.join(' | ')}`,
     `Operating System: ${ctx.os}`,
     `Current Working Directory: ${ctx.cwd}`,
     `Default Shell: ${ctx.shell}`,
-    `Node.js Version: ${ctx.nodeVersion}`,
   ];
   return lines.join('\n');
 }
@@ -396,6 +420,9 @@ export function createPromptContext(
   return {
     cwd: process.cwd(),
     os: process.platform,
+    osVersion: `${os.type()} ${os.release()}`,
+    hostname: os.hostname(),
+    arch: os.arch(),
     shell: process.env.SHELL || process.env.COMSPEC || 'unknown',
     nodeVersion: process.version,
     tools,

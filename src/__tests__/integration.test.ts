@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Integration tests for agent-core
  *
  * These tests require real API credentials and will be skipped
@@ -18,7 +18,7 @@ import {
   cleanupClient,
 } from '../client';
 import { createAgent, defineTool } from '../agent';
-import { runAgent, runAgentStream } from '../runner';
+import { runAgent } from '../runner';
 import { AgentStreamEventType } from '../types';
 
 // Test configuration - check before all tests
@@ -150,7 +150,8 @@ describeIntegration('Integration Tests', () => {
 
       const events: any[] = [];
 
-      await runAgentStream(agent, 'Tell me a short joke.', {
+      await runAgent(agent, 'Tell me a short joke.', {
+        stream: true,
         onEvent: (event) => {
           events.push(event);
         },
@@ -188,7 +189,8 @@ describeIntegration('Integration Tests', () => {
 
       const events: any[] = [];
 
-      await runAgentStream(agent, 'Say hello using the echo tool.', {
+      await runAgent(agent, 'Say hello using the echo tool.', {
+        stream: true,
         onEvent: (event) => {
           events.push(event);
         },

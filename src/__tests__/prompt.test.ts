@@ -38,6 +38,9 @@ function makePromptContext(overrides?: Partial<PromptContext>): PromptContext {
   return {
     cwd: process.cwd(),
     os: process.platform,
+    osVersion: `${os.type()} ${os.release()}`,
+    hostname: os.hostname(),
+    arch: os.arch(),
     shell: process.env.SHELL || process.env.COMSPEC || 'unknown',
     nodeVersion: process.version,
     tools: [],

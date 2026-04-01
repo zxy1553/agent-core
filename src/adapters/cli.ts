@@ -27,7 +27,7 @@ import {
 } from '../events';
 import type { CoreEventEnvelope } from '../events';
 import type { Agent } from '../agent';
-import type { RunOptions } from '../types';
+import type { RunOptions, ToolApprovalResult } from '../types';
 import { ConversationSession } from '../session';
 import type { PlanItem } from '../tools/planTool';
 import { getLogger } from '../logger';
@@ -110,7 +110,7 @@ export interface CLIAdapterOptions extends AdapterOptions {
   /** Disable ANSI colors. */
   noColor?: boolean;
 
-  /** Initial collaboration mode. Default: 'code' */
+  /** Initial collaboration mode. Default: 'execute' */
   mode?: 'plan' | 'code' | 'execute';
 }
 
@@ -162,11 +162,12 @@ export class CLIAdapter extends BaseAdapter {
   private _checkpointManager: CheckpointManager | null = null;
 
   // Collaboration mode (Feature 47)
-  private _mode: 'plan' | 'code' | 'execute' = 'code';
+  private _mode: 'plan' | 'code' | 'execute' = 'execute';
 
   // Streaming state
   private _hasStreamedContent = false;
   private _isThinking = false;
+  private _contentBuffer = '';  // Accumulated markdown for final rendering
 
   // Double Ctrl+C window (ms)
   private static readonly DOUBLE_INTERRUPT_WINDOW = 1000;
@@ -182,7 +183,7 @@ export class CLIAdapter extends BaseAdapter {
     this._modelDisplay = options.modelDisplay || agent.model;
     this._promptPrefix = options.promptPrefix || 'You';
     this._noColor = options.noColor || false;
-    this._mode = options.mode || 'code';
+    this._mode = options.mode || 'execute';
 
     // Subscribe to all events for rendering
     this._unsubscribe = this.emitter.on((envelope) => {
@@ -277,7 +278,7 @@ export class CLIAdapter extends BaseAdapter {
 
   /** Get the formatted prompt string. */
   getPromptString(): string {
-    const modeIndicator = this._mode !== 'code' ? ` (${this._mode})` : '';
+    const modeIndicator = this._mode !== 'execute' ? ` (${this._mode})` : '';
     return `${this._promptPrefix} [${this._modelDisplay}${modeIndicator}]> `;
   }
 
@@ -507,17 +508,42 @@ export class CLIAdapter extends BaseAdapter {
 
   private _renderContentDelta(text: string): void {
     if (!this._hasStreamedContent) {
-      // First content chunk -- print agent prefix
-      this._write(`\n${this._style(ANSI.bold, 'Agent')}> `);
       this._hasStreamedContent = true;
       this._isThinking = false;
+      this._contentBuffer = '';
     }
-    this._write(text);
+    this._contentBuffer += text;
   }
 
   private _renderContentDone(): void {
-    if (this._hasStreamedContent) {
-      this._write('\n');
+    if (this._hasStreamedContent && this._contentBuffer) {
+      const rendered = this._renderMarkdown(this._contentBuffer);
+      this._write(`\n${this._style(ANSI.bold, 'Agent')}> `);
+      this._write(rendered);
+      if (!rendered.endsWith('\n')) {
+        this._write('\n');
+      }
+      this._contentBuffer = '';
+    }
+  }
+
+  /**
+   * Render markdown to ANSI-styled terminal output.
+   * Falls back to raw text if marked is not available.
+   */
+  private _renderMarkdown(text: string): string {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { marked } = require('marked');
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { markedTerminal } = require('marked-terminal');
+      marked.use(markedTerminal());
+      const result = marked(text) as string;
+      // marked-terminal adds a trailing newline; trim it
+      return result.replace(/\n+$/, '\n');
+    } catch {
+      // Fallback: raw output
+      return text;
     }
   }
 
@@ -588,6 +614,59 @@ export class CLIAdapter extends BaseAdapter {
       );
     }
     this._write(`  ${this._style(ANSI.yellow, 'Allow? [y/n]')} `);
+  }
+
+  /**
+   * Interactively prompt the user for tool approval.
+   * Blocks the runner until the user answers y/n.
+   */
+  private _promptApproval(
+    toolName: string,
+    args: Record<string, unknown>,
+  ): Promise<ToolApprovalResult> {
+    return new Promise((resolve) => {
+      // Render the approval info
+      this._write('\n');
+      this._write(
+        `  ${this._style(ANSI.yellow + ANSI.bold, 'Approval required')}: ${this._style(ANSI.bold, toolName)}\n`,
+      );
+      const entries = Object.entries(args);
+      for (const [key, value] of entries.slice(0, 5)) {
+        const valStr =
+          typeof value === 'string'
+            ? value.length > 120
+              ? value.slice(0, 117) + '...'
+              : value
+            : JSON.stringify(value);
+        this._write(`    ${this._style(ANSI.gray, key)}: ${valStr}\n`);
+      }
+      if (entries.length > 5) {
+        this._write(
+          `    ${this._style(ANSI.gray, `... and ${entries.length - 5} more`)}\n`,
+        );
+      }
+
+      // Create a temporary readline for the approval prompt
+      const approvalRl = readline.createInterface({
+        input: process.stdin,
+        output: process.stdout,
+      });
+
+      approvalRl.question(
+        `  ${this._style(ANSI.yellow, 'Allow? [y/n]')} `,
+        (answer: string) => {
+          approvalRl.close();
+          const trimmed = answer.trim().toLowerCase();
+          if (trimmed === 'y' || trimmed === 'yes') {
+            this._write(`  ${this._style(ANSI.green, 'Approved')}\n`);
+            resolve({ approved: true });
+          } else {
+            this._write(`  ${this._style(ANSI.red, 'Denied')}\n`);
+            resolve({ approved: false, reason: 'User denied' });
+          }
+        },
+      );
+    });
   }
 
   private _renderPlanUpdate(steps: PlanItem[]): void {
@@ -686,6 +765,7 @@ export class CLIAdapter extends BaseAdapter {
     this._isInterrupted = false;
     this._hasStreamedContent = false;
     this._isThinking = false;
+    this._contentBuffer = '';
     this._abortController = new AbortController();
 
     // --- @path expansion (Feature 57) ---
@@ -718,8 +798,14 @@ export class CLIAdapter extends BaseAdapter {
       // Emit run_start
       this.emitter.emit({ type: 'run_start' });
 
-      // Create event bridge
-      const bridge = createEventBridge(this.emitter);
+      // Create event bridge with interactive approval
+      const bridge = createEventBridge(this.emitter, {
+        existingHooks: {
+          onToolApproval: async (request) => {
+            return this._promptApproval(request.toolName, request.args);
+          },
+        },
+      });
 
       // Wrap the agent call as a SessionTask (Feature 21)
       const regularTask: SessionTask = {

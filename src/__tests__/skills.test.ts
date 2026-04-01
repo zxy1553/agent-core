@@ -487,6 +487,9 @@ describe('skills prompt integration', () => {
     makePromptContext = (overrides) => ({
       cwd: process.cwd(),
       os: process.platform,
+      osVersion: 'TestOS 1.0',
+      hostname: 'test-host',
+      arch: 'x64',
       shell: 'bash',
       nodeVersion: process.version,
       tools: [],

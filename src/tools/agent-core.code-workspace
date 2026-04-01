@@ -14,6 +14,9 @@
 		},
 		{
 			"path": "../../../aider"
+		},
+		{
+			"path": "F:/UGit/claude-code-main"
 		}
 	],
 	"settings": {}

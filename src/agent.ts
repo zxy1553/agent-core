@@ -17,7 +17,7 @@ import { DEFAULT_MODEL } from './client';
 
 /**
  * An Agent is simply a frozen AgentConfig with defaults applied.
- * This is the object you pass to runAgent / runAgentStream.
+ * This is the object you pass to runAgent.
  */
 export type Agent = Readonly<Required<Pick<AgentConfig, 'name' | 'instructions' | 'model'>> & {
   tools: ToolDefinition[];

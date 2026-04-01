@@ -827,8 +827,8 @@ export async function runAgent(
   // Deferred: telemetry hooks are created after session is available (see below).
 
   // --- Collaboration Mode (Feature 47) ---
-  // Priority: RunOptions.mode > config.mode > default ('code')
-  const effectiveModeId = runtimeMode ?? appConfig?.mode ?? 'code';
+  // Priority: RunOptions.mode > config.mode > default ('execute')
+  const effectiveModeId = runtimeMode ?? appConfig?.mode ?? 'execute';
   const activeMode = getMode(effectiveModeId);
   log().info('Collaboration mode', { mode: activeMode.id, name: activeMode.name });
 
@@ -1341,6 +1341,9 @@ export async function runAgent(
       customInstructions: configInstructions || options?.customInstructions,
       skills: skills.length > 0 ? skills : undefined,
       modeInstructions: activeMode.instructions || undefined,
+      agentName: agent.name,
+      model: effectiveModel,
+      mode: activeMode.id,
       // Plugin context files (Feature 48)
       pluginContext: pluginResults?.contextContents.length
         ? pluginResults.contextContents.join('\n\n')
@@ -2176,24 +2179,6 @@ export async function runAgent(
     }
     shutdownTelemetry().catch(() => { /* already logged inside */ });
   }
-}
-
-// ============================================================================
-// Backward-compatible alias
-// ============================================================================
-
-/**
- * @deprecated Use `runAgent(agent, input, { stream: true, onEvent, ...rest })` instead.
- *
- * Thin wrapper that calls runAgent with stream=true.
- * Kept for backward compatibility during migration.
- */
-export async function runAgentStream(
-  agent: Agent,
-  input: string | LLMContentPart[],
-  options?: RunOptions,
-): Promise<AgentRunResult> {
-  return runAgent(agent, input, { ...options, stream: true });
 }
 
 // ============================================================================
