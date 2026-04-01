@@ -566,7 +566,7 @@ export function switchModel(providerName: string, model: string): void {
     // Different provider -- full switch with overridden model
     // First try to get config from cachedAppConfig (merged config)
     const appProviderConfig = cachedAppConfig?.providers?.[providerName];
-    let clientConfig: ClientConfig | null = null;
+    let clientConfig: ClientConfig | null;
 
     if (appProviderConfig?.apiKey) {
       // Use config from merged config (home + CWD)

@@ -10,6 +10,10 @@
  * - Error handling
  */
 
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
 import {
   SubAgentManager,
   createSubAgentTools,
@@ -25,6 +29,7 @@ import type { Agent } from '../agent';
 import type { ToolDefinition, AgentStreamEvent } from '../types';
 import { AgentStreamEventType } from '../types';
 import { ConversationSession } from '../session';
+import { TeamManager } from '../team';
 
 // ---------------------------------------------------------------------------
 // Mock runAgent to avoid real LLM calls
@@ -275,6 +280,32 @@ describe('SubAgentManager', () => {
       expect(toolNames).not.toContain('send_input');
       expect(toolNames).not.toContain('wait');
       expect(toolNames).not.toContain('close_agent');
+    });
+
+    it('should route team-aware spawn requests through TeamManager', async () => {
+      const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-core-subagent-team-'));
+      const teamManager = new TeamManager({
+        parentAgent: createMockAgent(),
+        parentTools: createMockTools(),
+        dataDir,
+      });
+      teamManager.createTeam('team-one');
+
+      const manager = new SubAgentManager(createManagerConfig({
+        teamManager,
+      }));
+
+      const agentId = await manager.spawn({
+        message: 'Investigate failures',
+        teamName: 'team-one',
+        name: 'tester',
+      });
+
+      expect(agentId).toBe('tester@team-one');
+      expect(manager.listAll()).toHaveLength(0);
+
+      await teamManager.cleanupAll();
+      fs.rmSync(dataDir, { recursive: true, force: true });
     });
   });
 
@@ -545,6 +576,35 @@ describe('createSubAgentTools()', () => {
 
       const result = await spawnTool.execute({ message: 'Should fail' });
       expect(result).toHaveProperty('error');
+    });
+
+    it('should return team metadata when spawning a named teammate', async () => {
+      const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-core-subagent-tools-team-'));
+      const teamManager = new TeamManager({
+        parentAgent: createMockAgent(),
+        parentTools: createMockTools(),
+        dataDir,
+      });
+      teamManager.createTeam('tool-team');
+
+      const manager = new SubAgentManager(createManagerConfig({ teamManager }));
+      const tools = createSubAgentTools(manager, { teamManager });
+      const spawnTool = tools.find((t) => t.name === 'spawn_agent')!;
+
+      const result = await spawnTool.execute({
+        message: 'Do the thing',
+        team_name: 'tool-team',
+        name: 'builder',
+      });
+      const parsed = JSON.parse(result as string);
+      expect(parsed).toEqual({
+        agent_id: 'builder@tool-team',
+        team_name: 'tool-team',
+        name: 'builder',
+      });
+
+      await teamManager.cleanupAll();
+      fs.rmSync(dataDir, { recursive: true, force: true });
     });
   });
 

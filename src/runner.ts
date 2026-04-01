@@ -71,7 +71,7 @@ import {
 import { discoverSkills } from './skills';
 import { getConfig, type AgentCoreConfig } from './config';
 import { evaluatePermission, type PermissionRule } from './permissions';
-import { McpConnectionManager, getMcpProjectManager, type McpProjectManager } from './mcp';
+import { getMcpProjectManager, type McpProjectManager } from './mcp';
 import { TurnDiffTracker } from './diffTracker';
 import { CheckpointManager } from './checkpoint';
 import { LintRunner, isFileEditingTool, formatLintErrors } from './lint';
@@ -108,6 +108,8 @@ import { createConfigHooks, type HooksConfig, type HooksSystemConfig } from './h
 import { BackgroundTaskManager, buildNotificationMessage } from './backgroundTask';
 import { createBackgroundTaskTools } from './tools/backgroundTaskTools';
 import { SubAgentManager, createSubAgentTools } from './subAgent';
+import { TeamManager } from './team';
+import { createTeamTools } from './tools/teamTools';
 import {
   applyToolSelection,
   ToolSelectorState,
@@ -757,6 +759,8 @@ export async function runAgent(
     mode: runtimeMode,
     agentDefinition: agentDefinitionName,
     enableSubAgents: _runtimeEnableSubAgents,
+    teamName: runtimeTeamName,
+    teamAgentName: runtimeTeamAgentName,
   } = options || {};
 
   // --- Agent Definitions Integration (Feature 38 + 69) ---
@@ -935,7 +939,6 @@ export async function runAgent(
   // --- MCP Tool Discovery (Feature 9 + Feature 63 + Feature 69) ---
   // Feature 69: When assembled.mcpServerFilter is set, only connect to those servers.
   let mcpProjectManager: McpProjectManager | undefined;
-  let mcpManager: McpConnectionManager | undefined;
   if (appConfig?.mcpServers && Object.keys(appConfig.mcpServers).length > 0) {
     try {
       // Feature 69: filter MCP servers by agent definition
@@ -959,7 +962,6 @@ export async function runAgent(
       if (Object.keys(mcpServersToConnect).length > 0) {
         mcpProjectManager = getMcpProjectManager(process.cwd(), mcpServersToConnect);
         const mcpTools = await mcpProjectManager.getTools();
-        mcpManager = mcpProjectManager.getConnectionManager() ?? undefined;
 
         // Attach config-driven categories to MCP tools for semantic tool selection
         if (mcpTools.length > 0) {
@@ -1017,7 +1019,6 @@ export async function runAgent(
         if (mcpProjectManager) {
           // Merge into existing project manager
           const pluginMcpTools = await mcpProjectManager.mergeServers(pluginResults.mcpServers);
-          mcpManager = mcpProjectManager.getConnectionManager() ?? undefined;
           if (pluginMcpTools.length > effectiveTools.filter(t => t.name.includes('__')).length) {
             // New tools were added
             const newToolCount = pluginMcpTools.length - effectiveTools.filter(t => t.name.includes('__')).length;
@@ -1032,7 +1033,6 @@ export async function runAgent(
           // No base MCP config -- create project manager from plugin servers
           mcpProjectManager = getMcpProjectManager(process.cwd(), pluginResults.mcpServers);
           const pluginMcpTools = await mcpProjectManager.getTools();
-          mcpManager = mcpProjectManager.getConnectionManager() ?? undefined;
           if (pluginMcpTools.length > 0) {
             log().info(`Merged ${pluginMcpTools.length} plugin MCP tool(s)`);
             effectiveTools = [...effectiveTools, ...pluginMcpTools];
@@ -1068,6 +1068,37 @@ export async function runAgent(
   effectiveTools = [...effectiveTools, ...bgTaskTools];
   log().info(`Background task tools registered (${bgTaskTools.length} tools)`);
 
+  // --- Team System (Feature 23) ---
+  const currentTeamAgentName = runtimeTeamAgentName || 'team-lead';
+  const activeTeamNameRef: { current?: string } = { current: runtimeTeamName };
+  const teamManager = new TeamManager({
+    parentAgent: agent,
+    parentTools: effectiveTools,
+    maxDepth: appConfig?.subAgents?.maxDepth,
+    maxConcurrent: appConfig?.subAgents?.maxConcurrent,
+    parentSignal: signal,
+    model: effectiveModel,
+    emitEvent: onEvent ? (event: AgentStreamEvent) => {
+      try { onEvent(event); } catch (err) {
+        log().error('Error in team onEvent callback', { error: String(err) });
+      }
+    } : undefined,
+    runOptions: {
+      hooks: initialHooks,
+      truncation,
+      mode: runtimeMode,
+    },
+  });
+
+  const baseTeamTools = createTeamTools(teamManager, {
+    currentAgentName: currentTeamAgentName,
+    getTeamName: () => activeTeamNameRef.current,
+    includeCreateTeam: true,
+    includeCollaborationTools: !!activeTeamNameRef.current,
+  });
+  effectiveTools = [...effectiveTools, ...baseTeamTools];
+  log().info(`Team tools registered (${baseTeamTools.length} tools)`);
+
   // --- Sub-Agent / Multi-Agent System (Feature 18 + 69) ---
   // Feature 69: subAgents flag resolved by assembleRuntime().
   const subAgentsEnabled = assembled.features.subAgents;
@@ -1090,8 +1121,9 @@ export async function runAgent(
         truncation,
         mode: runtimeMode,
       },
+      teamManager,
     });
-    const subAgentTools = createSubAgentTools(subAgentManager);
+    const subAgentTools = createSubAgentTools(subAgentManager, { teamManager });
     effectiveTools = [...effectiveTools, ...subAgentTools];
     log().info(`Sub-agent tools registered (${subAgentTools.length} tools)`);
   }
@@ -1521,6 +1553,27 @@ export async function runAgent(
       // Reset fallback sticky retry states at turn boundary (Feature 50)
       fallbackHandler.resetTurn();
 
+      if (activeTeamNameRef.current) {
+        try {
+          const unreadMessages = await teamManager.readUnreadInbox(
+            activeTeamNameRef.current,
+            currentTeamAgentName,
+          );
+          for (const teamMessage of unreadMessages) {
+            session.addMessage({
+              role: 'system',
+              content: `[Team message from ${teamMessage.from}] ${teamMessage.text}`,
+            });
+          }
+        } catch (err) {
+          log().warn('Failed to inject unread team mailbox messages', {
+            teamName: activeTeamNameRef.current,
+            agentName: currentTeamAgentName,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+
       const request: LLMRequest = {
         model: currentModel,
         instructions: configInstructions || agent.instructions,
@@ -1861,6 +1914,29 @@ export async function runAgent(
           for (let i = 0; i < records.length; i++) {
             const record = records[i];
             const call = turnToolCalls[i];
+
+            if (record.toolName === 'create_team' && typeof record.result === 'string') {
+              try {
+                const parsed = JSON.parse(record.result) as { team_name?: string };
+                if (parsed.team_name) {
+                  activeTeamNameRef.current = parsed.team_name;
+                  const collaborationTools = createTeamTools(teamManager, {
+                    currentAgentName: currentTeamAgentName,
+                    getTeamName: () => activeTeamNameRef.current,
+                    includeCreateTeam: false,
+                    includeCollaborationTools: true,
+                  });
+                  effectiveTools = [
+                    ...effectiveTools.filter((tool) => !['send_message', 'team_create_task', 'team_list_tasks', 'team_update_task'].includes(tool.name)),
+                    ...collaborationTools,
+                  ];
+                  llmTools = toLLMTools(effectiveTools);
+                }
+              } catch {
+                // Ignore create_team result parse failures.
+              }
+            }
+
             toolCallRecords.push(record);
             workflowState = updateWorkflowStateFromTool(workflowState, record.toolName);
 
@@ -1939,6 +2015,28 @@ export async function runAgent(
               appConfig,
               assembled.permissionRules,
             );
+
+            if (record.toolName === 'create_team' && typeof record.result === 'string') {
+              try {
+                const parsed = JSON.parse(record.result) as { team_name?: string };
+                if (parsed.team_name) {
+                  activeTeamNameRef.current = parsed.team_name;
+                  const collaborationTools = createTeamTools(teamManager, {
+                    currentAgentName: currentTeamAgentName,
+                    getTeamName: () => activeTeamNameRef.current,
+                    includeCreateTeam: false,
+                    includeCollaborationTools: true,
+                  });
+                  effectiveTools = [
+                    ...effectiveTools.filter((tool) => !['send_message', 'team_create_task', 'team_list_tasks', 'team_update_task'].includes(tool.name)),
+                    ...collaborationTools,
+                  ];
+                  llmTools = toLLMTools(effectiveTools);
+                }
+              } catch {
+                // Ignore create_team result parse failures.
+              }
+            }
 
             toolCallRecords.push(record);
             workflowState = updateWorkflowStateFromTool(workflowState, record.toolName);
@@ -2265,12 +2363,28 @@ export async function runAgent(
   }
 
   } finally {
-    // Fire-and-forget cleanup: sub-agents and telemetry.
+    // Fire-and-forget cleanup: sub-agents, teams, and telemetry.
     // Note: MCP connections are NOT shut down here -- they persist at project level
     // and are cleaned up by process exit handlers (Feature 63: Per-Project mode).
+    if (activeTeamNameRef.current) {
+      teamManager.setMemberActive(activeTeamNameRef.current, currentTeamAgentName, false).catch((err) => {
+        log().warn('Team member activity cleanup error (non-fatal)', {
+          teamName: activeTeamNameRef.current,
+          agentName: currentTeamAgentName,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
+    }
     if (subAgentManager) {
       subAgentManager.closeAll('run_complete').catch((err) => {
         log().warn('Sub-agent cleanup error (non-fatal)', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
+    }
+    if (!runtimeTeamName) {
+      teamManager.cleanupAll().catch((err) => {
+        log().warn('Team cleanup error (non-fatal)', {
           error: err instanceof Error ? err.message : String(err),
         });
       });

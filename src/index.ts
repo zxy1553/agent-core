@@ -369,7 +369,40 @@ export type {
   SubAgentManagerConfig,
   SubAgentInfo,
   SubAgentWaitResult,
+  SpawnSubAgentOptions,
+  CreateSubAgentToolsOptions,
 } from './subAgent';
+
+// Team System (Feature #23)
+export {
+  TeamManager,
+  sanitizeAgentName,
+  formatAgentId,
+  getDefaultTeamDataDir,
+  getGlobalTeamDataDir,
+  getEffectiveTeamDataDir,
+  readTeamFile,
+  writeTeamFile,
+} from './team';
+export type {
+  TeamFile,
+  TeamMember,
+  TeamState,
+  TeamManagerConfig,
+  SpawnTeammateOptions,
+} from './team';
+export {
+  createTeamTools,
+} from './tools/teamTools';
+export type { CreateTeamToolsOptions } from './tools/teamTools';
+export type {
+  TeamMessage,
+  StructuredMessage,
+} from './teamMailbox';
+export type {
+  SharedTask,
+  SharedTaskStatus,
+} from './teamTasks';
 
 // Agent Definitions (Feature #38)
 export {

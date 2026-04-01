@@ -1,4 +1,7 @@
-﻿import {
+﻿import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import {
   runAgent,
   createRunOptions,
   createStreamEvent,
@@ -9,7 +12,8 @@ import type { Agent } from '../agent';
 import { cleanupClient, initializeClient } from '../client';
 import type { LLMProvider, LLMResponse, LLMStreamEvent, LLMRequest } from '../llm';
 import { registerProvider } from '../llm';
-
+import { createTeamTools } from '../tools/teamTools';
+import { TeamManager } from '../team';
 // ---------------------------------------------------------------------------
 // Mock LLM provider for testing
 // ---------------------------------------------------------------------------
@@ -208,7 +212,8 @@ model: 'gpt-5.4-pro',
       const firstRequest = (provider.complete as jest.Mock).mock.calls[0][0] as LLMRequest;
       expect(firstRequest.instructions).toContain('Test instructions');
       expect(firstRequest.instructions).toContain('Proactive Problem-Solving');
-      expect(firstRequest.instructions).toContain('Do what is asked 鈥?nothing more, nothing less.');
+      expect(firstRequest.instructions).toContain('Do what is asked');
+      expect(firstRequest.instructions).toContain('nothing more, nothing less.');
     });
 
     it('should handle aborted signal', async () => {
@@ -701,6 +706,68 @@ model: 'gpt-5.4-pro',
   // Parallel Tool Execution (Feature #15)
   // =========================================================================
 
+  describe('Feature 23 team integration', () => {
+    it('should expose create_team when sub-agents are enabled', async () => {
+      const provider = createMockProvider();
+      cleanupClient();
+      registerProvider('mock-team-tools', () => provider);
+      initializeClient(
+        { apiKey: 'test-key', baseURL: 'https://test.example.com' },
+        'mock-team-tools',
+      );
+
+      await runAgent(mockAgent, 'Create a team', {
+        enableSubAgents: true,
+      });
+
+      const request = (provider.complete as jest.Mock).mock.calls[0][0] as LLMRequest;
+      const toolNames = (request.tools ?? []).map((tool) => tool.function.name);
+      expect(toolNames).toContain('create_team');
+      expect(toolNames).toContain('spawn_agent');
+    });
+
+    it('should inject unread team mailbox messages before the LLM request', async () => {
+      const uniqueTeamName = `mailbox-team-${Date.now()}`;
+      const teamManager = new TeamManager({
+        parentAgent: mockAgent,
+        parentTools: [],
+      });
+      teamManager.createTeam(uniqueTeamName);
+      await teamManager.sendMessage(uniqueTeamName, 'teammate', 'team-lead', 'Please review the patch');
+
+      const provider = createMockProvider();
+      cleanupClient();
+      registerProvider('mock-team-mailbox', () => provider);
+      initializeClient(
+        { apiKey: 'test-key', baseURL: 'https://test.example.com' },
+        'mock-team-mailbox',
+      );
+
+      await runAgent(mockAgent, 'Continue working', {
+        teamName: uniqueTeamName,
+        teamAgentName: 'team-lead',
+        enableSubAgents: true,
+      });
+
+      const request = (provider.complete as jest.Mock).mock.calls[0][0] as LLMRequest;
+      const contents = request.messages.map((message) => {
+        if (typeof message.content === 'string') {
+          return message.content;
+        }
+        if (Array.isArray(message.content)) {
+          return message.content
+            .map((part) => (part.type === 'text' ? part.text : ''))
+            .join(' ');
+        }
+        return '';
+      });
+
+      expect(contents.some((content) => content.includes('[Team message from teammate] Please review the patch'))).toBe(true);
+
+      await teamManager.deleteTeam(uniqueTeamName);
+    });
+  });
+
   describe('parallel tool execution', () => {
     it('should execute parallel-safe tools concurrently (faster than serial)', async () => {
       // Two tools that each take ~100ms, parallel should finish in ~100ms, serial ~200ms
@@ -764,9 +831,24 @@ model: 'gpt-5.4-pro',
         'mock-parallel',
       );
 
-      const startTime = Date.now();
+      let activeCalls = 0;
+      let observedParallel = false;
+      slowToolA.execute = jest.fn().mockImplementation(async () => {
+        activeCalls += 1;
+        if (activeCalls > 1) observedParallel = true;
+        await new Promise(r => setTimeout(r, DELAY));
+        activeCalls -= 1;
+        return 'result_a';
+      });
+      slowToolB.execute = jest.fn().mockImplementation(async () => {
+        activeCalls += 1;
+        if (activeCalls > 1) observedParallel = true;
+        await new Promise(r => setTimeout(r, DELAY));
+        activeCalls -= 1;
+        return 'result_b';
+      });
+
       const result = await runAgent(agentWithParallelTools, 'Run both');
-      const elapsed = Date.now() - startTime;
 
       expect(result.success).toBe(true);
       expect(result.output).toBe('Done with parallel tools');
@@ -774,13 +856,9 @@ model: 'gpt-5.4-pro',
       expect(result.toolCalls[0].toolName).toBe('slow_read_a');
       expect(result.toolCalls[1].toolName).toBe('slow_read_b');
 
-      // Both tools were called
       expect(slowToolA.execute).toHaveBeenCalledWith({ input: 'a' });
       expect(slowToolB.execute).toHaveBeenCalledWith({ input: 'b' });
-
-      // Parallel: should be closer to DELAY than 2*DELAY
-      // Use generous margin for CI: just confirm it's less than 2*DELAY + margin
-      expect(elapsed).toBeLessThan(DELAY * 2 + 50);
+      expect(observedParallel).toBe(true);
     });
 
     it('should fall back to serial when any tool has supportsParallel=false', async () => {
@@ -1047,14 +1125,28 @@ model: 'gpt-5.4-pro',
         'mock-default',
       );
 
-      const startTime = Date.now();
+      let activeCalls = 0;
+      let observedParallel = false;
+      toolNoField1.execute = jest.fn().mockImplementation(async () => {
+        activeCalls += 1;
+        if (activeCalls > 1) observedParallel = true;
+        await new Promise(r => setTimeout(r, 50));
+        activeCalls -= 1;
+        return 'nf1';
+      });
+      toolNoField2.execute = jest.fn().mockImplementation(async () => {
+        activeCalls += 1;
+        if (activeCalls > 1) observedParallel = true;
+        await new Promise(r => setTimeout(r, 50));
+        activeCalls -= 1;
+        return 'nf2';
+      });
+
       const result = await runAgent(agentDefault, 'Run defaults');
-      const elapsed = Date.now() - startTime;
 
       expect(result.success).toBe(true);
       expect(result.toolCalls).toHaveLength(2);
-      // Should execute in parallel (both 50ms each), total < 150ms
-      expect(elapsed).toBeLessThan(150);
+      expect(observedParallel).toBe(true);
     });
   });
 });

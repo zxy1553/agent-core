@@ -20,6 +20,19 @@ import { AgentStreamEventType, ToolErrorType } from './types';
 import { ConversationSession } from './session';
 import { runAgent } from './runner';
 import { getLogger } from './logger';
+import type { TeamManager } from './team';
+
+export interface SpawnSubAgentOptions {
+  message: string;
+  agentType?: string;
+  teamName?: string;
+  name?: string;
+  model?: string;
+}
+
+export interface CreateSubAgentToolsOptions {
+  teamManager?: TeamManager;
+}
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -67,6 +80,8 @@ export interface SubAgentManagerConfig {
   model?: string;
   /** RunOptions overrides applied to each sub-agent run. */
   runOptions?: Partial<RunOptions>;
+  /** Optional team manager used for team-aware teammate spawning. */
+  teamManager?: TeamManager;
 }
 
 /** Runtime info for a single sub-agent. */
@@ -161,14 +176,32 @@ export class SubAgentManager {
   /**
    * Spawn a new sub-agent with an initial task message.
    *
-   * @param message - Initial task / prompt for the sub-agent
-   * @param agentType - Optional agent type name for config lookup
-   * @returns The sub-agent ID
+   * Accepts either the legacy `(message, agentType)` signature or a structured
+   * options object for team-aware spawning.
    */
-  async spawn(message: string, agentType?: string): Promise<string> {
+  async spawn(messageOrOptions: string | SpawnSubAgentOptions, agentType?: string): Promise<string> {
+    const spawnOptions: SpawnSubAgentOptions = typeof messageOrOptions === 'string'
+      ? { message: messageOrOptions, agentType }
+      : messageOrOptions;
+
+    const message = spawnOptions.message;
+
     // Validate message
     if (!message || message.trim().length === 0) {
       throw new Error('Empty message cannot be sent to a sub-agent.');
+    }
+
+    if (spawnOptions.teamName && spawnOptions.name) {
+      if (!this.config.teamManager) {
+        throw new Error('Team manager is not configured for team-based spawning.');
+      }
+      return await this.config.teamManager.spawnTeammate({
+        teamName: spawnOptions.teamName,
+        name: spawnOptions.name,
+        prompt: message,
+        agentType: spawnOptions.agentType,
+        model: spawnOptions.model,
+      });
     }
 
     // Check depth limit
@@ -194,7 +227,7 @@ export class SubAgentManager {
 
     // Create isolated session
     const session = new ConversationSession({
-      model: this.config.model || this.config.parentAgent.model,
+      model: spawnOptions.model || this.config.model || this.config.parentAgent.model,
       instructions: this.config.parentAgent.instructions,
     });
 
@@ -209,7 +242,7 @@ export class SubAgentManager {
       this.config.parentAgent,
       childTools,
       id,
-      agentType,
+      spawnOptions.agentType,
     );
 
     // Prepare done promise tracking
@@ -237,7 +270,7 @@ export class SubAgentManager {
       data: {
         agentId: id,
         depth: childDepth,
-        agentType: agentType || 'default',
+        agentType: spawnOptions.agentType || 'default',
         task: message.substring(0, 200),
       },
     });
@@ -245,7 +278,7 @@ export class SubAgentManager {
     log().info('Sub-agent spawned', {
       agentId: id,
       depth: childDepth,
-      agentType: agentType || 'default',
+      agentType: spawnOptions.agentType || 'default',
       parentModel: this.config.parentAgent.model,
     });
 
@@ -613,19 +646,26 @@ function createChildAgent(
  * @param manager - The SubAgentManager to bind the tools to.
  * @returns Array of four ToolDefinition objects.
  */
-export function createSubAgentTools(manager: SubAgentManager): ToolDefinition[] {
+export function createSubAgentTools(
+  manager: SubAgentManager,
+  options?: CreateSubAgentToolsOptions,
+): ToolDefinition[] {
   const spawnAgentTool: ToolDefinition = {
     name: 'spawn_agent',
     description:
       'Spawn a sub-agent for a well-scoped task. Returns the agent ID for ' +
       'subsequent communication via send_input, wait, and close_agent. ' +
       'Use this to delegate complex subtasks, run tests in isolation, or ' +
-      'get a second opinion from a fresh context.',
+      'get a second opinion from a fresh context. When team_name and name are set, ' +
+      'the agent is registered as a named teammate with mailbox and shared task access.',
     parameters: {
       type: 'object',
       properties: {
         message: { type: 'string', description: 'Initial task for the new agent. Include scope, constraints, and expected output.' },
         agent_type: { type: 'string', description: 'Optional agent type. Use an explicit type when delegating to a specialized agent.' },
+        team_name: { type: 'string', description: 'Optional team to register the spawned agent in.' },
+        name: { type: 'string', description: 'Human-readable name for the teammate. Required when team_name is set.' },
+        model: { type: 'string', description: 'Optional model override for the spawned teammate.' },
       },
       required: ['message'],
     },
@@ -634,9 +674,26 @@ export function createSubAgentTools(manager: SubAgentManager): ToolDefinition[] 
     execute: async (args: Record<string, unknown>) => {
       const message = args.message as string;
       const agentType = args.agent_type as string | undefined;
+      const teamName = args.team_name as string | undefined;
+      const teammateName = args.name as string | undefined;
+      const model = args.model as string | undefined;
 
       try {
-        const agentId = await manager.spawn(message, agentType);
+        if (teamName && teammateName) {
+          if (!options?.teamManager) {
+            throw new Error('Team manager is not available for team spawning.');
+          }
+          const agentId = await manager.spawn({
+            message,
+            agentType,
+            teamName,
+            name: teammateName,
+            model,
+          });
+          return JSON.stringify({ agent_id: agentId, team_name: teamName, name: teammateName });
+        }
+
+        const agentId = await manager.spawn({ message, agentType, model });
         return JSON.stringify({ agent_id: agentId });
       } catch (err) {
         const errMsg = err instanceof Error ? err.message : String(err);

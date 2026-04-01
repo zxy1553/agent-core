@@ -432,6 +432,18 @@ export interface RunOptions<TContext = unknown> {
    * RunOptions takes precedence over config.
    */
   enableSubAgents?: boolean;
+
+  /**
+   * Optional active team name for this run (Feature 23).
+   * When set, team mailbox messages and shared task tools become available.
+   */
+  teamName?: string;
+
+  /**
+   * Optional current agent/member name inside the active team (Feature 23).
+   * Defaults to "team-lead" for root runs when omitted.
+   */
+  teamAgentName?: string;
 }
 
 /**

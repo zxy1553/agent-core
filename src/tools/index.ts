@@ -123,6 +123,12 @@ export {
   USER_MEMORY_MAX_BYTES,
 } from './memoryTool';
 
+// Team tools
+export {
+  createTeamTools,
+} from './teamTools';
+export type { CreateTeamToolsOptions } from './teamTools';
+
 // Truncation utilities
 export {
   truncateOutput,

@@ -922,7 +922,7 @@ export class HTTPAdapter extends BaseAdapter {
       }
 
       // Resolve and validate path
-      const resolved = require('path').resolve(newPath);
+      const resolved = path.resolve(newPath);
 
       // Check if directory exists
       if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
@@ -938,7 +938,7 @@ export class HTTPAdapter extends BaseAdapter {
 
       // Clear all existing sessions (like opening a new folder in VSCode)
       const sessionCount = this._sessions.size;
-      for (const [sessionId, state] of this._sessions.entries()) {
+      for (const [, state] of this._sessions.entries()) {
         // Close all SSE connections for this session
         for (const client of state.clients.values()) {
           try {
