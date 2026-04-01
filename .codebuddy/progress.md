@@ -895,3 +895,11 @@
   - Build: 0 TypeScript errors, 0 new lint errors
   - Backward compatible: old fields in agent-core.json still read if present
   - Design reference: Claude Code .claude/settings.json + .mcp.json separation, OpenCode .opencode/ directory structure, Gemini CLI ~/.gemini/settings.json + extensions/, Aider .env + .aider.conf.yml split
+
+[2026-04-01 17:48] Task ID: 23 - Agent Team - Status: DONE
+  - Added team runtime modules: `src/team.ts`, `src/teamMailbox.ts`, `src/teamTasks.ts`, `src/tools/teamTools.ts`
+  - Extended `spawn_agent` to support named teammate spawning with `team_name` and `name`
+  - Integrated team tools and unread mailbox injection into `src/runner.ts`
+  - Exported team APIs through `src/index.ts` and `src/tools/index.ts`
+  - Added focused coverage in `src/__tests__/team.test.ts`, plus team integration assertions in `src/__tests__/subAgent.test.ts` and `src/__tests__/runner.test.ts`
+  - Verification: `npm exec jest src/__tests__/team.test.ts --no-coverage`, `npm exec jest src/__tests__/subAgent.test.ts --no-coverage`, `npm exec jest src/__tests__/runner.test.ts --no-coverage`, `npm run build`, `npm run lint`
