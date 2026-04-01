@@ -69,6 +69,8 @@ export const ConfigSchema = z.object({
   }).optional(),
 
   // MCP servers (stdio + streamable HTTP)
+  // NOTE (Feature 71): Prefer defining MCP servers in a separate mcp.json file.
+  // This field is still supported for backward compatibility.
   mcpServers: z.record(z.string(), McpServerConfigSchema).optional(),
 
   // Context management
@@ -251,6 +253,9 @@ export const ConfigSchema = z.object({
   }).optional(),
 
   // Named Agent Definitions (Feature 69)
+  // NOTE (Feature 71): Prefer defining agents as markdown files in
+  // .agent-core/agents/ (project) or ~/.agent-core/agents/ (user).
+  // This field is still supported for backward compatibility.
   agents: z.record(z.string(), AgentDefinitionSchema).optional(),
 
   // Default agent name (Feature 69)
@@ -272,6 +277,17 @@ export const DEFAULT_CONFIG: AgentCoreConfig = {};
 const CWD_CONFIG_FILENAME = 'agent-core.json';
 const HOME_CONFIG_DIR = '.agent-core';
 const HOME_CONFIG_FILENAME = 'config.json';
+
+/**
+ * Standalone MCP server config file (Feature 71).
+ * Lives alongside agent-core.json in CWD. Takes precedence over
+ * mcpServers defined inside agent-core.json.
+ *
+ * Format: { "mcpServers": { ... } }
+ *
+ * Reference: Claude Code uses .mcp.json for the same purpose.
+ */
+export const MCP_CONFIG_FILENAME = 'mcp.json';
 
 // ============================================================================
 // Variable substitution
@@ -311,6 +327,14 @@ function substituteDeep(obj: unknown): unknown {
 // ============================================================================
 // File reading
 // ============================================================================
+
+/**
+ * Zod schema for the standalone mcp.json file (Feature 71).
+ * Only allows the mcpServers key.
+ */
+const McpFileSchema = z.object({
+  mcpServers: z.record(z.string(), McpServerConfigSchema).optional(),
+}).strict();
 
 /**
  * Read and parse a JSON config file. Returns null if the file does not exist.
@@ -464,6 +488,31 @@ export async function loadConfig(
     log().debug(`Loaded CWD config from ${cwdConfigPath}`);
     const cwdSub = substituteDeep(cwdRaw) as Record<string, unknown>;
     merged = deepMerge(merged, cwdSub);
+  }
+
+  // Layer 3.5 (Feature 71): Standalone mcp.json -- MCP servers in a separate file.
+  // mcpServers from mcp.json override those from agent-core.json (deep merge).
+  const mcpConfigPath = path.join(cwd, MCP_CONFIG_FILENAME);
+  const mcpRaw = readConfigFile(mcpConfigPath);
+  if (mcpRaw) {
+    const mcpSub = substituteDeep(mcpRaw) as Record<string, unknown>;
+    // Validate mcp.json structure
+    const mcpParsed = McpFileSchema.safeParse(mcpSub);
+    if (mcpParsed.success) {
+      if (mcpParsed.data.mcpServers) {
+        // Merge MCP servers: mcp.json servers override same-named servers from agent-core.json
+        const existingMcp = (merged.mcpServers as Record<string, unknown>) || {};
+        merged.mcpServers = { ...existingMcp, ...mcpParsed.data.mcpServers };
+        log().debug(`Loaded MCP config from ${mcpConfigPath}`, {
+          serverCount: Object.keys(mcpParsed.data.mcpServers).length,
+        });
+      }
+    } else {
+      const issues = mcpParsed.error.issues
+        .map((i) => `  - ${i.path.join('.')}: ${i.message}`)
+        .join('\n');
+      log().warn(`Invalid mcp.json (ignored):\n${issues}`);
+    }
   }
 
   // Layer 4: AGENT_CORE_* env var overrides

@@ -1,38 +1,6 @@
 {
   "provider": "venus",
-  "providers": {
-    "timi": {
-      "apiKey": "{env:TIMI_API_KEY}",
-      "baseURL": "http://api.timiai.woa.com/ai_api_manage/llmproxy",
-      "model": "gpt-5.4-pro",
-      "displayLabel": "Timi",
-      "models": {
-        "gpt-5.4-pro":                { "name": "GPT-5.4 Pro",                "contextWindow": 128000 },
-        "gpt-5.4":                    { "name": "GPT-5.4",                    "contextWindow": 128000 },
-        "gemini-3.1-pro-preview":     { "name": "Gemini 3.1 Pro Preview",     "contextWindow": 1048576 },
-        "gemini-3.1-pro-preview-bft": { "name": "Gemini 3.1 Pro Preview BFT", "contextWindow": 1048576 },
-        "gemini-2.5-pro":             { "name": "Gemini 2.5 Pro",             "contextWindow": 1048576 },
-        "claude-opus-4.5":            { "name": "Claude Opus 4.5",            "contextWindow": 200000 },
-        "claude-sonnet-4.6":          { "name": "Claude Sonnet 4.6",          "contextWindow": 200000 },
-        "claude-opus-4.6":            { "name": "Claude Opus 4.6",            "contextWindow": 200000 }
-      }
-    },
-    "venus": {
-      "apiKey": "{env:VENUS_API_KEY}",
-      "baseURL": "http://v2.open.venus.oa.com/llmproxy",
-      "model": "gpt-5.4",
-      "displayLabel": "Venus",
-      "models": {
-        "claude-opus-4-6":          { "name": "Claude Opus 4.6",   "contextWindow": 200000 },
-        "gpt-5.4":                  { "name": "GPT-5.4",           "contextWindow": 128000 },
-        "claude-opus-4-5-20251101": { "name": "Claude Opus 4.5",   "contextWindow": 200000 },
-        "claude-sonnet-4-6":        { "name": "Claude Sonnet 4.6", "contextWindow": 200000 },
-        "gemini-3.1-pro":           { "name": "Gemini 3.1 Pro",    "contextWindow": 1048576 },
-        "kimi-k2.5":                { "name": "Kimi K2.5",         "contextWindow": 128000 },
-        "glm-5":                    { "name": "GLM-5",             "contextWindow": 128000 }
-      }
-    }
-  },
+  "model": "claude-sonnet-4-6",
   "tools": {
     "approval": "auto",
     "exclude": [],
@@ -53,25 +21,8 @@
   "instructions": "",
   "projectDocMaxBytes": 32768,
   "logLevel": "info",
-  "mcpServers": {
-    "filesystem": {
-      "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-filesystem", "./"],
-      "timeout": 30000
-    },
-    "remote-api": {
-      "url": "https://api.example.com/mcp",
-      "transportType": "streamable-http",
-      "headers": {
-        "Authorization": "Bearer {env:MCP_API_TOKEN}"
-      },
-      "timeout": 60000
-    },
-    "disabled-server": {
-      "command": "npx",
-      "args": ["-y", "some-mcp-server"],
-      "disabled": true
-    }
+  "plugins": {
+    "enabled": true
   },
   "toolSelector": {
     "enabled": true,

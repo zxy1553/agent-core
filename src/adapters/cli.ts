@@ -1202,7 +1202,7 @@ export class CLIAdapter extends BaseAdapter {
             if (totalCount === 0) {
               this._writeln('  No agent definitions found.');
               this._writeln(`  Place .md files in ${this._style(ANSI.cyan, '.agent-core/agents/')} to define agents.`);
-              this._writeln(`  Or add agents to ${this._style(ANSI.cyan, 'agent-core.json')} under the "agents" key.`);
+              this._writeln(`  Or in ${this._style(ANSI.cyan, '~/.agent-core/agents/')} for user-global agents.`);
               return true;
             }
             this._writeln(`  ${this._style(ANSI.bold, `Agent Definitions (${totalCount}):`)}`);

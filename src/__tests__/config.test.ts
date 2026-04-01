@@ -670,3 +670,156 @@ describe('Full priority chain: defaults < home < CWD < env < runtime', () => {
     expect(config.logLevel).toBe('warn');
   });
 });
+
+// ---------------------------------------------------------------------------
+// AC-71: Configuration Separation -- mcp.json loading (Feature 71)
+// ---------------------------------------------------------------------------
+describe('AC-71: mcp.json configuration separation', () => {
+  let tmpDir: string;
+
+  beforeEach(() => {
+    tmpDir = makeTmpDir();
+    resetConfig();
+  });
+
+  afterEach(() => {
+    cleanDir(tmpDir);
+    resetConfig();
+  });
+
+  test('AC-71.1: mcp.json mcpServers are loaded into config', async () => {
+    // Write mcp.json with servers
+    writeConfig(tmpDir, 'mcp.json', {
+      mcpServers: {
+        testServer: {
+          command: 'node',
+          args: ['server.js'],
+        },
+      },
+    });
+
+    const config = await loadConfig({ cwd: tmpDir, homeDir: tmpDir });
+    const testServer = config.mcpServers?.testServer as { command: string; args?: string[] } | undefined;
+    expect(testServer?.command).toBe('node');
+    expect(testServer?.args).toEqual(['server.js']);
+  });
+
+  test('AC-71.2: mcp.json mcpServers override agent-core.json mcpServers', async () => {
+    // agent-core.json has server with old config
+    writeConfig(tmpDir, 'agent-core.json', {
+      mcpServers: {
+        myServer: {
+          command: 'old-command',
+          args: ['old-arg'],
+        },
+        otherServer: {
+          command: 'keep-this',
+        },
+      },
+    });
+
+    // mcp.json overrides myServer
+    writeConfig(tmpDir, 'mcp.json', {
+      mcpServers: {
+        myServer: {
+          command: 'new-command',
+          args: ['new-arg'],
+        },
+      },
+    });
+
+    const config = await loadConfig({ cwd: tmpDir, homeDir: tmpDir });
+    const myServer = config.mcpServers?.myServer as { command: string; args?: string[] } | undefined;
+    const otherServer = config.mcpServers?.otherServer as { command: string } | undefined;
+
+    // mcp.json wins for myServer
+    expect(myServer?.command).toBe('new-command');
+    expect(myServer?.args).toEqual(['new-arg']);
+
+    // otherServer from agent-core.json is preserved
+    expect(otherServer?.command).toBe('keep-this');
+  });
+
+  test('AC-71.3: missing mcp.json is not an error', async () => {
+    // Only agent-core.json, no mcp.json
+    writeConfig(tmpDir, 'agent-core.json', {
+      model: 'test-model',
+    });
+
+    const config = await loadConfig({ cwd: tmpDir, homeDir: tmpDir });
+    expect(config.model).toBe('test-model');
+    // No error thrown
+  });
+
+  test('AC-71.4: {env:VAR} substitution works in mcp.json', async () => {
+    const testToken = 'mcp-test-token-12345';
+    process.env['__MCP_TEST_TOKEN__'] = testToken;
+
+    writeConfig(tmpDir, 'mcp.json', {
+      mcpServers: {
+        authServer: {
+          url: 'https://api.example.com/mcp',
+          transportType: 'streamable-http',
+          headers: {
+            Authorization: 'Bearer {env:__MCP_TEST_TOKEN__}',
+          },
+        },
+      },
+    });
+
+    const config = await loadConfig({ cwd: tmpDir, homeDir: tmpDir });
+    const authServer = config.mcpServers?.authServer as { url: string; headers?: Record<string, string> } | undefined;
+    expect(authServer?.headers?.Authorization).toBe(`Bearer ${testToken}`);
+
+    delete process.env['__MCP_TEST_TOKEN__'];
+  });
+
+  test('invalid mcp.json is ignored with warning (does not crash)', async () => {
+    // Write mcp.json with invalid extra field (strict mode)
+    writeConfig(tmpDir, 'mcp.json', {
+      mcpServers: {
+        testServer: { command: 'node' },
+      },
+      invalidField: 'should cause warning',
+    });
+
+    // Should not throw -- invalid mcp.json is ignored
+    const config = await loadConfig({ cwd: tmpDir, homeDir: tmpDir });
+    // mcpServers from invalid mcp.json should NOT be loaded
+    expect(config.mcpServers).toBeUndefined();
+  });
+
+  test('mcp.json with only empty mcpServers is valid', async () => {
+    writeConfig(tmpDir, 'mcp.json', {
+      mcpServers: {},
+    });
+
+    const config = await loadConfig({ cwd: tmpDir, homeDir: tmpDir });
+    // Empty mcpServers merged as empty object -- no crash
+    expect(Object.keys(config.mcpServers || {})).toHaveLength(0);
+  });
+
+  test('providers in home config are loaded (Phase 2 verification)', async () => {
+    // Home config has providers
+    fs.mkdirSync(path.join(tmpDir, '.agent-core'), { recursive: true });
+    writeConfig(path.join(tmpDir, '.agent-core'), 'config.json', {
+      provider: 'venus',
+      providers: {
+        venus: {
+          apiKey: 'home-key',
+          baseURL: 'http://home.example.com',
+        },
+      },
+    });
+
+    // CWD config has no providers (slim format)
+    writeConfig(tmpDir, 'agent-core.json', {
+      model: 'test-model',
+    });
+
+    const config = await loadConfig({ cwd: tmpDir, homeDir: tmpDir });
+    expect(config.provider).toBe('venus');
+    expect(config.providers?.venus?.apiKey).toBe('home-key');
+    expect(config.model).toBe('test-model');
+  });
+});

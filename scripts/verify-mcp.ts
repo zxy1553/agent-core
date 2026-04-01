@@ -48,7 +48,7 @@ async function main() {
   let config: AgentCoreConfig;
   try {
     config = await loadConfig({ cwd: process.cwd() });
-    console.log(style(ANSI.green, '✓') + ' Configuration loaded from agent-core.json\n');
+    console.log(style(ANSI.green, '✓') + ' Configuration loaded from agent-core.json + mcp.json\n');
   } catch (err) {
     console.error(style(ANSI.red, '✗') + ` Failed to load config: ${err}`);
     process.exit(1);
@@ -57,12 +57,15 @@ async function main() {
   // Check MCP servers config
   const mcpServers = config.mcpServers;
   if (!mcpServers || Object.keys(mcpServers).length === 0) {
-    console.log(style(ANSI.yellow, '⚠') + ' No MCP servers configured in mcpServers section.\n');
-    console.log('Add MCP servers to your agent-core.json file:\n');
-    console.log(style(ANSI.gray, `  "mcpServers": {
-    "example-server": {
-      "command": "npx",
-      "args": ["-y", "some-mcp-server"]
+    console.log(style(ANSI.yellow, '⚠') + ' No MCP servers configured.\n');
+    console.log('Add MCP servers to a mcp.json file (recommended) or agent-core.json:\n');
+    console.log(style(ANSI.gray, `  // mcp.json (recommended)
+  {
+    "mcpServers": {
+      "example-server": {
+        "command": "npx",
+        "args": ["-y", "some-mcp-server"]
+      }
     }
   }`));
     process.exit(0);

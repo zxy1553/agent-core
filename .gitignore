@@ -11,6 +11,7 @@ dist/
 
 # Config files (may contain user-specific settings)
 agent-core.json
+mcp.json
 
 # IDE
 .idea/
