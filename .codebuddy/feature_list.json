@@ -691,5 +691,38 @@
     "phase": "Phase 7: Intelligence",
     "requirements_doc": "docs/specs/67.md",
     "test_files": ["src/__tests__/toolSelector.test.ts", "src/__tests__/runner.test.ts", "src/__tests__/toolCompression.test.ts"]
+  },
+  {
+    "id": 68,
+    "title": "RAG Support (Retrieval Augmented Generation)",
+    "description": "Phase A: Local embedding model (all-MiniLM-L6-v2) for MCP tool semantic routing (ToolSelectionStrategy interface, top-K). Phase B: rag_search tool for external vector store (Chroma/Qdrant/Milvus), document chunking, context injection. Phase C: Repo-level semantic code search complementing repo map.",
+    "dependencies": [17, 42, 67],
+    "passes": false,
+    "priority": 3,
+    "phase": "Phase 13: RAG & Knowledge",
+    "requirements_doc": null,
+    "test_files": []
+  },
+  {
+    "id": 69,
+    "title": "Composable Agent (Configuration-Driven Assembly)",
+    "description": "Upgrade AgentDefinition to fully composable per-agent config: mcpServers (string[]), skills (string[]), collaborationMode, permissions (PermissionRule[]), plugins (string[]), enableSubAgents, enableCheckpointing, repoMap override, contextWindow. Runner Assembly Layer extracts ~600 lines of inline assembly from runAgent() into pure assembleRuntime() function. Default agent via config.defaultAgent. spawn_agent resolves AgentDefinition by agent_type. CLI --agent flag.",
+    "dependencies": [38, 9, 16, 13, 47, 48],
+    "passes": false,
+    "priority": 2,
+    "phase": "Phase 13: RAG & Knowledge",
+    "requirements_doc": "docs/specs/69.md",
+    "test_files": ["src/__tests__/agentAssembly.test.ts"]
+  },
+  {
+    "id": 70,
+    "title": "Agent Daemon -- Persistent Process with Scheduled Tasks",
+    "description": "Daemon mode: agent-core runs as a persistent Node.js process with a built-in scheduler. Supports cron, interval, file_watch, and webhook triggers. Each triggered task spawns a fresh headless run (disposable worker semantics preserved). Task definitions via agent-core.json daemon section or .agent-core/tasks/*.md files. Integrates with Feature 69 composable agents for per-task agent profiles. History logging to JSONL. Graceful shutdown. Dependencies: node-cron, chokidar.",
+    "dependencies": [44, 69, 22, 21],
+    "passes": false,
+    "priority": 3,
+    "phase": "Phase 14: Daemon",
+    "requirements_doc": "docs/specs/70.md",
+    "test_files": ["src/__tests__/daemon.test.ts"]
   }
 ]
