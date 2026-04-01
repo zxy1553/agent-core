@@ -104,6 +104,7 @@ import {
   type TelemetryHooksResult,
 } from './telemetry';
 import { mergeRunHooks } from './plugins/aggregator';
+import { createConfigHooks, type HooksConfig, type HooksSystemConfig } from './hooks';
 import { BackgroundTaskManager, buildNotificationMessage } from './backgroundTask';
 import { createBackgroundTaskTools } from './tools/backgroundTaskTools';
 import { SubAgentManager, createSubAgentTools } from './subAgent';
@@ -851,6 +852,31 @@ export async function runAgent(
   // Telemetry hooks run first so they can start spans before user hooks execute.
   let hooks: RunHooks | undefined = initialHooks;
   // Deferred: telemetry hooks are created after session is available (see below).
+
+  // --- Standalone Config Hooks (Feature 72) ---
+  // Create RunHooks from declarative config-based hook definitions.
+  // These are merged with programmatic hooks (initialHooks) so both work together.
+  if (appConfig?.hooks) {
+    const configHooks = createConfigHooks({
+      hooks: appConfig.hooks as HooksConfig,
+      hooksConfig: appConfig.hooksConfig as HooksSystemConfig | undefined,
+      cwd: process.cwd(),
+      sessionId: options?.session?.id,
+    });
+    if (configHooks) {
+      if (hooks) {
+        // Merge: programmatic hooks run first, then config hooks
+        const merged = mergeRunHooks([
+          { runHooks: hooks },
+          { runHooks: configHooks },
+        ]);
+        hooks = merged.runHooks;
+      } else {
+        hooks = configHooks;
+      }
+      log().info('Config-based hooks merged into run hooks');
+    }
+  }
 
   // --- Collaboration Mode (Feature 47 + 69) ---
   // Resolved by assembleRuntime() from the 4-layer priority chain.

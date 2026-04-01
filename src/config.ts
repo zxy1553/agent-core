@@ -30,6 +30,7 @@ import { getLogger } from './logger';
 import { PermissionRuleSchema } from './permissions';
 import { McpServerConfigSchema } from './mcp/types';
 import { AgentDefinitionSchema } from './agents';
+import { HooksSchema, HooksConfigSchema } from './hooks/types';
 
 function log() { return getLogger(); }
 
@@ -259,6 +260,12 @@ export const ConfigSchema = z.object({
     /** Compress MCP/plugin tool descriptions to reduce token cost. Default: auto (when >80 tools). */
     compressDescriptions: z.boolean().optional(),
   }).optional(),
+
+  // Standalone Hooks Configuration (Feature 72)
+  // Hooks are a first-class citizen -- no plugin required.
+  // Reference: Claude Code settings.json hooks, Gemini CLI settings.json hooks.
+  hooksConfig: HooksConfigSchema,
+  hooks: HooksSchema,
 
   // Named Agent Definitions (Feature 69)
   // NOTE (Feature 71): Prefer defining agents as markdown files in
