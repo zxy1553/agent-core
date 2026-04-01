@@ -903,3 +903,71 @@
   - Exported team APIs through `src/index.ts` and `src/tools/index.ts`
   - Added focused coverage in `src/__tests__/team.test.ts`, plus team integration assertions in `src/__tests__/subAgent.test.ts` and `src/__tests__/runner.test.ts`
   - Verification: `npm exec jest src/__tests__/team.test.ts --no-coverage`, `npm exec jest src/__tests__/subAgent.test.ts --no-coverage`, `npm exec jest src/__tests__/runner.test.ts --no-coverage`, `npm run build`, `npm run lint`
+
+[2026-04-01 18:05] Task ID: 73 - Context Runtime Hardening - Status: REGISTERED
+  - Added architecture follow-up feature for authoritative context runtime boundaries
+  - Scope covers compaction triggers, post-compaction invariants, context state ownership, and adapter-independent lifecycle
+  - Requirements document created at `docs/specs/73.md`
+  - References: Codex session/task boundary, Gemini CLI core compression, OpenCode session runtime, Aider context-window lessons
+
+[2026-04-01 18:05] Task ID: 74 - Shared Runtime Controller Extraction - Status: REGISTERED
+  - Added architecture follow-up feature for shared session/run orchestration across adapters
+  - Scope covers submissions, approvals, interrupts, event buffering, session-scoped execution state, and transport decoupling
+  - Requirements document created at `docs/specs/74.md`
+  - References: Codex SQ/EQ runtime boundary, Gemini CLI core-vs-cli split, OpenCode session/server separation
+
+[2026-04-01 18:20] Task ID: 75 - Core Loop Decomposition - Status: REGISTERED
+  - Added architecture follow-up feature for decomposing the mega-runner into runtime assembly, request preparation, turn loop, and tool execution boundaries
+  - Scope covers shrinking `src/runner.ts`, explicit turn state, and cleaner integration points for context/runtime hardening
+  - Requirements document created at `docs/specs/75.md`
+  - References: Claude Code query/tool executor split, Codex turn runtime, Gemini CLI executor layering, OpenCode session loop separation, Aider coder loop lessons
+
+[2026-04-01 18:20] Task ID: 76 - Runtime Fallback and Turn Resilience - Status: REGISTERED
+  - Added architecture follow-up feature for runtime-level fallback beyond model degradation
+  - Scope covers clean retry boundaries, stream interruption recovery, approval/tool failure handling, rollback rules, and deterministic end-of-run semantics
+  - Requirements document created at `docs/specs/76.md`
+  - References: Gemini CLI executor resilience, Codex turn/runtime recovery, OpenCode session error handling, Aider retry-and-reask lessons
+
+[2026-04-01 18:20] Task ID: 77 - Tool Surface Hardening - Status: REGISTERED
+  - Added architecture follow-up feature for runtime-owned tool surface modeling and budget-aware exposure policy
+  - Scope covers tool descriptors, dynamic injection as native surface evolution, compression/budget policy, and adapter-independent tool diagnostics
+  - Requirements document created at `docs/specs/77.md`
+  - References: Claude Code executor semantics, Codex tool runtime, Gemini CLI registry/scheduler split, OpenCode agent tool config, Aider tool usability lessons
+
+[2026-04-01 18:36] Task ID: 78 - Session Runtime State and Persistence Separation - Status: REGISTERED
+  - Added architecture follow-up feature for separating durable session records from live runtime-owned session state
+  - Scope covers persistence repository boundaries, resume contracts, active task/approval ownership, and runtime-vs-storage session views
+  - Requirements document created at `docs/specs/78.md`
+  - References: Codex session/task ownership, Gemini CLI conversation state layering, OpenCode session/runtime separation, Aider session-management lessons
+
+[2026-04-01 18:36] Task ID: 79 - Request Preparation Pipeline Extraction - Status: REGISTERED
+  - Added architecture follow-up feature for extracting request construction into an explicit preparation pipeline
+  - Scope covers instruction layering, context-source collection, tool payload shaping, modality normalization, and provider-facing request diagnostics
+  - Requirements document created at `docs/specs/79.md`
+  - References: Claude Code request layering, Codex runtime-to-request boundary, Gemini CLI executor/core split, OpenCode preparation layering, Aider prompt-loop lessons
+
+[2026-04-01 18:36] Task ID: 80 - Provider Runtime and Model Registry Separation - Status: REGISTERED
+  - Added architecture follow-up feature for splitting provider lifecycle, model registry, capability lookup, and active runtime selection
+  - Scope covers cleaner fallback integration, explicit capability metadata, and less coupling inside `src/client.ts`
+  - Requirements document created at `docs/specs/80.md`
+  - References: Codex provider layering, Gemini CLI provider/capability separation, OpenCode compositional runtime, Aider provider integration lessons
+
+[2026-04-01 18:36] Task ID: 81 - Runtime Event Protocol Normalization - Status: REGISTERED
+  - Added architecture follow-up feature for normalizing runtime lifecycle vocabulary and correlation across submissions, turns, tasks, approvals, and child-agent work
+  - Scope covers normalized terminal outcomes, replay/export readiness, and adapter-independent lifecycle semantics
+  - Requirements document created at `docs/specs/81.md`
+  - References: Codex protocol vocabulary, Gemini CLI stream semantics, OpenCode event layering, Aider lifecycle maintenance lessons
+
+[2026-04-01 18:36] Task ID: 82 - Capability Assembly and Task Runtime Family Convergence - Status: REGISTERED
+  - Added architecture follow-up feature for evolving append-style runtime assembly into a capability plan and converging task/runtime families
+  - Scope covers scoped child-runtime capabilities, shared task-family lifecycle semantics, and cleaner downstream capability consumption
+  - Requirements document created at `docs/specs/82.md`
+  - References: Codex task/collaboration ownership, Gemini CLI capability composition, OpenCode agent/tool configuration, Aider execution-family lessons
+
+[2026-04-01 20:42] Task ID: 75 - Core Loop Decomposition - Status: DONE
+  - Decomposed the mega-runner into explicit boundaries: `src/requestPreparation.ts`, `src/turnLoop.ts`, and `src/toolExecutionRuntime.ts`
+  - Reduced `src/runner.ts` to a thinner orchestration shell around runtime assembly, turn progression, and compatibility behavior
+  - Introduced explicit `TurnRuntimeState` lifecycle modeling for clearer completion and recovery semantics
+  - Added focused boundary tests in `src/__tests__/requestPreparation.test.ts` and `src/__tests__/turnLoop.test.ts`
+  - Verification: `npm run build`, `npx jest src/__tests__/runner.test.ts src/__tests__/turnLoop.test.ts src/__tests__/requestPreparation.test.ts --no-coverage`, `npm run lint`
+  - References validated against Codex, Gemini CLI, OpenCode, and Aider runtime/core-loop patterns

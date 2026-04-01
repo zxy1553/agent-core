@@ -746,5 +746,115 @@
     "phase": "Phase 7: Intelligence",
     "requirements_doc": "docs/specs/72.md",
     "test_files": ["src/__tests__/hooks.test.ts"]
+  },
+  {
+    "id": 73,
+    "title": "Context Runtime Hardening",
+    "description": "Promote context management from feature logic to an explicit runtime subsystem: authoritative context state, deterministic compaction triggers, post-compaction invariants, and adapter-independent context lifecycle. Ref: Codex session/task boundary, Gemini CLI core compression, OpenCode session runtime, Aider context-window lessons.",
+    "dependencies": [6, 27, 65, 66, 71],
+    "passes": false,
+    "priority": 2,
+    "phase": "Phase 12: Architecture",
+    "requirements_doc": "docs/specs/73.md",
+    "test_files": []
+  },
+  {
+    "id": 74,
+    "title": "Shared Runtime Controller Extraction",
+    "description": "Extract adapter-independent session/run orchestration from CLI and HTTP into a shared runtime controller responsible for submissions, approvals, interrupts, event buffering, and session-scoped execution state. Ref: Codex SQ/EQ runtime boundary, Gemini CLI core-vs-cli split, OpenCode session/server separation.",
+    "dependencies": [10, 11, 12, 65, 66],
+    "passes": false,
+    "priority": 2,
+    "phase": "Phase 12: Architecture",
+    "requirements_doc": "docs/specs/74.md",
+    "test_files": []
+  },
+  {
+    "id": 75,
+    "title": "Core Loop Decomposition",
+    "description": "Break the mega-runner into explicit runtime assembly, turn loop, tool execution, and request preparation boundaries so loop control becomes testable and transport-agnostic. Ref: Claude Code query/tool executor split, Codex turn runtime, Gemini CLI executor layering, OpenCode session loop separation, Aider coder loop lessons.",
+    "dependencies": [64, 65, 66, 69, 73, 74],
+    "passes": true,
+    "priority": 1,
+    "phase": "Phase 12: Architecture",
+    "requirements_doc": "docs/specs/75.md",
+    "test_files": ["src/__tests__/runner.test.ts", "src/__tests__/turnLoop.test.ts", "src/__tests__/requestPreparation.test.ts"]
+  },
+  {
+    "id": 76,
+    "title": "Runtime Fallback and Turn Resilience",
+    "description": "Harden runtime-level fallback behavior beyond model degradation: clean retry boundaries, stream interruption recovery, approval/tool failure recovery, state rollback rules, and deterministic turn continuation semantics. Ref: Gemini CLI executor resilience, Codex turn/runtime recovery, OpenCode session error handling, Aider retry-and-reask lessons.",
+    "dependencies": [32, 37, 50, 73, 74, 75],
+    "passes": false,
+    "priority": 1,
+    "phase": "Phase 12: Architecture",
+    "requirements_doc": "docs/specs/76.md",
+    "test_files": []
+  },
+  {
+    "id": 77,
+    "title": "Tool Surface Hardening",
+    "description": "Refactor tool exposure from keyword-driven filtering into a runtime-owned tool surface model with explicit registry semantics, budget-aware selection, execution metadata, and adapter-independent discovery flow. Ref: Claude Code executor semantics, Codex tool runtime, Gemini CLI registry/scheduler split, OpenCode agent tool config, Aider tool usability lessons.",
+    "dependencies": [35, 67, 69, 73, 74, 75],
+    "passes": false,
+    "priority": 1,
+    "phase": "Phase 12: Architecture",
+    "requirements_doc": "docs/specs/77.md",
+    "test_files": []
+  },
+  {
+    "id": 78,
+    "title": "Session Runtime State and Persistence Separation",
+    "description": "Separate live session runtime state from durable persistence ownership so resume, active task/approval state, context runtime, and storage contracts stop collapsing into one session module. Ref: Codex session/task ownership, Gemini CLI conversation state layering, OpenCode session/runtime separation, Aider session-management lessons.",
+    "dependencies": [8, 21, 27, 73, 74, 75],
+    "passes": false,
+    "priority": 2,
+    "phase": "Phase 12: Architecture",
+    "requirements_doc": "docs/specs/78.md",
+    "test_files": []
+  },
+  {
+    "id": 79,
+    "title": "Request Preparation Pipeline Extraction",
+    "description": "Extract request construction into an explicit pipeline for instruction layering, context-source collection, tool payload shaping, modality normalization, and provider-facing request diagnostics. Ref: Claude Code request layering, Codex runtime-to-request boundary, Gemini CLI executor/core split, OpenCode preparation layering, Aider prompt-loop lessons.",
+    "dependencies": [5, 14, 16, 17, 33, 56, 57, 64, 67, 69, 73, 75, 77],
+    "passes": false,
+    "priority": 2,
+    "phase": "Phase 12: Architecture",
+    "requirements_doc": "docs/specs/79.md",
+    "test_files": []
+  },
+  {
+    "id": 80,
+    "title": "Provider Runtime and Model Registry Separation",
+    "description": "Split provider lifecycle, model registry, capability lookup, and active runtime selection into cleaner boundaries so fallback and capability policy stop accumulating inside one client module. Ref: Codex provider layering, Gemini CLI provider/capability separation, OpenCode compositional runtime, Aider provider integration lessons.",
+    "dependencies": [7, 32, 50, 56, 65, 66, 69, 71, 76],
+    "passes": false,
+    "priority": 2,
+    "phase": "Phase 12: Architecture",
+    "requirements_doc": "docs/specs/80.md",
+    "test_files": []
+  },
+  {
+    "id": 81,
+    "title": "Runtime Event Protocol Normalization",
+    "description": "Normalize runtime lifecycle vocabulary, correlation IDs, and terminal outcomes across submissions, turns, tools, approvals, tasks, background work, and team/sub-agent execution. Ref: Codex protocol vocabulary, Gemini CLI stream semantics, OpenCode event layering, Aider lifecycle maintenance lessons.",
+    "dependencies": [10, 11, 12, 21, 22, 23, 43, 44, 58, 74, 75],
+    "passes": false,
+    "priority": 2,
+    "phase": "Phase 12: Architecture",
+    "requirements_doc": "docs/specs/81.md",
+    "test_files": []
+  },
+  {
+    "id": 82,
+    "title": "Capability Assembly and Task Runtime Family Convergence",
+    "description": "Evolve append-style runtime assembly into a resolved capability plan and converge foreground turns, session tasks, background tasks, sub-agents, and team execution into a clearer task runtime family. Ref: Codex task/collaboration ownership, Gemini CLI capability composition, OpenCode agent/tool configuration, Aider execution-family lessons.",
+    "dependencies": [18, 21, 22, 23, 69, 74, 75, 77],
+    "passes": false,
+    "priority": 2,
+    "phase": "Phase 12: Architecture",
+    "requirements_doc": "docs/specs/82.md",
+    "test_files": []
   }
 ]
