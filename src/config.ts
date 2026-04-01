@@ -1,18 +1,26 @@
 /**
- * Configuration System -- Feature 7
+ * Configuration System -- Feature 7 + Feature 71 (config separation)
  *
- * Unified JSON config with Zod schema validation, {env:VAR} variable
- * substitution, two-layer merge (home dir + CWD), env var overrides,
- * and runtime overrides.
+ * Multi-file JSON config with Zod schema validation, {env:VAR} variable
+ * substitution, layered merge, env var overrides, and runtime overrides.
  *
  * Load order (lowest to highest priority):
  *   1. Default values (hardcoded)
  *   2. Home dir config (~/.agent-core/config.json)
+ *   2.5. Home dir MCP config (~/.agent-core/mcp.json)
  *   3. CWD config (./agent-core.json)
+ *   3.5. CWD MCP config (./mcp.json)
  *   4. AGENT_CORE_* environment variables
  *   5. Runtime overrides (passed programmatically)
  *
- * Reference: OpenCode model -- JSON + Zod + {env:} substitution.
+ * Config separation (Feature 71):
+ *   - agent-core.json: runtime behavior (model, tools, context, logLevel)
+ *   - mcp.json: MCP server definitions (may contain tokens)
+ *   - ~/.agent-core/config.json: user-global settings (providers, apiKeys)
+ *   - ~/.agent-core/mcp.json: user-global MCP servers
+ *
+ * Reference: Claude Code .mcp.json + settings.json separation,
+ *            OpenCode model -- JSON + Zod + {env:} substitution.
  */
 import { z } from 'zod';
 import * as fs from 'fs';
@@ -280,12 +288,14 @@ const HOME_CONFIG_FILENAME = 'config.json';
 
 /**
  * Standalone MCP server config file (Feature 71).
- * Lives alongside agent-core.json in CWD. Takes precedence over
- * mcpServers defined inside agent-core.json.
+ * Loaded from two locations (home + CWD), both take precedence over
+ * mcpServers defined inside agent-core.json / config.json.
+ *
+ * Priority: home mcp.json < CWD mcp.json (CWD wins for same-named servers).
  *
  * Format: { "mcpServers": { ... } }
  *
- * Reference: Claude Code uses .mcp.json for the same purpose.
+ * Reference: Claude Code uses .mcp.json at project + user scope.
  */
 export const MCP_CONFIG_FILENAME = 'mcp.json';
 
@@ -455,7 +465,9 @@ export interface LoadConfigOptions {
  * Priority (lowest to highest):
  *   1. DEFAULT_CONFIG
  *   2. Home dir config (~/.agent-core/config.json)
+ *   2.5. Home dir MCP config (~/.agent-core/mcp.json)
  *   3. CWD config (./agent-core.json)
+ *   3.5. CWD MCP config (./mcp.json)
  *   4. AGENT_CORE_* env var overrides
  *   5. Runtime overrides
  *
@@ -481,6 +493,28 @@ export async function loadConfig(
     merged = deepMerge(merged, homeSub);
   }
 
+  // Layer 2.5 (Feature 71): Home dir mcp.json -- user-global MCP servers.
+  const homeMcpConfigPath = path.join(homeDir, HOME_CONFIG_DIR, MCP_CONFIG_FILENAME);
+  const homeMcpRaw = readConfigFile(homeMcpConfigPath);
+  if (homeMcpRaw) {
+    const homeMcpSub = substituteDeep(homeMcpRaw) as Record<string, unknown>;
+    const homeMcpParsed = McpFileSchema.safeParse(homeMcpSub);
+    if (homeMcpParsed.success) {
+      if (homeMcpParsed.data.mcpServers) {
+        const existingMcp = (merged.mcpServers as Record<string, unknown>) || {};
+        merged.mcpServers = { ...existingMcp, ...homeMcpParsed.data.mcpServers };
+        log().debug(`Loaded home MCP config from ${homeMcpConfigPath}`, {
+          serverCount: Object.keys(homeMcpParsed.data.mcpServers).length,
+        });
+      }
+    } else {
+      const issues = homeMcpParsed.error.issues
+        .map((i) => `  - ${i.path.join('.')}: ${i.message}`)
+        .join('\n');
+      log().warn(`Invalid home mcp.json at ${homeMcpConfigPath} (ignored):\n${issues}`);
+    }
+  }
+
   // Layer 3: CWD config
   const cwdConfigPath = path.join(cwd, CWD_CONFIG_FILENAME);
   const cwdRaw = readConfigFile(cwdConfigPath);
@@ -490,8 +524,8 @@ export async function loadConfig(
     merged = deepMerge(merged, cwdSub);
   }
 
-  // Layer 3.5 (Feature 71): Standalone mcp.json -- MCP servers in a separate file.
-  // mcpServers from mcp.json override those from agent-core.json (deep merge).
+  // Layer 3.5 (Feature 71): CWD mcp.json -- project-level MCP servers.
+  // mcpServers from CWD mcp.json override those from agent-core.json and home mcp.json.
   const mcpConfigPath = path.join(cwd, MCP_CONFIG_FILENAME);
   const mcpRaw = readConfigFile(mcpConfigPath);
   if (mcpRaw) {

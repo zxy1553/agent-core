@@ -203,7 +203,9 @@ export interface AggregatedPluginResults {
 // ============================================================================
 
 /**
- * Plugin configuration in agent-core.json.
+ * Plugin configuration (agent-core.json or ~/.agent-core/config.json).
+ * Only `enabled` is typically needed in agent-core.json; plugin directories
+ * are auto-discovered from .agent-core/plugins/.
  */
 export interface PluginConfig {
   /** Enable/disable plugin system. Default: true */

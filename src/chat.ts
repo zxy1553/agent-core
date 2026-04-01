@@ -66,8 +66,8 @@ async function main(): Promise<void> {
   } catch (err) {
     console.error('Startup error:', err instanceof Error ? err.message : String(err));
     console.log('');
-    console.log('Hint: create agent-core.json in your project directory.');
-    console.log('See docs/specs/phase3-configuration.md for the schema.');
+    console.log('Hint: create agent-core.json (project config) or ~/.agent-core/config.json (user config).');
+    console.log('MCP servers can be defined in a separate mcp.json file.');
     process.exit(1);
   }
 

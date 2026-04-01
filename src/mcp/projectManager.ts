@@ -159,7 +159,7 @@ export function computeConfigFingerprint(
 export interface McpProjectManagerOptions {
   /** Working directory this manager is associated with */
   cwd: string;
-  /** MCP server configurations from agent-core.json + plugins */
+  /** MCP server configurations from mcp.json / agent-core.json / ~/.agent-core/ + plugins */
   servers: Record<string, McpServerConfig>;
 }
 

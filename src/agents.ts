@@ -2,8 +2,9 @@
  * @fileoverview Agent Definitions (Declarative)
  *
  * Allows users to define custom agent personas via:
- * 1. Markdown files with YAML frontmatter (.agent-core/agents/*.md)
- * 2. JSON configuration (agent-core.json under "agents" key)
+ * 1. Markdown files with YAML frontmatter (.agent-core/agents/*.md) -- recommended
+ * 2. User-global agents (~/.agent-core/agents/*.md)
+ * 3. JSON configuration (agent-core.json "agents" key -- deprecated, use markdown files)
  *
  * Reference: opencode AgentConfig, gemini-cli agentLoader.ts
  */

@@ -823,3 +823,179 @@ describe('AC-71: mcp.json configuration separation', () => {
     expect(config.model).toBe('test-model');
   });
 });
+
+// ---------------------------------------------------------------------------
+// AC-71: Home-level mcp.json (Layer 2.5) and full MCP priority chain
+// ---------------------------------------------------------------------------
+describe('AC-71: Home-level mcp.json and MCP priority chain', () => {
+  let cwdDir: string;
+  let homeDir: string;
+
+  beforeEach(() => {
+    cwdDir = makeTmpDir();
+    homeDir = makeTmpDir();
+    fs.mkdirSync(path.join(homeDir, '.agent-core'), { recursive: true });
+    resetConfig();
+  });
+
+  afterEach(() => {
+    cleanDir(cwdDir);
+    cleanDir(homeDir);
+    resetConfig();
+  });
+
+  test('home mcp.json servers are loaded (Layer 2.5)', async () => {
+    writeConfig(path.join(homeDir, '.agent-core'), 'mcp.json', {
+      mcpServers: {
+        globalServer: {
+          command: 'node',
+          args: ['global-server.js'],
+        },
+      },
+    });
+
+    const config = await loadConfig({ cwd: cwdDir, homeDir });
+    const globalServer = config.mcpServers?.globalServer as { command: string; args?: string[] } | undefined;
+    expect(globalServer?.command).toBe('node');
+    expect(globalServer?.args).toEqual(['global-server.js']);
+  });
+
+  test('CWD mcp.json overrides home mcp.json for same server name', async () => {
+    // Home mcp.json: global default
+    writeConfig(path.join(homeDir, '.agent-core'), 'mcp.json', {
+      mcpServers: {
+        sharedServer: {
+          command: 'home-cmd',
+          args: ['home-arg'],
+        },
+        homeOnly: {
+          command: 'home-only-cmd',
+        },
+      },
+    });
+
+    // CWD mcp.json: project override
+    writeConfig(cwdDir, 'mcp.json', {
+      mcpServers: {
+        sharedServer: {
+          command: 'cwd-cmd',
+          args: ['cwd-arg'],
+        },
+        cwdOnly: {
+          command: 'cwd-only-cmd',
+        },
+      },
+    });
+
+    const config = await loadConfig({ cwd: cwdDir, homeDir });
+    const shared = config.mcpServers?.sharedServer as { command: string; args?: string[] } | undefined;
+    const homeOnly = config.mcpServers?.homeOnly as { command: string } | undefined;
+    const cwdOnly = config.mcpServers?.cwdOnly as { command: string } | undefined;
+
+    // CWD wins for sharedServer
+    expect(shared?.command).toBe('cwd-cmd');
+    expect(shared?.args).toEqual(['cwd-arg']);
+    // homeOnly preserved
+    expect(homeOnly?.command).toBe('home-only-cmd');
+    // cwdOnly added
+    expect(cwdOnly?.command).toBe('cwd-only-cmd');
+  });
+
+  test('full MCP priority: home config < home mcp.json < CWD config < CWD mcp.json', async () => {
+    // Layer 2: home config.json has mcpServers
+    writeConfig(path.join(homeDir, '.agent-core'), 'config.json', {
+      mcpServers: {
+        serverA: { command: 'from-home-config' },
+        serverB: { command: 'from-home-config' },
+        serverC: { command: 'from-home-config' },
+        serverD: { command: 'from-home-config' },
+      },
+    });
+
+    // Layer 2.5: home mcp.json overrides serverB
+    writeConfig(path.join(homeDir, '.agent-core'), 'mcp.json', {
+      mcpServers: {
+        serverB: { command: 'from-home-mcp' },
+        serverC: { command: 'from-home-mcp' },
+        serverD: { command: 'from-home-mcp' },
+      },
+    });
+
+    // Layer 3: CWD agent-core.json overrides serverC
+    writeConfig(cwdDir, 'agent-core.json', {
+      mcpServers: {
+        serverC: { command: 'from-cwd-config' },
+        serverD: { command: 'from-cwd-config' },
+      },
+    });
+
+    // Layer 3.5: CWD mcp.json overrides serverD
+    writeConfig(cwdDir, 'mcp.json', {
+      mcpServers: {
+        serverD: { command: 'from-cwd-mcp' },
+      },
+    });
+
+    const config = await loadConfig({ cwd: cwdDir, homeDir });
+
+    const sA = config.mcpServers?.serverA as { command: string } | undefined;
+    const sB = config.mcpServers?.serverB as { command: string } | undefined;
+    const sC = config.mcpServers?.serverC as { command: string } | undefined;
+    const sD = config.mcpServers?.serverD as { command: string } | undefined;
+
+    // serverA: only in home config -> from-home-config
+    expect(sA?.command).toBe('from-home-config');
+    // serverB: home mcp.json wins over home config
+    expect(sB?.command).toBe('from-home-mcp');
+    // serverC: CWD config wins over home mcp.json
+    expect(sC?.command).toBe('from-cwd-config');
+    // serverD: CWD mcp.json wins over everything
+    expect(sD?.command).toBe('from-cwd-mcp');
+  });
+
+  test('invalid home mcp.json is ignored without crash', async () => {
+    writeConfig(path.join(homeDir, '.agent-core'), 'mcp.json', {
+      mcpServers: { testServer: { command: 'node' } },
+      badField: 'should fail strict',
+    });
+
+    // Should not throw
+    const config = await loadConfig({ cwd: cwdDir, homeDir });
+    // Invalid home mcp.json ignored -- no servers loaded from it
+    expect(config.mcpServers).toBeUndefined();
+  });
+
+  test('missing home mcp.json is not an error', async () => {
+    // No mcp.json in home dir, only config.json
+    writeConfig(path.join(homeDir, '.agent-core'), 'config.json', {
+      model: 'test-model',
+    });
+
+    const config = await loadConfig({ cwd: cwdDir, homeDir });
+    expect(config.model).toBe('test-model');
+    // No error thrown
+  });
+
+  test('{env:VAR} substitution works in home mcp.json', async () => {
+    const token = 'home-mcp-token-99';
+    process.env['__HOME_MCP_TOKEN__'] = token;
+
+    writeConfig(path.join(homeDir, '.agent-core'), 'mcp.json', {
+      mcpServers: {
+        authServer: {
+          url: 'https://api.example.com/mcp',
+          transportType: 'streamable-http',
+          headers: {
+            Authorization: 'Bearer {env:__HOME_MCP_TOKEN__}',
+          },
+        },
+      },
+    });
+
+    const config = await loadConfig({ cwd: cwdDir, homeDir });
+    const authServer = config.mcpServers?.authServer as { headers?: Record<string, string> } | undefined;
+    expect(authServer?.headers?.Authorization).toBe(`Bearer ${token}`);
+
+    delete process.env['__HOME_MCP_TOKEN__'];
+  });
+});

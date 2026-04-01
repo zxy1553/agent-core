@@ -11,7 +11,7 @@
  *   3. Fallback to 'timi'
  *
  * Model list priority:
- *   1. Config file (providers.xxx.models in agent-core.json)
+ *   1. Config file (providers.xxx.models from ~/.agent-core/config.json or agent-core.json)
  *   2. Built-in model registry (BUILTIN_MODEL_REGISTRY, fallback only)
  */
 import type { LLMProvider, LLMProviderConfig } from './llm';
@@ -88,8 +88,8 @@ export interface ModelEntry {
  * define models for a provider. This keeps the system functional even
  * without a config file. Keyed by provider -> model slug -> metadata.
  *
- * To add a new model, users should add it to agent-core.json instead
- * of editing this code.
+ * To add a new model, users should add it to ~/.agent-core/config.json
+ * (or agent-core.json) instead of editing this code.
  */
 const BUILTIN_MODEL_REGISTRY: Record<string, Record<string, ModelEntry>> = {
   timi: {
@@ -509,7 +509,7 @@ export function ensureClientInitialized(appConfig?: AgentCoreConfig): void {
     const keyEnv = mapping?.apiKeyEnv ?? `${providerName.toUpperCase()}_API_KEY`;
     throw new Error(
       `[AgentCore] No provider configuration found. ` +
-      `Set up agent-core.json config file, or set ${keyEnv} in your environment. ` +
+      `Set up config (agent-core.json or ~/.agent-core/config.json), or set ${keyEnv} in your environment. ` +
       `Available providers: ${listProviders().join(', ')}.`,
     );
   }
@@ -564,12 +564,12 @@ export function switchModel(providerName: string, model: string): void {
     log().info(`Switched model to "${model}" on provider "${providerName}"`);
   } else {
     // Different provider -- full switch with overridden model
-    // First try to get config from cachedAppConfig (agent-core.json)
+    // First try to get config from cachedAppConfig (merged config)
     const appProviderConfig = cachedAppConfig?.providers?.[providerName];
     let clientConfig: ClientConfig | null = null;
 
     if (appProviderConfig?.apiKey) {
-      // Use config from agent-core.json
+      // Use config from merged config (home + CWD)
       clientConfig = {
         apiKey: appProviderConfig.apiKey,
         baseURL: appProviderConfig.baseURL || '',
@@ -588,7 +588,7 @@ export function switchModel(providerName: string, model: string): void {
       const keyEnv = mapping?.apiKeyEnv ?? `${providerName.toUpperCase()}_API_KEY`;
       throw new Error(
         `[AgentCore] Cannot switch to provider "${providerName}": ` +
-        `No config in agent-core.json and ${keyEnv} environment variable is not set.`,
+        `No provider config found and ${keyEnv} environment variable is not set.`,
       );
     }
 
@@ -604,7 +604,7 @@ export function switchModel(providerName: string, model: string): void {
  * Look up the context window size for a given model slug.
  *
  * Resolution strategy (highest to lowest priority):
- *   1. Config models (agent-core.json providers.*.models) -- user-defined
+ *   1. Config models (providers.*.models from config hierarchy) -- user-defined
  *   2. models.dev external data -- community-maintained, auto-refreshed
  *   3. Built-in registry (BUILTIN_MODEL_REGISTRY) -- hardcoded fallback
  *   4. DEFAULT_CONTEXT_WINDOW (128K) -- final fallback
@@ -658,7 +658,7 @@ export function getModelEntry(modelSlug: string): ModelEntry | undefined {
 // ---------------------------------------------------------------------------
 
 /**
- * Look up a ModelEntry from the config file (agent-core.json providers.*.models).
+ * Look up a ModelEntry from the config file (providers.*.models from config hierarchy).
  * Supports exact match then longest-prefix match.
  */
 function getConfigModelEntry(modelSlug: string): ModelEntry | undefined {
