@@ -112,6 +112,9 @@ export interface CLIAdapterOptions extends AdapterOptions {
 
   /** Initial collaboration mode. Default: 'execute' */
   mode?: 'plan' | 'code' | 'execute';
+
+  /** Agent definition name to use (Feature 69). */
+  agentName?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -168,6 +171,7 @@ export class CLIAdapter extends BaseAdapter {
   private _hasStreamedContent = false;
   private _isThinking = false;
   private _contentBuffer = '';  // Accumulated markdown for final rendering
+  private _agentName: string | undefined;
 
   // Double Ctrl+C window (ms)
   private static readonly DOUBLE_INTERRUPT_WINDOW = 1000;
@@ -184,6 +188,7 @@ export class CLIAdapter extends BaseAdapter {
     this._promptPrefix = options.promptPrefix || 'You';
     this._noColor = options.noColor || false;
     this._mode = options.mode || 'execute';
+    this._agentName = options.agentName;
 
     // Subscribe to all events for rendering
     this._unsubscribe = this.emitter.on((envelope) => {
@@ -819,6 +824,7 @@ export class CLIAdapter extends BaseAdapter {
             onEvent: bridge.onEvent,
             signal,
             mode: this._mode,
+            agentDefinition: this._agentName,
           };
 
           const result = await this.runAgentRequest(agentInput, options);
@@ -1176,22 +1182,75 @@ export class CLIAdapter extends BaseAdapter {
               userAgentsDir: path.join(homedir, '.agent-core', 'agents'),
               projectAgentsDir: path.join(process.cwd(), '.agent-core', 'agents'),
             });
-            if (result.agents.length === 0) {
+
+            // Feature 69: also include config-defined agents
+            let configAgentDefs: { name: string; def: Record<string, unknown> }[] = [];
+            try {
+              const { getConfig } = await import('../config');
+              const config = getConfig();
+              if (config.agents) {
+                configAgentDefs = Object.entries(config.agents).map(([name, def]) => ({
+                  name,
+                  def: def as Record<string, unknown>,
+                }));
+              }
+            } catch {
+              // Config not loaded -- skip
+            }
+
+            const totalCount = result.agents.length + configAgentDefs.length;
+            if (totalCount === 0) {
               this._writeln('  No agent definitions found.');
               this._writeln(`  Place .md files in ${this._style(ANSI.cyan, '.agent-core/agents/')} to define agents.`);
+              this._writeln(`  Or add agents to ${this._style(ANSI.cyan, 'agent-core.json')} under the "agents" key.`);
               return true;
             }
-            this._writeln(`  ${this._style(ANSI.bold, `Agent Definitions (${result.agents.length}):`)}`);  
+            this._writeln(`  ${this._style(ANSI.bold, `Agent Definitions (${totalCount}):`)}`);
+
+            // Show config-defined agents first
+            for (const { name, def } of configAgentDefs) {
+              const model = def.model ? ` [${def.model}]` : '';
+              const collab = def.collaborationMode ? ` (${def.collaborationMode})` : '';
+              const desc = (def.description as string) || '(no description)';
+              this._writeln(
+                `    ${this._style(ANSI.cyan, name)}${model}${collab} -- ${desc} ${this._style(ANSI.gray, '[config]')}`,
+              );
+              // Show composable fields
+              const extras: string[] = [];
+              if (Array.isArray(def.mcpServers) && def.mcpServers.length > 0) extras.push(`mcp: ${(def.mcpServers as string[]).join(', ')}`);
+              if (Array.isArray(def.skills) && def.skills.length > 0) extras.push(`skills: ${(def.skills as string[]).join(', ')}`);
+              if (Array.isArray(def.plugins) && def.plugins.length > 0) extras.push(`plugins: ${(def.plugins as string[]).join(', ')}`);
+              if (extras.length > 0) {
+                this._writeln(`      ${this._style(ANSI.gray, extras.join(' | '))}`);
+              }
+            }
+
+            // Show file-defined agents
             for (const agent of result.agents) {
               const model = agent.model ? ` [${agent.model}]` : '';
-              const mode = agent.mode ? ` (${agent.mode})` : '';
+              const collab = agent.collaborationMode ? ` (${agent.collaborationMode})` : '';
+              const mode = !collab && agent.mode ? ` (${agent.mode})` : '';
               this._writeln(
-                `    ${this._style(ANSI.cyan, agent.name)}${model}${mode} -- ${agent.description}`,
+                `    ${this._style(ANSI.cyan, agent.name)}${model}${collab || mode} -- ${agent.description}`,
               );
+              // Show composable fields
+              const extras: string[] = [];
+              if (agent.mcpServers?.length) extras.push(`mcp: ${agent.mcpServers.join(', ')}`);
+              if (agent.skills?.length) extras.push(`skills: ${agent.skills.join(', ')}`);
+              if (agent.plugins?.length) extras.push(`plugins: ${agent.plugins.join(', ')}`);
+              if (extras.length > 0) {
+                this._writeln(`      ${this._style(ANSI.gray, extras.join(' | '))}`);
+              }
               if (agent.sourcePath) {
                 this._writeln(`      ${this._style(ANSI.gray, agent.sourcePath)}`);
               }
             }
+
+            // Show active agent
+            if (this._agentName) {
+              this._writeln(`  ${this._style(ANSI.green, `Active: ${this._agentName}`)}`);
+            }
+
             if (result.errors.length > 0) {
               this._writeln(`  ${this._style(ANSI.yellow, `${result.errors.length} error(s) during loading:`)}`);
               for (const err of result.errors) {
@@ -1203,6 +1262,30 @@ export class CLIAdapter extends BaseAdapter {
               `  ${this._style(ANSI.red, 'Failed to list agents')}: ${err instanceof Error ? err.message : String(err)}`,
             );
           }
+          return true;
+        },
+      },
+      {
+        name: '/agent',
+        description: 'Switch active agent definition (e.g. /agent code-reviewer)',
+        handler: async (arg?: string) => {
+          if (!arg) {
+            if (this._agentName) {
+              this._writeln(`  Active agent: ${this._style(ANSI.cyan, this._agentName)}`);
+            } else {
+              this._writeln('  No active agent definition. Use /agent <name> to set one.');
+            }
+            this._writeln('  Use /agents to list available definitions.');
+            return true;
+          }
+          if (arg === 'none' || arg === 'clear') {
+            this._agentName = undefined;
+            this._writeln('  Agent definition cleared. Using default configuration.');
+            return true;
+          }
+          this._agentName = arg;
+          this._writeln(`  Active agent set to: ${this._style(ANSI.cyan, arg)}`);
+          this._writeln('  New sessions will use this agent definition.');
           return true;
         },
       },

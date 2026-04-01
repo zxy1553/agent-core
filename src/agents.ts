@@ -14,6 +14,7 @@ import { type Dirent } from 'node:fs';
 import * as path from 'node:path';
 import { z } from 'zod';
 import { getLogger } from './logger';
+import { PermissionRuleSchema, type PermissionRule } from './permissions';
 
 // ============================================================================
 // Types
@@ -45,7 +46,48 @@ const AgentDefinitionSchema = z.object({
   timeoutMinutes: z.number().positive().optional(),
   mode: z.enum(['primary', 'subagent']).optional(),
   sourcePath: z.string().optional(),
+
+  // --- Composable Capability Fields (Feature 69) ---
+
+  /** Collaboration mode override for this agent. */
+  collaborationMode: z.enum(['plan', 'code', 'execute']).optional(),
+
+  /** MCP server names to connect (subset of global mcpServers keys). */
+  mcpServers: z.array(z.string()).optional(),
+
+  /** Skill names to make available (subset of discovered skills). */
+  skills: z.array(z.string()).optional(),
+
+  /** Permission rules specific to this agent (prepended before global rules). */
+  permissions: z.array(PermissionRuleSchema).optional(),
+
+  /** Plugin names to activate for this agent. */
+  plugins: z.array(z.string()).optional(),
+
+  /** Enable/disable sub-agent spawning for this agent. */
+  enableSubAgents: z.boolean().optional(),
+
+  /** Enable/disable checkpointing for this agent. */
+  enableCheckpointing: z.boolean().optional(),
+
+  /** Repository map override. */
+  repoMap: z.union([
+    z.boolean(),
+    z.object({
+      enabled: z.boolean().optional(),
+      maxTokens: z.number().int().positive().optional(),
+    }),
+  ]).optional(),
+
+  /** Context window override for this agent. */
+  contextWindow: z.number().positive().optional(),
+
+  /** Custom instructions to inject (in addition to systemPrompt). */
+  instructions: z.string().optional(),
 });
+
+/** Export the schema for use in config validation. */
+export { AgentDefinitionSchema };
 
 /**
  * Represents a declarative agent definition
@@ -71,6 +113,46 @@ export interface AgentDefinition {
   mode?: 'primary' | 'subagent';
   /** Source file path for debugging */
   sourcePath?: string;
+
+  // --- Composable Capability Fields (Feature 69) ---
+
+  /** Collaboration mode for this agent. Overrides global config.mode. */
+  collaborationMode?: 'plan' | 'code' | 'execute';
+
+  /** MCP server names to connect (subset of global mcpServers keys).
+   *  When specified, only these servers are connected for this agent.
+   *  When omitted, all global mcpServers are connected (current behavior). */
+  mcpServers?: string[];
+
+  /** Skill names to make available (subset of discovered skills).
+   *  When specified, only these skills appear in system prompt.
+   *  When omitted, all discovered skills are available (current behavior). */
+  skills?: string[];
+
+  /** Permission rules specific to this agent.
+   *  Prepended before global tools.rules (first-match-wins).
+   *  When omitted, only global rules apply. */
+  permissions?: PermissionRule[];
+
+  /** Plugin names to activate for this agent (subset of discovered plugins).
+   *  When specified, only these plugins are loaded.
+   *  When omitted, all configured plugins are loaded (current behavior). */
+  plugins?: string[];
+
+  /** Enable/disable sub-agent spawning for this agent. */
+  enableSubAgents?: boolean;
+
+  /** Enable/disable checkpointing for this agent. */
+  enableCheckpointing?: boolean;
+
+  /** Repository map override for this agent. */
+  repoMap?: boolean | { enabled?: boolean; maxTokens?: number };
+
+  /** Context window override for this agent. */
+  contextWindow?: number;
+
+  /** Custom instructions to inject (in addition to systemPrompt). */
+  instructions?: string;
 }
 
 /**

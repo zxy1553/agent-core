@@ -79,7 +79,7 @@ import { isFileFormattingTool, formatFile } from './formatter';
 import type { DetailedUsage } from './usage';
 import { retryWithBackoff, ToolFailureTracker, DEFAULT_RETRY_OPTIONS } from './retry';
 import { initIgnoreManager } from './ignore';
-import { getMode, getModePermissionRules } from './modes';
+import { getModePermissionRules } from './modes';
 import {
   ModelAvailabilityService,
   createFallbackHandler,
@@ -118,6 +118,11 @@ import {
   estimateTotalToolTokens,
 } from './toolCompression';
 import { RepoMapGenerator } from './repoMap';
+import {
+  assembleRuntime,
+  resolveAgentDefinition,
+  getDefaultAgentName,
+} from './agentAssembly';
 
 // ============================================================================
 // Constants
@@ -326,6 +331,7 @@ async function executeToolCall(
   truncationOptions?: TruncationOptions,
   modeId?: string,
   appConfig?: AgentCoreConfig,
+  assembledPermissionRules?: PermissionRule[],
 ): Promise<ToolCallRecord> {
   const tool = tools.find((t) => t.name === call.function.name);
   const timestamp = Date.now();
@@ -342,8 +348,11 @@ async function executeToolCall(
 
   const args = parseToolArgs(call.function.arguments);
 
-  // --- Permission rule evaluation (Feature 13 + 47) ---
-  const rules = getPermissionRules(modeId, appConfig?.tools?.rules);
+  // --- Permission rule evaluation (Feature 13 + 47 + 69) ---
+  // Feature 69: use pre-assembled rules (agent + global) when available.
+  const rules = assembledPermissionRules
+    ? (modeId ? getModePermissionRules(modeId, assembledPermissionRules) : assembledPermissionRules)
+    : getPermissionRules(modeId, appConfig?.tools?.rules);
   const permissionDecision = evaluatePermission(tool.name, args, rules);
 
   if (permissionDecision === 'deny') {
@@ -730,21 +739,12 @@ export async function runAgent(
   initModelsDev();
 
   // --- Read config for model, instructions, and excluded tools ---
-  let configModel: string | undefined;
+  // (Feature 69: resolution delegated to assembleRuntime())
   let configInstructions: string | undefined;
-  let excludedTools: string[] = [];
-  if (appConfig) {
-    // Model priority: top-level model > provider-specific model
-    const providerName = appConfig.provider;
-    const providerConf = providerName ? appConfig.providers?.[providerName] : undefined;
-    configModel = appConfig.model || providerConf?.model;
-    configInstructions = appConfig.instructions;
-    excludedTools = appConfig.tools?.exclude ?? [];
-  }
 
   const {
-    maxTurns = DEFAULT_RUN_OPTIONS.maxTurns,
-    model,
+    maxTurns: _runtimeMaxTurns,
+    model: _runtimeModel,
     signal,
     stream = false,
     onEvent,
@@ -752,16 +752,20 @@ export async function runAgent(
     session: externalSession,
     hooks: initialHooks,
     truncation,
-    contextWindow: runtimeContextWindow,
+    contextWindow: _runtimeContextWindow,
     mode: runtimeMode,
     agentDefinition: agentDefinitionName,
-    enableSubAgents: runtimeEnableSubAgents,
+    enableSubAgents: _runtimeEnableSubAgents,
   } = options || {};
 
-  // --- Agent Definitions Integration (Feature 38) ---
-  // Load declarative agent definitions from directories and apply overrides.
+  // --- Agent Definitions Integration (Feature 38 + 69) ---
+  // Load declarative agent definitions from directories and resolve by name.
+  // Feature 69: also check config.agents record and config.defaultAgent.
   let activeAgentDef: AgentDefinition | undefined;
-  if (agentDefinitionName) {
+  const effectiveAgentName = agentDefinitionName
+    || (appConfig ? getDefaultAgentName(appConfig) : undefined);
+
+  if (effectiveAgentName) {
     try {
       const homedir = (await import('os')).homedir();
       const pathMod = await import('path');
@@ -769,23 +773,25 @@ export async function runAgent(
         userAgentsDir: pathMod.join(homedir, '.agent-core', 'agents'),
         projectAgentsDir: pathMod.join(process.cwd(), '.agent-core', 'agents'),
       });
-      activeAgentDef = agentResult.agents.find((a) => a.name === agentDefinitionName);
+
+      // Feature 69: resolve from config.agents first, then loaded agents
+      activeAgentDef = appConfig
+        ? resolveAgentDefinition(effectiveAgentName, appConfig, agentResult.agents)
+        : agentResult.agents.find((a) => a.name === effectiveAgentName);
+
       if (activeAgentDef) {
         log().info('Loaded declarative agent definition', {
           name: activeAgentDef.name,
           model: activeAgentDef.model,
           hasSystemPrompt: !!activeAgentDef.systemPrompt,
           toolOverrides: activeAgentDef.tools ? Object.keys(activeAgentDef.tools).length : 0,
+          collaborationMode: activeAgentDef.collaborationMode,
+          mcpServers: activeAgentDef.mcpServers,
+          skills: activeAgentDef.skills,
+          plugins: activeAgentDef.plugins,
         });
-        // Apply agent definition overrides to config-level settings
-        if (activeAgentDef.model && !configModel) {
-          configModel = activeAgentDef.model;
-        }
-        if (activeAgentDef.systemPrompt && !configInstructions) {
-          configInstructions = activeAgentDef.systemPrompt;
-        }
       } else {
-        log().warn('Agent definition not found', { name: agentDefinitionName });
+        log().warn('Agent definition not found', { name: effectiveAgentName });
       }
     } catch (err) {
       log().warn('Failed to load agent definitions (continuing with defaults)', {
@@ -793,12 +799,32 @@ export async function runAgent(
       });
     }
   }
+
+  // --- Feature 69: Assemble Runtime ---
+  // Pure resolution of all capabilities from the 4-layer priority chain:
+  //   runtime > agentDef > globalConfig > builtinDefaults
+  const assembled = assembleRuntime(
+    agent,
+    appConfig || {},
+    activeAgentDef,
+    options || {},
+  );
+
+  log().info('Runtime assembled (Feature 69)', {
+    model: assembled.model,
+    mode: assembled.mode.id,
+    maxTurns: assembled.maxTurns,
+    mcpServerFilter: assembled.mcpServerFilter,
+    skillFilter: assembled.skillFilter,
+    pluginFilter: assembled.pluginFilter,
+    features: assembled.features,
+  });
   
   // --- Telemetry Integration (Feature 39) ---
   // Initialize telemetry from config. Merge telemetry hooks with user hooks.
   const telemetryConfig = appConfig?.telemetry;
   let telemetryInitialized = false;
-  if (telemetryConfig?.enabled) {
+  if (assembled.features.telemetry && telemetryConfig?.enabled) {
     try {
       const telConfig: TelemetryConfig = {
         enabled: true,
@@ -826,24 +852,23 @@ export async function runAgent(
   let hooks: RunHooks | undefined = initialHooks;
   // Deferred: telemetry hooks are created after session is available (see below).
 
-  // --- Collaboration Mode (Feature 47) ---
-  // Priority: RunOptions.mode > config.mode > default ('execute')
-  const effectiveModeId = runtimeMode ?? appConfig?.mode ?? 'execute';
-  const activeMode = getMode(effectiveModeId);
+  // --- Collaboration Mode (Feature 47 + 69) ---
+  // Resolved by assembleRuntime() from the 4-layer priority chain.
+  const activeMode = assembled.mode;
   log().info('Collaboration mode', { mode: activeMode.id, name: activeMode.name });
 
-  // Model priority: runtime > config > agent default
-  const effectiveModel = model || configModel || agent.model;
+  // Model resolved by assembleRuntime()
+  const effectiveModel = assembled.model;
+
+  // Max turns resolved by assembleRuntime()
+  const maxTurns = assembled.maxTurns;
 
   // ---------------------------------------------------------------------------
-  // Context window resolution (three-layer, low -> high priority)
-  //   1. Model registry (built-in metadata per model slug)
-  //   2. Config file (context.contextWindow in agent-core.json)
-  //   3. RunOptions runtime override (options.contextWindow)
+  // Context window resolution (Feature 69: delegated to assembleRuntime)
+  // assembledRuntime.contextWindow may be undefined -- fall back to model registry.
   // ---------------------------------------------------------------------------
   const registryWindow = getModelContextWindow(effectiveModel);
-  const configContextWindow = appConfig?.context?.contextWindow;
-  const effectiveContextWindow = runtimeContextWindow ?? configContextWindow ?? registryWindow;
+  const effectiveContextWindow = assembled.contextWindow ?? registryWindow;
   const compactThreshold = appConfig?.context?.compactThreshold ?? 0.9;
   const pruneKeepTokens = appConfig?.context?.pruneKeepTokens ?? 40000;
   const autoCompactLimit = Math.floor(effectiveContextWindow * compactThreshold);
@@ -851,25 +876,22 @@ export async function runAgent(
   log().debug('Context window resolved', {
     model: effectiveModel,
     registryWindow,
-    configContextWindow: configContextWindow ?? '(not set)',
-    runtimeContextWindow: runtimeContextWindow ?? '(not set)',
+    assembledContextWindow: assembled.contextWindow ?? '(not set)',
     effectiveContextWindow,
     compactThreshold,
     pruneKeepTokens,
     autoCompactLimit,
   });
 
-  // Filter out excluded tools
-  let effectiveTools: ToolDefinition[] = excludedTools.length > 0
-    ? agent.tools.filter((t) => !excludedTools.includes(t.name))
+  // Filter out excluded tools (Feature 69: from assembled runtime)
+  let effectiveTools: ToolDefinition[] = assembled.toolExclude.length > 0
+    ? agent.tools.filter((t) => !assembled.toolExclude.includes(t.name))
     : [...agent.tools];
 
-  // --- Agent Definition tool filtering (Feature 38) ---
-  // If a declarative agent definition specifies tools map, apply it:
-  // tools: { "read_file": true, "write_file": false } means only
-  // explicitly enabled tools are kept, disabled tools are removed.
-  if (activeAgentDef?.tools) {
-    const toolRules = activeAgentDef.tools;
+  // --- Agent Definition tool filtering (Feature 38 + 69) ---
+  // Uses assembled.toolRules from the agent definition.
+  if (assembled.toolRules) {
+    const toolRules = assembled.toolRules;
     const hasExplicitEnables = Object.values(toolRules).some((v) => v === true);
     if (hasExplicitEnables) {
       // Whitelist mode: only keep tools explicitly enabled
@@ -879,36 +901,54 @@ export async function runAgent(
       effectiveTools = effectiveTools.filter((t) => toolRules[t.name] !== false);
     }
     log().info('Agent definition tool filtering applied', {
-      agent: activeAgentDef.name,
+      agent: assembled.agentDefinition?.name ?? 'unknown',
       remaining: effectiveTools.length,
     });
   }
 
-  // --- MCP Tool Discovery (Feature 9 + Feature 63: Per-Project Persistence) ---
-  // Get or create a project-level MCP manager. Connections persist across
-  // multiple runAgent() calls and sessions within the same working directory.
-  // Shutdown is handled by process exit handlers in projectManager.ts.
+  // --- MCP Tool Discovery (Feature 9 + Feature 63 + Feature 69) ---
+  // Feature 69: When assembled.mcpServerFilter is set, only connect to those servers.
   let mcpProjectManager: McpProjectManager | undefined;
   let mcpManager: McpConnectionManager | undefined;
   if (appConfig?.mcpServers && Object.keys(appConfig.mcpServers).length > 0) {
     try {
-      mcpProjectManager = getMcpProjectManager(process.cwd(), appConfig.mcpServers);
-      const mcpTools = await mcpProjectManager.getTools();
-      mcpManager = mcpProjectManager.getConnectionManager() ?? undefined;
-
-      // Attach config-driven categories to MCP tools for semantic tool selection
-      if (mcpTools.length > 0) {
-        for (const tool of mcpTools) {
-          const parsed = tool.name.includes('__') ? tool.name.split('__')[0] : null;
-          if (parsed && appConfig.mcpServers[parsed]) {
-            const serverConfig = appConfig.mcpServers[parsed] as Record<string, unknown>;
-            if (Array.isArray(serverConfig.categories)) {
-              (tool as unknown as Record<string, unknown>)._serverCategories = serverConfig.categories;
-            }
+      // Feature 69: filter MCP servers by agent definition
+      let mcpServersToConnect = appConfig.mcpServers;
+      if (assembled.mcpServerFilter) {
+        const filtered: Record<string, typeof mcpServersToConnect[string]> = {};
+        for (const name of assembled.mcpServerFilter) {
+          if (appConfig.mcpServers[name]) {
+            filtered[name] = appConfig.mcpServers[name];
+          } else {
+            log().warn('Agent definition references unknown MCP server', { server: name });
           }
         }
-        log().info(`Merged ${mcpTools.length} MCP tool(s) with ${effectiveTools.length} built-in tool(s)`);
-        effectiveTools = [...effectiveTools, ...mcpTools];
+        mcpServersToConnect = filtered;
+        log().info('MCP servers filtered by agent definition', {
+          requested: assembled.mcpServerFilter,
+          available: Object.keys(mcpServersToConnect),
+        });
+      }
+
+      if (Object.keys(mcpServersToConnect).length > 0) {
+        mcpProjectManager = getMcpProjectManager(process.cwd(), mcpServersToConnect);
+        const mcpTools = await mcpProjectManager.getTools();
+        mcpManager = mcpProjectManager.getConnectionManager() ?? undefined;
+
+        // Attach config-driven categories to MCP tools for semantic tool selection
+        if (mcpTools.length > 0) {
+          for (const tool of mcpTools) {
+            const parsed = tool.name.includes('__') ? tool.name.split('__')[0] : null;
+            if (parsed && appConfig.mcpServers[parsed]) {
+              const serverConfig = appConfig.mcpServers[parsed] as Record<string, unknown>;
+              if (Array.isArray(serverConfig.categories)) {
+                (tool as unknown as Record<string, unknown>)._serverCategories = serverConfig.categories;
+              }
+            }
+          }
+          log().info(`Merged ${mcpTools.length} MCP tool(s) with ${effectiveTools.length} built-in tool(s)`);
+          effectiveTools = [...effectiveTools, ...mcpTools];
+        }
       }
     } catch (err) {
       log().error('MCP initialization failed (continuing without MCP tools)', {
@@ -918,12 +958,25 @@ export async function runAgent(
     }
   }
 
-  // --- Plugin System (Feature 48) ---
+  // --- Plugin System (Feature 48 + 69) ---
   // Load plugins and aggregate their capabilities (hooks, tools, MCP servers, env).
+  // Feature 69: when assembled.pluginFilter is set, only load those plugins.
   let pluginResults: AggregatedPluginResults | undefined;
   let loadedPlugins: PluginInstance[] = [];
   try {
     loadedPlugins = await loadPlugins(process.cwd(), appConfig?.plugins);
+
+    // Feature 69: filter plugins by agent definition
+    if (assembled.pluginFilter && loadedPlugins.length > 0) {
+      const beforeCount = loadedPlugins.length;
+      loadedPlugins = loadedPlugins.filter((p) => assembled.pluginFilter!.includes(p.name));
+      log().info('Plugins filtered by agent definition', {
+        before: beforeCount,
+        after: loadedPlugins.length,
+        filter: assembled.pluginFilter,
+      });
+    }
+
     if (loadedPlugins.length > 0) {
       pluginResults = await aggregatePlugins(loadedPlugins, process.cwd());
 
@@ -989,11 +1042,9 @@ export async function runAgent(
   effectiveTools = [...effectiveTools, ...bgTaskTools];
   log().info(`Background task tools registered (${bgTaskTools.length} tools)`);
 
-  // --- Sub-Agent / Multi-Agent System (Feature 18) ---
-  // When enabled, instantiate a SubAgentManager and inject the 4 sub-agent
-  // tools (spawn_agent, send_input, wait, close_agent) into the tool set.
-  // Priority: RunOptions.enableSubAgents > config.subAgents.enabled > false.
-  const subAgentsEnabled = runtimeEnableSubAgents ?? appConfig?.subAgents?.enabled ?? false;
+  // --- Sub-Agent / Multi-Agent System (Feature 18 + 69) ---
+  // Feature 69: subAgents flag resolved by assembleRuntime().
+  const subAgentsEnabled = assembled.features.subAgents;
   let subAgentManager: SubAgentManager | undefined;
   if (subAgentsEnabled) {
     subAgentManager = new SubAgentManager({
@@ -1168,9 +1219,9 @@ export async function runAgent(
   // --- Diff Tracking (Feature 29) ---
   const diffTracker = new TurnDiffTracker();
 
-  // --- Checkpointing (Feature 37) ---
-  // NOTE: checkpointManager is initialized lazily after session creation (see below).
-  const checkpointingEnabled = appConfig?.checkpointing?.enabled === true;
+  // --- Checkpointing (Feature 37 + 69) ---
+  // Feature 69: checkpointing flag resolved by assembleRuntime().
+  const checkpointingEnabled = assembled.features.checkpointing;
 
   // --- Retry config (Feature 32) ---
   const retryConfig = {
@@ -1289,7 +1340,7 @@ export async function runAgent(
       projectDocMaxBytes,
     );
 
-    // Discover skills (Feature 16)
+    // Discover skills (Feature 16 + 69)
     const skillsEnabled = appConfig?.skills?.enabled !== false;
     let skills = skillsEnabled
       ? await discoverSkills(process.cwd(), appConfig?.skills?.directories)
@@ -1305,10 +1356,24 @@ export async function runAgent(
       }
     }
 
-    // Generate repository map (Feature 17)
+    // Feature 69: filter skills by agent definition
+    if (assembled.skillFilter && skills.length > 0) {
+      const beforeCount = skills.length;
+      skills = skills.filter((s) => assembled.skillFilter!.includes(s.name));
+      log().info('Skills filtered by agent definition', {
+        before: beforeCount,
+        after: skills.length,
+        filter: assembled.skillFilter,
+      });
+    }
+
+    // Generate repository map (Feature 17 + 69)
     let repoMapText: string | undefined;
     const repoMapConfig = appConfig?.repoMap;
-    if (repoMapConfig?.enabled !== false) {
+    const repoMapEnabled = typeof assembled.features.repoMap === 'boolean'
+      ? assembled.features.repoMap
+      : assembled.features.repoMap.enabled;
+    if (repoMapEnabled) {
       try {
         const repoMapGenerator = new RepoMapGenerator(repoMapConfig);
         await repoMapGenerator.init();
@@ -1336,9 +1401,15 @@ export async function runAgent(
       }
     }
 
+    // Feature 69: merge assembled instructions + agentInstructions
+    const mergedCustomInstructions = [
+      configInstructions || options?.customInstructions,
+      assembled.agentInstructions,
+    ].filter(Boolean).join('\n\n') || undefined;
+
     const promptCtx = createPromptContext(effectiveTools, {
       projectInstructions: projectInstructions ?? undefined,
-      customInstructions: configInstructions || options?.customInstructions,
+      customInstructions: mergedCustomInstructions,
       skills: skills.length > 0 ? skills : undefined,
       modeInstructions: activeMode.instructions || undefined,
       agentName: agent.name,
@@ -1753,7 +1824,7 @@ export async function runAgent(
               log().info(`  Tool: ${call.function.name}`, {
                 args: call.function.arguments,
               });
-              return executeToolCall(effectiveTools, call, hooks, turnCtx, truncation, activeMode.id, appConfig);
+              return executeToolCall(effectiveTools, call, hooks, turnCtx, truncation, activeMode.id, appConfig, assembled.permissionRules);
             }),
           );
 
@@ -1840,6 +1911,7 @@ export async function runAgent(
               truncation,
               activeMode.id,
               appConfig,
+              assembled.permissionRules,
             );
 
             toolCallRecords.push(record);

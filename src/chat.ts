@@ -10,10 +10,11 @@
  *   npm run chat -- --resume <id>
  *   npm run chat -- --resume-last
  *   npm run chat -- --mode execute
+ *   npm run chat -- --agent code-reviewer
  */
 import { getActiveModelDisplay } from './client';
 import { ConversationSession } from './session';
-import { getLogger, configureLogger } from './logger';
+import { getLogger } from './logger';
 import { bootstrap, createSession } from './bootstrap';
 import { CLIAdapter } from './adapters/cli';
 import type { CollaborationModeId } from './modes';
@@ -27,6 +28,7 @@ async function main(): Promise<void> {
   let resumeSessionId: string | undefined;
   let resumeLast = false;
   let initialMode: CollaborationModeId = 'execute';
+  let agentName: string | undefined;
 
   for (let i = 0; i < cliArgs.length; i++) {
     if (cliArgs[i] === '--resume' && cliArgs[i + 1]) {
@@ -39,6 +41,9 @@ async function main(): Promise<void> {
       if (m === 'plan' || m === 'code' || m === 'execute') {
         initialMode = m;
       }
+      i++;
+    } else if (cliArgs[i] === '--agent' && cliArgs[i + 1]) {
+      agentName = cliArgs[i + 1];
       i++;
     }
   }
@@ -100,6 +105,7 @@ async function main(): Promise<void> {
     session,
     modelDisplay: getActiveModelDisplay() || undefined,
     mode: initialMode,
+    agentName,
   });
 
   await adapter.start();

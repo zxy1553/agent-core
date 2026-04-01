@@ -21,6 +21,7 @@ import * as os from 'os';
 import { getLogger } from './logger';
 import { PermissionRuleSchema } from './permissions';
 import { McpServerConfigSchema } from './mcp/types';
+import { AgentDefinitionSchema } from './agents';
 
 function log() { return getLogger(); }
 
@@ -248,6 +249,12 @@ export const ConfigSchema = z.object({
     /** Compress MCP/plugin tool descriptions to reduce token cost. Default: auto (when >80 tools). */
     compressDescriptions: z.boolean().optional(),
   }).optional(),
+
+  // Named Agent Definitions (Feature 69)
+  agents: z.record(z.string(), AgentDefinitionSchema).optional(),
+
+  // Default agent name (Feature 69)
+  defaultAgent: z.string().optional(),
 }).strict();
 
 export type AgentCoreConfig = z.infer<typeof ConfigSchema>;
