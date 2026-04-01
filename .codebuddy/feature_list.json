@@ -249,10 +249,9 @@
     "passes": false,
     "priority": 9,
     "phase": "Phase 9: Multi-Agent",
-    "requirements_doc": null,
+    "requirements_doc": "docs/specs/23.md",
     "test_files": []
-  },
-  {
+  }  {
     "id": 24,
     "title": "Team Protocol",
     "description": "Agent-to-agent communication protocol. Typed message passing between parent and child agents, event forwarding, op submission channels. Thread-based isolation with shared filesystem. Ref: codex codex_delegate.rs forward_ops, AgentControl send_prompt/interrupt/shutdown.",
