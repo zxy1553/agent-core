@@ -735,5 +735,16 @@
     "phase": "Phase 12: Architecture",
     "requirements_doc": "docs/specs/71.md",
     "test_files": ["src/__tests__/config.test.ts"]
+  },
+  {
+    "id": 72,
+    "title": "Standalone Hooks Configuration",
+    "description": "Hooks as first-class citizen in config system, independent of plugins. Declarative hook definitions in agent-core.json with event types (BeforeTool, AfterTool, BeforeTurn, AfterTurn, SessionStart, RunComplete), matcher patterns, command execution with JSON stdin/stdout protocol, timeout, disabled list. Ref: Claude Code settings.json hooks, Gemini CLI settings.json hooks.",
+    "dependencies": [7, 43],
+    "passes": true,
+    "priority": 7,
+    "phase": "Phase 7: Intelligence",
+    "requirements_doc": "docs/specs/72.md",
+    "test_files": ["src/__tests__/hooks.test.ts"]
   }
 ]
