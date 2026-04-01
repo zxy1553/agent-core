@@ -851,3 +851,20 @@
   - 66 unit tests in backgroundTask.test.ts (all passing)
   - All 18 acceptance criteria (AC-22.1 through AC-22.18) verified
   - Design reference: Codex spawn_task/wait tools, Gemini CLI is_background, Plan C (tools + auto-notification)
+
+[2026-04-01 14:52] Task ID: 69 - Composable Agent (Configuration-Driven Assembly) - Status: DONE
+  - Extended AgentDefinition schema with 11 new composable fields: collaborationMode, mcpServers, skills, permissions, plugins, enableSubAgents, enableCheckpointing, repoMap, contextWindow, instructions
+  - Extended ConfigSchema with agents record (Record<string, AgentDefinition>) and defaultAgent field
+  - Created agentAssembly.ts with pure assembleRuntime() function: 4-layer priority resolution (runtime > agentDef > globalConfig > builtinDefaults)
+  - AssembledRuntime interface: mode, model, permissionRules, instructions, mcpServerFilter, skillFilter, pluginFilter, toolRules, toolExclude, features, contextWindow, maxTurns, temperature
+  - resolveAgentDefinition(): config.agents > loaded agents lookup
+  - getDefaultAgentName(): config.defaultAgent accessor
+  - Runner integration: replaced ~100 lines of inline assembly with assembleRuntime() call
+  - MCP server filtering: assembled.mcpServerFilter drives selective server connection
+  - Skill filtering: assembled.skillFilter drives selective skill injection
+  - Plugin filtering: assembled.pluginFilter drives selective plugin loading
+  - Permission rules: agent rules prepended before global rules (first-match-wins)
+  - CLI: --agent flag in chat.ts, /agent slash command to switch active agent, /agents enriched with composable fields and config-defined agents
+  - 42 unit tests in agentAssembly.test.ts (all passing)
+  - Backward compatible: all new fields optional, no agentDef = identical behavior
+  - Design reference: OpenCode per-agent Permission + tool wildcards, Gemini CLI Extension manifest per-agent bundling, Codex CollaborationMode per role

@@ -708,7 +708,7 @@
     "title": "Composable Agent (Configuration-Driven Assembly)",
     "description": "Upgrade AgentDefinition to fully composable per-agent config: mcpServers (string[]), skills (string[]), collaborationMode, permissions (PermissionRule[]), plugins (string[]), enableSubAgents, enableCheckpointing, repoMap override, contextWindow. Runner Assembly Layer extracts ~600 lines of inline assembly from runAgent() into pure assembleRuntime() function. Default agent via config.defaultAgent. spawn_agent resolves AgentDefinition by agent_type. CLI --agent flag.",
     "dependencies": [38, 9, 16, 13, 47, 48],
-    "passes": false,
+    "passes": true,
     "priority": 2,
     "phase": "Phase 13: RAG & Knowledge",
     "requirements_doc": "docs/specs/69.md",
