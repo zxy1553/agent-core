@@ -415,7 +415,8 @@ export class ContextRuntime {
         warnings: [`Compaction failed: ${errorMsg}`],
       };
     } finally {
-      // Step 8: Clear compacting stage so _deriveStage can re-evaluate
+      // Step 8: Refresh token estimate after compaction, then re-derive stage
+      this.refreshTokenEstimate(session.getMessages());
       if (this.state.stage === 'compacting') {
         this.state.stage = 'healthy';
       }
@@ -456,14 +457,19 @@ export class ContextRuntime {
       });
     }
 
-    // 3. pending_approvals_preserved (soft check -- placeholder)
-    // Checked at RuntimeController level; logged for awareness.
+    // 3. pending_approvals_preserved
+    // TODO(73): Implement when RuntimeController exposes pending approval count
+    // to ContextRuntime. Currently checked at RuntimeController level.
 
-    // 4. plan_state_preserved (soft check -- best-effort)
-    // Plan presence is not enforceable at message level.
+    // 4. plan_state_preserved
+    // TODO(73): Implement best-effort heuristic -- scan for plan markers
+    // (e.g., "[Plan]", "Step N:", todo-style patterns) in messages or summary.
+    // Deferred because plan format is not yet standardized across features.
 
-    // 5. file_references_represented (soft check)
-    // Not enforceable at message level.
+    // 5. file_references_represented
+    // TODO(73): Implement best-effort heuristic -- check if recently edited
+    // file paths from DiffTracker appear in recent messages or summary.
+    // Deferred because DiffTracker integration is not yet wired to ContextRuntime.
 
     // 6. usage_continuity
     if (this.state.estimatedTokens > this.state.contextWindow) {

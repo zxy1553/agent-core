@@ -21,7 +21,6 @@ function createTestContextRuntime(): ContextRuntime {
     reservedOutputTokens: 4096,
     warningRatio: 0.7,
     compactRatio: 0.85,
-    compactionTargetRatio: 0.5,
     blockingRatio: 0.95,
     pruneKeepTokens: 40000,
     keepRecentCount: 4,
