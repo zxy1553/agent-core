@@ -424,6 +424,64 @@ export class ContextRuntime {
   }
 
   /**
+   * Validate post-compaction invariants on the given messages.
+   * Returns an array of violations (empty if all invariants pass).
+   * Violations are logged as warnings, not hard errors.
+   */
+  validateInvariants(messages: LLMMessage[]): InvariantViolation[] {
+    const violations: InvariantViolation[] = [];
+
+    // 1. system_instructions_present
+    const hasSystem = messages.some((m) => m.role === 'system');
+    if (!hasSystem) {
+      violations.push({
+        invariant: 'system_instructions_present',
+        message: 'No system message found; system instructions are missing',
+      });
+    }
+
+    // 2. user_goal_recoverable
+    const hasUser = messages.some((m) => m.role === 'user');
+    const hasSummary = messages.some(
+      (m) =>
+        m.role === 'system' &&
+        typeof m.content === 'string' &&
+        m.content.includes('[Conversation summary]'),
+    );
+    if (!hasUser && !hasSummary) {
+      violations.push({
+        invariant: 'user_goal_recoverable',
+        message:
+          'No user message or conversation summary found; user goal is not recoverable',
+      });
+    }
+
+    // 3. pending_approvals_preserved (soft check -- placeholder)
+    // Checked at RuntimeController level; logged for awareness.
+
+    // 4. plan_state_preserved (soft check -- best-effort)
+    // Plan presence is not enforceable at message level.
+
+    // 5. file_references_represented (soft check)
+    // Not enforceable at message level.
+
+    // 6. usage_continuity
+    if (this.state.estimatedTokens > this.state.contextWindow) {
+      violations.push({
+        invariant: 'usage_continuity',
+        message: `Estimated tokens (${this.state.estimatedTokens}) exceed context window (${this.state.contextWindow})`,
+      });
+    }
+
+    // Log violations as warnings
+    for (const v of violations) {
+      logger.warn(`Invariant violation: ${v.invariant}`, { message: v.message });
+    }
+
+    return violations;
+  }
+
+  /**
    * Compute the byte length of a single LLMMessage content.
    */
   private static _messageBytes(msg: LLMMessage): number {

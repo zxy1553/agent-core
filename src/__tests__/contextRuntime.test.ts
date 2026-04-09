@@ -649,3 +649,105 @@ describe('ContextRuntime.evaluateAndCompact()', () => {
     expect(state.consecutiveFailures).toBe(1);
   });
 });
+
+// ---------------------------------------------------------------------------
+// ContextRuntime.validateInvariants() tests
+// ---------------------------------------------------------------------------
+
+describe('ContextRuntime.validateInvariants()', () => {
+  const defaultConfig: ContextRuntimeConfig = {
+    contextWindow: 128000,
+    reservedOutputTokens: 8000,
+    warningRatio: 0.7,
+    compactRatio: 0.85,
+    blockingRatio: 0.95,
+    pruneKeepTokens: 40000,
+    keepRecentCount: 4,
+    circuitBreakerThreshold: 3,
+  };
+
+  it('returns no violations when all invariants are satisfied', () => {
+    const runtime = new ContextRuntime(defaultConfig);
+    const messages: LLMMessage[] = [
+      { role: 'system', content: 'You are a helpful assistant.' },
+      { role: 'user', content: 'Hello' },
+      { role: 'assistant', content: 'Hi there!' },
+    ];
+    // Ensure estimatedTokens is within contextWindow
+    runtime.refreshTokenEstimate(messages);
+
+    const violations = runtime.validateInvariants(messages);
+
+    expect(violations).toEqual([]);
+  });
+
+  it('returns violation when no system message exists', () => {
+    const runtime = new ContextRuntime(defaultConfig);
+    const messages: LLMMessage[] = [
+      { role: 'user', content: 'Hello' },
+      { role: 'assistant', content: 'Hi there!' },
+    ];
+    runtime.refreshTokenEstimate(messages);
+
+    const violations = runtime.validateInvariants(messages);
+
+    const systemViolation = violations.find(
+      (v) => v.invariant === 'system_instructions_present',
+    );
+    expect(systemViolation).toBeDefined();
+    expect(systemViolation!.message).toBeTruthy();
+  });
+
+  it('returns violation when no user message and no conversation summary exists', () => {
+    const runtime = new ContextRuntime(defaultConfig);
+    const messages: LLMMessage[] = [
+      { role: 'system', content: 'You are a helpful assistant.' },
+      { role: 'assistant', content: 'Hi there!' },
+    ];
+    runtime.refreshTokenEstimate(messages);
+
+    const violations = runtime.validateInvariants(messages);
+
+    const goalViolation = violations.find(
+      (v) => v.invariant === 'user_goal_recoverable',
+    );
+    expect(goalViolation).toBeDefined();
+    expect(goalViolation!.message).toBeTruthy();
+  });
+
+  it('accepts [Conversation summary] in system message as goal substitute', () => {
+    const runtime = new ContextRuntime(defaultConfig);
+    const messages: LLMMessage[] = [
+      { role: 'system', content: 'You are a helpful assistant.' },
+      { role: 'system', content: '[Conversation summary]\nUser asked about TypeScript.' },
+    ];
+    runtime.refreshTokenEstimate(messages);
+
+    const violations = runtime.validateInvariants(messages);
+
+    const goalViolation = violations.find(
+      (v) => v.invariant === 'user_goal_recoverable',
+    );
+    expect(goalViolation).toBeUndefined();
+  });
+
+  it('returns violation when estimatedTokens exceeds contextWindow', () => {
+    const runtime = new ContextRuntime(defaultConfig);
+    const messages: LLMMessage[] = [
+      { role: 'system', content: 'You are a helpful assistant.' },
+      { role: 'user', content: 'Hello' },
+    ];
+    // Force estimatedTokens to exceed contextWindow
+    runtime.refreshTokenEstimate(messages);
+    // Manually set estimatedTokens above contextWindow for this test
+    (runtime as unknown as { state: { estimatedTokens: number } }).state.estimatedTokens = 200000;
+
+    const violations = runtime.validateInvariants(messages);
+
+    const usageViolation = violations.find(
+      (v) => v.invariant === 'usage_continuity',
+    );
+    expect(usageViolation).toBeDefined();
+    expect(usageViolation!.message).toBeTruthy();
+  });
+});
