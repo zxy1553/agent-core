@@ -521,3 +521,26 @@ export type {
   RunCompletionStatus,
   BuildFailureContext,
 } from './runtimeResilience';
+
+// Tool Surface Hardening (Feature #77)
+export {
+  classifyToolDescriptor,
+  buildToolSurface,
+  evolveToolSurface,
+  toLLMToolsFromSurface,
+  getToolSurfaceDiagnostics,
+  createEmptyToolSurface,
+  DEFAULT_EXPOSURE_POLICY,
+} from './toolSurface';
+export type {
+  ToolSource,
+  ToolCapabilityClass,
+  ToolExposureLevel,
+  RuntimeToolDescriptor,
+  ToolSurface,
+  ToolExposurePolicy,
+  SurfaceTransitionKind,
+  SurfaceTransition,
+  ToolSurfaceDiagnostics,
+  EvolveSurfaceRequest,
+} from './toolSurface';
