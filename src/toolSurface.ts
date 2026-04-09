@@ -112,7 +112,7 @@ export const DEFAULT_EXPOSURE_POLICY: ToolExposurePolicy = {
   maxTools: 128,
   tokenBudget: 50000,
   alwaysExposeTools: [],
-  alwaysExposeCategories: ['FILE_CORE'],
+  alwaysExposeCategories: ['file_core'],
   excludeTools: [],
   excludeCategories: [],
   enableSelection: false,

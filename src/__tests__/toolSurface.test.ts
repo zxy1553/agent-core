@@ -27,7 +27,7 @@ describe('toolSurface types', () => {
   test('DEFAULT_EXPOSURE_POLICY has expected defaults', () => {
     expect(DEFAULT_EXPOSURE_POLICY.maxTools).toBe(128);
     expect(DEFAULT_EXPOSURE_POLICY.tokenBudget).toBe(50000);
-    expect(DEFAULT_EXPOSURE_POLICY.alwaysExposeCategories).toEqual(['FILE_CORE']);
+    expect(DEFAULT_EXPOSURE_POLICY.alwaysExposeCategories).toEqual(['file_core']);
     expect(DEFAULT_EXPOSURE_POLICY.enableSelection).toBe(false);
     expect(DEFAULT_EXPOSURE_POLICY.enableCompression).toBe(false);
     expect(DEFAULT_EXPOSURE_POLICY.enableMetaTool).toBe(true);
