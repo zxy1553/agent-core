@@ -23,11 +23,10 @@
 import { BaseAdapter, AdapterOptions } from './base';
 import {
   CoreEventEmitter,
-  createEventBridge,
 } from '../events';
 import type { CoreEventEnvelope } from '../events';
 import type { Agent } from '../agent';
-import type { RunOptions, ToolApprovalResult } from '../types';
+import type { ToolApprovalResult } from '../types';
 import { ConversationSession } from '../session';
 import type { PlanItem } from '../tools/planTool';
 import { getLogger } from '../logger';
@@ -36,8 +35,10 @@ import {
   renderCommandPrompt,
   type CommandDefinition,
 } from '../commands';
-import { TaskManager, TaskKind } from '../task';
-import type { SessionTask, TaskContext, TaskResult } from '../task';
+import { RuntimeController } from '../runtimeController';
+import { ApprovalController } from '../approvalController';
+import { ContextRuntime, DefaultCompactionPolicy } from '../contextRuntime';
+import type { ContextRuntimeConfig } from '../contextRuntime';
 import * as readline from 'readline';
 import * as os from 'os';
 import { expandAtFileReferences, parseAtFileReferences } from '../inputExpansion';
@@ -135,7 +136,7 @@ export class CLIAdapter extends BaseAdapter {
   readonly type = 'cli';
 
   /** The event emitter this adapter renders from. */
-  readonly emitter: CoreEventEmitter;
+  emitter: CoreEventEmitter;
 
   // Writer targets
   private _stdout: Writer;
@@ -153,13 +154,10 @@ export class CLIAdapter extends BaseAdapter {
   private _lastInterruptTime = 0;
   private _isInterrupted = false;
   _isRunningTurn = false;
-  private _abortController: AbortController | null = null;
+  private _controller: RuntimeController;
 
   // Custom commands
   private _customCommands: CommandDefinition[] = [];
-
-  // Task system (Feature 21)
-  private _taskManager: TaskManager = new TaskManager();
 
   // Checkpoint manager (Feature 37 integration)
   private _checkpointManager: CheckpointManager | null = null;
@@ -179,7 +177,6 @@ export class CLIAdapter extends BaseAdapter {
   constructor(agent: Agent, options: CLIAdapterOptions = {}) {
     super(agent, options);
 
-    this.emitter = new CoreEventEmitter();
     this._stdout = (options.stdout as Writer) || process.stdout;
     this._stderr = (options.stderr as Writer) || process.stderr;
     this._session =
@@ -189,6 +186,43 @@ export class CLIAdapter extends BaseAdapter {
     this._noColor = options.noColor || false;
     this._mode = options.mode || 'execute';
     this._agentName = options.agentName;
+
+    const emitter = new CoreEventEmitter();
+
+    const contextConfig: ContextRuntimeConfig = {
+      contextWindow: 128000,  // TODO: get from resolved config if available
+      reservedOutputTokens: 8000,
+      warningRatio: 0.7,
+      compactRatio: 0.85,
+      blockingRatio: 0.95,
+      pruneKeepTokens: 40000,
+      keepRecentCount: 4,
+      circuitBreakerThreshold: 3,
+    };
+
+    const contextRuntime = new ContextRuntime(contextConfig, new DefaultCompactionPolicy());
+
+    const approvalController = new ApprovalController({
+      emitter,
+      approvalResponseDriver: async (requestId, request) => {
+        const result = await this._promptApproval(request.toolName, request.args);
+        this._controller.submit({
+          type: 'approval_response',
+          requestId,
+          approved: result.approved,
+          reason: result.reason,
+        });
+      },
+    });
+
+    this._controller = new RuntimeController({
+      session: this._session,
+      emitter,
+      contextRuntime,
+      approvalController,
+      runAgent: (input, runOptions) => this.runAgentRequest(input, runOptions),
+    });
+    this.emitter = this._controller.emitter;
 
     // Subscribe to all events for rendering
     this._unsubscribe = this.emitter.on((envelope) => {
@@ -336,15 +370,10 @@ export class CLIAdapter extends BaseAdapter {
     const now = Date.now();
 
     if (this._isRunningTurn) {
-      // Interrupt active turn via TaskManager (Feature 21)
       this._isInterrupted = true;
-      this._taskManager.abortAll('user-interrupt').catch((err) => {
-        log().warn('Failed to abort tasks', { error: String(err) });
+      void this._controller.submit({ type: 'interrupt' }).catch((err: unknown) => {
+        log().warn('Failed to interrupt runtime controller', { error: String(err) });
       });
-      // Also abort the legacy controller as fallback
-      if (this._abortController) {
-        this._abortController.abort();
-      }
       this._writeln(
         `\n  ${this._style(ANSI.yellow, '[interrupted]')}`,
       );
@@ -518,16 +547,12 @@ export class CLIAdapter extends BaseAdapter {
       this._contentBuffer = '';
     }
     this._contentBuffer += text;
+    this._write(text);
   }
 
   private _renderContentDone(): void {
-    if (this._hasStreamedContent && this._contentBuffer) {
-      const rendered = this._renderMarkdown(this._contentBuffer);
-      this._write(`\n${this._style(ANSI.bold, 'Agent')}> `);
-      this._write(rendered);
-      if (!rendered.endsWith('\n')) {
-        this._write('\n');
-      }
+    if (this._hasStreamedContent) {
+      this._write('\n');
       this._contentBuffer = '';
     }
   }
@@ -771,7 +796,6 @@ export class CLIAdapter extends BaseAdapter {
     this._hasStreamedContent = false;
     this._isThinking = false;
     this._contentBuffer = '';
-    this._abortController = new AbortController();
 
     // --- @path expansion (Feature 57) ---
     // Parse and expand @path references before sending to the agent.
@@ -783,84 +807,35 @@ export class CLIAdapter extends BaseAdapter {
       try {
         const expanded = await expandAtFileReferences(input);
         if (expanded.contentParts.length > 0) {
-          // Build multipart input: text + image parts
           const parts: LLMContentPart[] = [
             { type: 'text', text: expanded.expandedText },
             ...expanded.contentParts,
           ];
           agentInput = parts;
         } else {
-          // Pure text expansion (no images) -- keep as string
           agentInput = expanded.expandedText;
         }
       } catch (err) {
         log().warn('Failed to expand @path references, using raw input', { error: String(err) });
-        // Fall through with original input
       }
     }
 
     try {
-      // Emit run_start
-      this.emitter.emit({ type: 'run_start' });
-
-      // Create event bridge with interactive approval
-      const bridge = createEventBridge(this.emitter, {
-        existingHooks: {
-          onToolApproval: async (request) => {
-            return this._promptApproval(request.toolName, request.args);
-          },
+      const result = await this._controller.submit({
+        type: 'user_message',
+        content: agentInput,
+        options: {
+          maxTurns: 15,
+          mode: this._mode,
+          agentDefinition: this._agentName,
         },
       });
 
-      // Wrap the agent call as a SessionTask (Feature 21)
-      const regularTask: SessionTask = {
-        kind: TaskKind.Regular,
-        run: async (_ctx: TaskContext, signal: AbortSignal): Promise<TaskResult> => {
-          const options: RunOptions = {
-            maxTurns: 15,
-            stream: true,
-            session: this._session,
-            hooks: bridge.hooks,
-            onEvent: bridge.onEvent,
-            signal,
-            mode: this._mode,
-            agentDefinition: this._agentName,
-          };
+      if (!result.accepted) {
+        throw new Error(result.note ?? 'Runtime controller rejected submission');
+      }
 
-          const result = await this.runAgentRequest(agentInput, options);
-
-          // Emit run complete
-          if (result.error) {
-            this.emitter.emit({
-              type: 'run_error',
-              error: result.error,
-              partial: result.success,
-            });
-          } else {
-            this.emitter.emit({ type: 'run_complete', result });
-          }
-
-          return { success: result.success, output: result.output };
-        },
-      };
-
-      // Spawn the task via TaskManager
-      const running = await this._taskManager.spawn(
-        regularTask,
-        this._session,
-        { emitEvent: bridge.onEvent },
-      );
-
-      // Also link the legacy abort controller to the task's signal
-      // so that Ctrl+C via _abortController still works
-      this._abortController.signal.addEventListener('abort', () => {
-        this._taskManager.abortAll('user-interrupt').catch(() => {});
-      }, { once: true });
-
-      // Wait for the task to complete
-      await running.done;
-
-      // Auto-save session
+      await this._controller.awaitIdle();
       await this._saveSession();
     } catch (err) {
       const error = err instanceof Error ? err : new Error(String(err));
@@ -872,7 +847,6 @@ export class CLIAdapter extends BaseAdapter {
       log().error('Turn execution failed', { error: error.message });
     } finally {
       this._isRunningTurn = false;
-      this._abortController = null;
       this._writeln('');
     }
   }
@@ -906,6 +880,43 @@ export class CLIAdapter extends BaseAdapter {
         description: 'Start a new session',
         handler: () => {
           this._session = new ConversationSession({ model: this._modelDisplay });
+          void this._controller.destroy().catch(() => {});
+          const newEmitter = new CoreEventEmitter();
+          const newContextConfig: ContextRuntimeConfig = {
+            contextWindow: 128000,
+            reservedOutputTokens: 8000,
+            warningRatio: 0.7,
+            compactRatio: 0.85,
+            blockingRatio: 0.95,
+            pruneKeepTokens: 40000,
+            keepRecentCount: 4,
+            circuitBreakerThreshold: 3,
+          };
+          const newContextRuntime = new ContextRuntime(newContextConfig, new DefaultCompactionPolicy());
+          const newApprovalController = new ApprovalController({
+            emitter: newEmitter,
+            approvalResponseDriver: async (requestId, request) => {
+              const result = await this._promptApproval(request.toolName, request.args);
+              this._controller.submit({
+                type: 'approval_response',
+                requestId,
+                approved: result.approved,
+                reason: result.reason,
+              });
+            },
+          });
+          this._controller = new RuntimeController({
+            session: this._session,
+            emitter: newEmitter,
+            contextRuntime: newContextRuntime,
+            approvalController: newApprovalController,
+            runAgent: (agentInput, runOptions) => this.runAgentRequest(agentInput, runOptions),
+          });
+          this.emitter.removeAllListeners();
+          this.emitter = this._controller.emitter;
+          this._unsubscribe = this.emitter.on((envelope) => {
+            this._renderEvent(envelope);
+          });
           this._writeln(
             `  ${this._style(ANSI.green, '[new session started]')}`,
           );

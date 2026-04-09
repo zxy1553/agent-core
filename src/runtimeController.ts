@@ -211,6 +211,20 @@ export class RuntimeController {
     return this._activeRun !== null;
   }
 
+  /**
+   * Wait until the current run (if any) completes.
+   * Resolves immediately if no run is active.
+   */
+  async awaitIdle(): Promise<void> {
+    if (this._activeRun) {
+      try {
+        await this._activeRun;
+      } catch {
+        // swallow -- errors already handled in _startRun
+      }
+    }
+  }
+
   getContextState(): Readonly<ContextRuntimeState> {
     return this._contextRuntime.getState();
   }
