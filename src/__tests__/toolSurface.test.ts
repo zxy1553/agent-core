@@ -12,6 +12,10 @@ import {
   createEmptyToolSurface,
   classifyToolDescriptor,
   buildToolSurface,
+  evolveToolSurface,
+  getToolSurfaceDiagnostics,
+  toLLMToolsFromSurface,
+  type EvolveSurfaceRequest,
 } from '../toolSurface';
 import type { ToolDefinition } from '../types';
 
@@ -255,5 +259,144 @@ describe('buildToolSurface', () => {
     expect(surface.available).toEqual([]);
     expect(surface.exposed).toEqual([]);
     expect(surface.tokenUsed).toBe(0);
+  });
+});
+
+describe('evolveToolSurface', () => {
+  const readFile = makeTool({ name: 'read_file', description: 'Read file' });
+  const listDir = makeTool({ name: 'list_dir', description: 'List directory' });
+  const webFetch = makeTool({ name: 'web_fetch', description: 'Fetch URL' });
+  const mcpTool1 = makeTool({ name: 'srv__tool1', description: 'MCP tool 1' });
+  const mcpTool2 = makeTool({ name: 'srv__tool2', description: 'MCP tool 2' });
+
+  function baseSurface(): ToolSurface {
+    return buildToolSurface(
+      [readFile, listDir, webFetch, mcpTool1, mcpTool2],
+      makePolicy({ maxTools: 3 }),
+    );
+  }
+
+  test('tools_requested promotes deferred tools to exposed', () => {
+    const surface = baseSurface();
+    const deferredNames = surface.deferred.map(t => t.name);
+    if (deferredNames.length === 0) return;
+
+    const toRequest = deferredNames[0]!;
+    const evolved = evolveToolSurface(surface, {
+      kind: 'tools_requested',
+      toolNames: [toRequest],
+    });
+
+    expect(evolved.exposed.map(t => t.name)).toContain(toRequest);
+    expect(evolved.deferred.map(t => t.name)).not.toContain(toRequest);
+  });
+
+  test('tools_requested respects maxTools', () => {
+    const surface = baseSurface();
+    const evolved = evolveToolSurface(surface, {
+      kind: 'tools_requested',
+      toolNames: surface.deferred.map(t => t.name),
+    });
+    expect(evolved.exposed.length).toBeLessThanOrEqual(surface.maxToolsLimit);
+  });
+
+  test('transition is recorded', () => {
+    const surface = baseSurface();
+    if (surface.deferred.length === 0) return;
+    const evolved = evolveToolSurface(surface, {
+      kind: 'tools_requested',
+      toolNames: [surface.deferred[0]!.name],
+    });
+    const diag = getToolSurfaceDiagnostics(evolved);
+    expect(diag.transitions.length).toBeGreaterThan(0);
+    expect(diag.transitions[0]!.kind).toBe('tools_requested');
+  });
+
+  test('requesting already-exposed tool is a no-op', () => {
+    const surface = baseSurface();
+    const alreadyExposed = surface.exposed[0]!.name;
+    const evolved = evolveToolSurface(surface, {
+      kind: 'tools_requested',
+      toolNames: [alreadyExposed],
+    });
+    expect(evolved.exposed.length).toBe(surface.exposed.length);
+  });
+});
+
+describe('getToolSurfaceDiagnostics', () => {
+  test('returns correct counts', () => {
+    const tools = [
+      makeTool({ name: 'read_file', description: 'Read' }),
+      makeTool({ name: 'write_file', description: 'Write', supportsParallel: false }),
+      makeTool({ name: 'srv__x', description: 'MCP' }),
+    ];
+    const surface = buildToolSurface(tools, makePolicy());
+    const diag = getToolSurfaceDiagnostics(surface);
+
+    expect(diag.totalAvailable).toBe(3);
+    expect(diag.totalExposed).toBe(surface.exposed.length);
+    expect(diag.totalHidden).toBe(surface.hidden.length);
+    expect(diag.totalDeferred).toBe(surface.deferred.length);
+    expect(diag.totalExcluded).toBe(surface.excluded.length);
+    expect(diag.tokenBudgetUsed).toBe(surface.tokenUsed);
+    expect(diag.tokenBudgetTotal).toBe(surface.tokenBudget);
+  });
+
+  test('bySource groups tools correctly', () => {
+    const tools = [
+      makeTool({ name: 'read_file', description: 'Read' }),
+      makeTool({ name: 'srv__a', description: 'MCP a' }),
+      makeTool({ name: 'srv__b', description: 'MCP b' }),
+    ];
+    const surface = buildToolSurface(tools, makePolicy());
+    const diag = getToolSurfaceDiagnostics(surface);
+    expect(diag.bySource['builtin']).toBeGreaterThanOrEqual(1);
+    expect(diag.bySource['mcp']).toBe(2);
+  });
+
+  test('transitions starts empty for fresh surface', () => {
+    const surface = buildToolSurface([makeTool({ name: 'read_file', description: 'Read' })], makePolicy());
+    const diag = getToolSurfaceDiagnostics(surface);
+    expect(diag.transitions).toEqual([]);
+    expect(diag.injectedSinceStart).toEqual([]);
+  });
+});
+
+describe('toLLMToolsFromSurface', () => {
+  test('converts exposed descriptors to LLMToolDefinition[]', () => {
+    const tools = [
+      makeTool({ name: 'read_file', description: 'Read a file' }),
+      makeTool({ name: 'write_file', description: 'Write a file', supportsParallel: false }),
+    ];
+    const surface = buildToolSurface(tools, makePolicy());
+    const llmTools = toLLMToolsFromSurface(surface);
+
+    expect(llmTools.length).toBe(surface.exposed.length);
+    for (const lt of llmTools) {
+      expect(lt.type).toBe('function');
+      expect(lt.function.name).toBeDefined();
+      expect(lt.function.description).toBeDefined();
+      expect(lt.function.parameters).toBeDefined();
+    }
+  });
+
+  test('applies compression when surface has compressionApplied', () => {
+    const manyMcp = Array.from({ length: 100 }, (_, i) =>
+      makeTool({
+        name: `mcp_srv__tool_${i}`,
+        description: 'A very long description that should be compressed to save tokens. '.repeat(5),
+      }),
+    );
+    const surface = buildToolSurface(manyMcp, makePolicy({ enableCompression: true }));
+    const llmTools = toLLMToolsFromSurface(surface);
+
+    const hasShort = llmTools.some(t => t.function.description.length <= 203);
+    expect(hasShort).toBe(true);
+  });
+
+  test('empty surface returns empty array', () => {
+    const surface = buildToolSurface([], makePolicy());
+    const llmTools = toLLMToolsFromSurface(surface);
+    expect(llmTools).toEqual([]);
   });
 });

@@ -504,3 +504,160 @@ function applySourceLimits(
   }
   return { withinLimits, overLimit };
 }
+
+// --- Surface Evolution (AC-77.4) ---
+
+export interface EvolveSurfaceRequest {
+  kind: SurfaceTransitionKind;
+  toolNames?: string[];
+  newPolicy?: Partial<ToolExposurePolicy>;
+}
+
+// Internal tracking fields attached to ToolSurface objects
+interface ToolSurfaceInternal extends ToolSurface {
+  _transitions: SurfaceTransition[];
+  _injectedSinceStart: string[];
+}
+
+function asInternal(surface: ToolSurface): ToolSurfaceInternal {
+  const s = surface as ToolSurfaceInternal;
+  if (!s._transitions) s._transitions = [];
+  if (!s._injectedSinceStart) s._injectedSinceStart = [];
+  return s;
+}
+
+export function evolveToolSurface(
+  surface: ToolSurface,
+  request: EvolveSurfaceRequest,
+): ToolSurface {
+  const internal = asInternal(surface);
+  const toolNames = request.toolNames ?? [];
+
+  if (request.kind === 'tools_requested') {
+    const exposedNames = new Set(surface.exposed.map(t => t.name));
+    const toPromote: RuntimeToolDescriptor[] = [];
+    const requestedSet = new Set(toolNames);
+
+    for (const name of requestedSet) {
+      if (exposedNames.has(name)) continue;
+
+      const fromDeferred = surface.deferred.find(t => t.name === name);
+      const fromHidden = surface.hidden.find(t => t.name === name);
+      const found = fromDeferred ?? fromHidden;
+      if (found) {
+        toPromote.push(found);
+      }
+    }
+
+    if (toPromote.length === 0) {
+      return surface;
+    }
+
+    // Calculate available slots; if full, displace non-always tools to make room
+    let slotsAvailable = surface.maxToolsLimit - surface.exposed.length;
+    const displaceableFromExposed = surface.exposed.filter(t => t.exposureLevel !== 'always');
+    const additionalSlots = Math.max(0, toPromote.length - slotsAvailable);
+    const toDisplace = displaceableFromExposed.slice(0, additionalSlots);
+    slotsAvailable += toDisplace.length;
+
+    const promoted = toPromote.slice(0, Math.max(0, slotsAvailable));
+    const promotedNames = new Set(promoted.map(t => t.name));
+    const displacedNames = new Set(toDisplace.map(t => t.name));
+
+    const newExposed = [
+      ...surface.exposed.filter(t => !displacedNames.has(t.name)),
+      ...promoted,
+    ];
+    const newDeferred = [
+      ...surface.deferred.filter(t => !promotedNames.has(t.name)),
+      ...toDisplace.filter(t => t.source === 'mcp' || t.source === 'plugin' || t.exposureLevel === 'selected'),
+    ];
+    const newHidden = [
+      ...surface.hidden.filter(t => !promotedNames.has(t.name)),
+      ...toDisplace.filter(t => t.source !== 'mcp' && t.source !== 'plugin' && t.exposureLevel !== 'selected'),
+    ];
+
+    const llmTools = newExposed.map(d => toLLMToolDef(d));
+    const newTokenUsed = estimateTotalToolTokens(llmTools);
+
+    const transition: SurfaceTransition = {
+      kind: 'tools_requested',
+      toolsAdded: promoted.map(t => t.name),
+      toolsRemoved: toDisplace.map(t => t.name),
+      reason: `Injected ${promoted.length} tool(s) on request`,
+    };
+
+    const newSurface: ToolSurface = {
+      ...surface,
+      exposed: newExposed,
+      deferred: newDeferred,
+      hidden: newHidden,
+      tokenUsed: newTokenUsed,
+      tokenRemaining: surface.tokenBudget - newTokenUsed,
+      exposureReasoning: [...surface.exposureReasoning, transition.reason],
+    };
+
+    const newInternal = asInternal(newSurface);
+    newInternal._transitions = [...internal._transitions, transition];
+    newInternal._injectedSinceStart = [
+      ...internal._injectedSinceStart,
+      ...promoted.map(t => t.name),
+    ];
+
+    return newSurface;
+  }
+
+  return surface;
+}
+
+// --- Diagnostics (AC-77.7) ---
+
+export function getToolSurfaceDiagnostics(surface: ToolSurface): ToolSurfaceDiagnostics {
+  const internal = asInternal(surface);
+
+  const bySource: Record<string, number> = {};
+  for (const desc of surface.available) {
+    bySource[desc.source] = (bySource[desc.source] ?? 0) + 1;
+  }
+
+  return {
+    totalAvailable: surface.available.length,
+    totalExposed: surface.exposed.length,
+    totalHidden: surface.hidden.length,
+    totalDeferred: surface.deferred.length,
+    totalExcluded: surface.excluded.length,
+    tokenBudgetUsed: surface.tokenUsed,
+    tokenBudgetTotal: surface.tokenBudget,
+    compressedToolCount: surface.exposed.filter(t => t.compressed).length,
+    injectedSinceStart: [...internal._injectedSinceStart],
+    transitions: [...internal._transitions],
+    bySource: bySource as Record<ToolSource, number>,
+  };
+}
+
+// --- LLM Bridge (AC-77.5) ---
+
+export function toLLMToolsFromSurface(surface: ToolSurface): LLMToolDefinition[] {
+  const llmTools = surface.exposed.map(desc => ({
+    type: 'function' as const,
+    function: {
+      name: desc.name,
+      description: desc.definition.description,
+      parameters: normalizeParams(desc.definition.parameters),
+    },
+  }));
+
+  if (surface.compressionApplied) {
+    return compressToolDescriptions(llmTools, DEFAULT_EXPOSURE_POLICY.compressionMaxChars);
+  }
+
+  return llmTools;
+}
+
+function normalizeParams(params: Record<string, unknown>): Record<string, unknown> {
+  const result = { ...params };
+  if (!result['type']) result['type'] = 'object';
+  if (!result['properties']) result['properties'] = {};
+  delete result['$schema'];
+  return result;
+}
