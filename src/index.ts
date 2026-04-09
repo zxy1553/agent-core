@@ -41,7 +41,6 @@ export {
   SessionRuntimeState,
 } from './sessionRuntimeState';
 export type {
-  SessionContextRuntimeState,
   SessionRuntimeStateSnapshot,
   SessionRunStatus,
 } from './sessionRuntimeState';

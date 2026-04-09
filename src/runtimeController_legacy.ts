@@ -151,7 +151,7 @@ export class SharedRuntimeController {
       isRunning: runtimeState.lastRunStatus === 'running' || runtimeState.activeTaskIds.length > 0,
       pendingApprovalCount: runtimeState.pendingApprovalIds.length,
       eventBufferSize: this.eventBuffer.length,
-      activeRequestId: runtimeState.activeRequestId,
+      activeRequestId: runtimeState.activeRequestId ?? undefined,
     };
   }
 

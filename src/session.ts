@@ -432,7 +432,6 @@ export class ConversationSession {
     }
 
     if (messagesPruned > 0) {
-      this._runtimeState.recordCompaction('prune', tokensSaved);
       log().info('Pruned old tool outputs', { tokensSaved, messagesPruned });
     }
 
@@ -534,7 +533,6 @@ Output only the summary, no preamble.`;
         ...recentMessages,
       ];
 
-      this._runtimeState.recordCompaction('summary');
       log().info('LLM summarization complete', {
         oldMessageCount: oldMessages.length,
         newMessageCount: this._record.messages.length,
@@ -589,7 +587,6 @@ Output only the summary, no preamble.`;
       ...recentMessages,
     ];
 
-    this._runtimeState.recordCompaction('summary');
     return summary;
   }
 
@@ -608,7 +605,6 @@ Output only the summary, no preamble.`;
       },
       ...recentMessages,
     ];
-    this._runtimeState.recordCompaction('manual');
   }
 
   private _buildCompactPrompt(messages: LLMMessage[]): string {
