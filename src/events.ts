@@ -16,9 +16,9 @@
  * - createEventBridge(): adapts existing RunHooks + onEvent to CoreEvent emissions
  */
 
-import type { AgentRunResult, AgentStreamEvent, RunHooks, RunOptions, ToolApprovalRequest } from './types';
+import type { AgentRunResult, AgentStreamEvent, RunHooks, RunOptions, ToolApprovalRequest, ToolApprovalResult } from './types';
 import { AgentStreamEventType } from './types';
-import type { LLMUsage } from './llm';
+import type { LLMContentPart, LLMUsage } from './llm';
 import type { DetailedUsage, TurnUsageRecord } from './usage';
 import type { PlanItem } from './tools/planTool';
 import { getLogger } from './logger';
@@ -216,6 +216,13 @@ export interface BackgroundTaskAbortedEvent {
   reason?: string;
 }
 
+/** The runtime resilience system evaluated a failure and determined a recovery disposition. */
+export interface RuntimeRecoveryEvent {
+  type: 'runtime_recovery';
+  result: import('./runtimeResilience').RuntimeRecoveryResult;
+  turnIndex: number;
+}
+
 /**
  * CoreEvent -- the discriminated union of all events emitted by the core engine.
  *
@@ -251,7 +258,8 @@ export type CoreEvent =
   | BackgroundTaskProgressEvent
   | BackgroundTaskCompletedEvent
   | BackgroundTaskFailedEvent
-  | BackgroundTaskAbortedEvent;
+  | BackgroundTaskAbortedEvent
+  | RuntimeRecoveryEvent;
 
 /**
  * Envelope that wraps a CoreEvent with metadata.
@@ -278,7 +286,7 @@ export interface CoreEventEnvelope {
 /** User sends a new message to the agent. */
 export interface UserMessageSubmission {
   type: 'user_message';
-  content: string;
+  content: string | LLMContentPart[];
   options?: Partial<RunOptions>;
 }
 
@@ -655,6 +663,20 @@ export interface EventBridge {
   onEvent: (event: AgentStreamEvent) => void;
 }
 
+export interface CreateEventBridgeOptions {
+  /** Existing hooks to merge with (bridge hooks run after these). */
+  existingHooks?: RunHooks;
+  /** Existing onEvent to chain with (runs before bridge translation). */
+  existingOnEvent?: (event: AgentStreamEvent) => void;
+  /** Optional custom request ID factory for approval events. */
+  approvalRequestIdFactory?: (request: ToolApprovalRequest) => string;
+  /** Optional handler that can fully own the approval decision path. */
+  onToolApprovalRequested?: (
+    request: ToolApprovalRequest,
+    requestId: string,
+  ) => ToolApprovalResult | Promise<ToolApprovalResult>;
+}
+
 /**
  * Create an event bridge that translates RunHooks and AgentStreamEvent
  * into typed CoreEvent emissions on the given emitter.
@@ -672,12 +694,7 @@ export interface EventBridge {
  */
 export function createEventBridge(
   emitter: CoreEventEmitter,
-  options?: {
-    /** Existing hooks to merge with (bridge hooks run after these). */
-    existingHooks?: RunHooks;
-    /** Existing onEvent to chain with (runs before bridge translation). */
-    existingOnEvent?: (event: AgentStreamEvent) => void;
-  },
+  options?: CreateEventBridgeOptions,
 ): EventBridge {
   const existing = options?.existingHooks;
   const existingOnEvent = options?.existingOnEvent;
@@ -719,19 +736,25 @@ export function createEventBridge(
     },
 
     onToolApproval: async (request: ToolApprovalRequest) => {
-      // Emit the approval request event
+      const requestId = options?.approvalRequestIdFactory
+        ? options.approvalRequestIdFactory(request)
+        : `approval_${Date.now()}_${request.toolName}`;
+
       emitter.emit({
         type: 'tool_approval_request',
         toolName: request.toolName,
         args: request.args,
-        requestId: `approval_${Date.now()}_${request.toolName}`,
+        requestId,
       });
 
-      // Delegate to existing hook for the actual decision
+      if (options?.onToolApprovalRequested) {
+        return options.onToolApprovalRequested(request, requestId);
+      }
+
       if (existing?.onToolApproval) {
         return existing.onToolApproval(request);
       }
-      // Default: approve
+
       return { approved: true };
     },
 

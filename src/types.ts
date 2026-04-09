@@ -1,3 +1,5 @@
+import type { RunCompletionStatus } from './runtimeResilience';
+
 // ---------------------------------------------------------------------------
 // Tool definition
 // ---------------------------------------------------------------------------
@@ -184,6 +186,7 @@ export enum AgentStreamEventType {
   background_task_failed = 'background_task_failed',
   background_task_aborted = 'background_task_aborted',
   tools_injected = 'tools_injected',
+  runtime_recovery = 'runtime_recovery',
   done = 'done',
 }
 
@@ -217,6 +220,7 @@ export interface AgentRunResult {
   rawResponse?: unknown;
   /** Session snapshot at the end of the run (if a session was used). */
   sessionId?: string;
+  completionStatus?: RunCompletionStatus;
 }
 
 /**
