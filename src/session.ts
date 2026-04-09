@@ -20,9 +20,6 @@
  */
 
 import type { LLMMessage, LLMUsage, LLMProvider, LLMRequest } from './llm';
-import * as fs from 'fs';
-import * as path from 'path';
-import * as os from 'os';
 import { getLogger } from './logger';
 import {
   sumUsage,
@@ -35,6 +32,21 @@ import type {
   UsagePricing,
   UsageSummary,
 } from './usage';
+import {
+  cloneSessionRecord,
+  createSessionRecord,
+  createSessionSnapshot,
+  type SessionRecord,
+  type SessionSnapshot as SessionSnapshotModel,
+} from './sessionRecord';
+import {
+  SessionRepository,
+  type SessionListItem as SessionListItemModel,
+} from './sessionRepository';
+import {
+  SessionRuntimeState,
+  type SessionRuntimeStateSnapshot,
+} from './sessionRuntimeState';
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -67,46 +79,8 @@ export interface TokenBudget {
   utilizationPercent: number;
 }
 
-// ---------------------------------------------------------------------------
-// Serialization format
-// ---------------------------------------------------------------------------
-
-export interface SessionSnapshot {
-  version: 1;
-  id: string;
-  createdAt: number;
-  messages: LLMMessage[];
-  tokenUsage: { inputTokens: number; outputTokens: number; totalTokens: number };
-  turnCount: number;
-  config: {
-    model?: string;
-    instructions?: string;
-    maxTotalTokens?: number;
-  };
-  metadata?: Record<string, unknown>;
-}
-
-// ---------------------------------------------------------------------------
-// Session list item (returned by listSessions)
-// ---------------------------------------------------------------------------
-
-export interface SessionListItem {
-  id: string;
-  model?: string;
-  messageCount: number;
-  turnCount: number;
-  updatedAt: number;
-  createdAt: number;
-  filePath: string;
-}
-
-// ---------------------------------------------------------------------------
-// Persistence snapshot (extends SessionSnapshot with updatedAt)
-// ---------------------------------------------------------------------------
-
-interface PersistedSnapshot extends SessionSnapshot {
-  updatedAt: number;
-}
+export type { SessionSnapshot } from './sessionRecord';
+export type { SessionListItem } from './sessionRepository';
 
 /** Lazy logger accessor for session module. */
 function log() { return getLogger().child('Session'); }
@@ -121,20 +95,34 @@ export class ConversationSession {
   readonly id: string;
   readonly createdAt: number;
 
-  private _messages: LLMMessage[] = [];
-  private _inputTokens = 0;
-  private _outputTokens = 0;
-  private _totalTokens = 0;
-  private _turnCount = 0;
   private _config: SessionConfig;
-  private _metadata: Record<string, unknown> = {};
+  private _record: SessionRecord;
+  private _runtimeState = new SessionRuntimeState();
   private _cachedSnapshotJson: string | null = null;
-  private _turnUsages: TurnUsageRecord[] = [];
 
   constructor(config?: SessionConfig) {
     this.id = `session_${Date.now()}_${++sessionIdCounter}`;
     this.createdAt = Date.now();
     this._config = { ...config };
+    this._record = {
+      version: 1,
+      id: this.id,
+      createdAt: this.createdAt,
+      messages: [],
+      tokenUsage: {
+        inputTokens: 0,
+        outputTokens: 0,
+        totalTokens: 0,
+      },
+      turnCount: 0,
+      config: {
+        model: this._config.model,
+        instructions: this._config.instructions,
+        maxTotalTokens: this._config.maxTotalTokens,
+      },
+      metadata: {},
+      usageHistory: [],
+    };
   }
 
   // -----------------------------------------------------------------------
@@ -143,37 +131,72 @@ export class ConversationSession {
 
   /** Add a message to the history. */
   addMessage(message: LLMMessage): void {
-    this._messages.push(message);
+    this._record.messages.push({
+      ...message,
+      content: Array.isArray(message.content)
+        ? message.content.map((part) => ({ ...part }))
+        : message.content,
+      toolCalls: message.toolCalls?.map((toolCall) => ({
+        ...toolCall,
+        function: { ...toolCall.function },
+      })),
+    });
   }
 
   /** Add multiple messages at once. */
   addMessages(messages: LLMMessage[]): void {
-    this._messages.push(...messages);
+    for (const message of messages) {
+      this.addMessage(message);
+    }
+  }
+
+  /** Get the raw message array (mutable reference -- for compaction use). */
+  getMessages(): LLMMessage[] {
+    return this._record.messages;
+  }
+
+  /** Replace the entire message history (for compaction use). */
+  replaceMessages(messages: LLMMessage[]): void {
+    this._record.messages = messages;
+  }
+
+  /** Build a compact prompt from a list of messages (public wrapper). */
+  buildCompactPrompt(messages: LLMMessage[]): string {
+    return this._buildCompactPrompt(messages);
   }
 
   /** Get the full message history (read-only copy). */
   getHistory(): readonly LLMMessage[] {
-    return [...this._messages];
+    return this._record.messages.map((message) => ({
+      ...message,
+      content: Array.isArray(message.content)
+        ? message.content.map((part) => ({ ...part }))
+        : message.content,
+      toolCalls: message.toolCalls?.map((toolCall) => ({
+        ...toolCall,
+        function: { ...toolCall.function },
+      })),
+    }));
   }
 
   /** Get messages suitable for the next LLM request. */
   getMessagesForRequest(): LLMMessage[] {
-    return [...this._messages];
+    return this.getHistory() as LLMMessage[];
   }
 
   /** Get the last N messages. */
   getRecentMessages(n: number): LLMMessage[] {
-    return this._messages.slice(-n);
+    return this.getHistory().slice(-n);
   }
 
   /** Total number of messages in history. */
   get messageCount(): number {
-    return this._messages.length;
+    return this._record.messages.length;
   }
 
   /** Number of completed turns (each turn = one LLM call). */
   get turnCount(): number {
-    return this._turnCount;
+    return this._record.turnCount;
   }
 
   /** Get session configuration (read-only). */
@@ -181,9 +204,50 @@ export class ConversationSession {
     return this._config;
   }
 
+  /** Runtime-only session state snapshot. */
+  get runtimeState(): SessionRuntimeStateSnapshot {
+    return this._runtimeState.snapshot();
+  }
+
   /** Increment the turn counter. Called by the runner after each LLM call. */
   incrementTurn(): void {
-    this._turnCount++;
+    this._record.turnCount++;
+  }
+
+  beginActiveRun(requestId: string, abortController: AbortController | null): void {
+    this._runtimeState.beginRun(requestId, abortController);
+  }
+
+  finishActiveRun(status: 'completed' | 'failed' | 'interrupted' | 'idle'): void {
+    this._runtimeState.finishRun(status);
+  }
+
+  setRunAbortController(abortController: AbortController | null): void {
+    this._runtimeState.setAbortController(abortController);
+  }
+
+  getRunAbortController(): AbortController | null {
+    return this._runtimeState.getAbortController();
+  }
+
+  markTaskActive(taskId: string): void {
+    this._runtimeState.addActiveTask(taskId);
+  }
+
+  markTaskInactive(taskId: string): void {
+    this._runtimeState.removeActiveTask(taskId);
+  }
+
+  markApprovalPending(requestId: string): void {
+    this._runtimeState.addPendingApproval(requestId);
+  }
+
+  markApprovalResolved(requestId: string): void {
+    this._runtimeState.removePendingApproval(requestId);
+  }
+
+  clearPendingApprovals(): void {
+    this._runtimeState.clearPendingApprovals();
   }
 
   // -----------------------------------------------------------------------
@@ -192,20 +256,20 @@ export class ConversationSession {
 
   /** Record token usage from an LLM response. */
   recordUsage(usage: LLMUsage): void {
-    this._inputTokens += usage.inputTokens;
-    this._outputTokens += usage.outputTokens;
-    this._totalTokens += usage.totalTokens;
+    this._record.tokenUsage.inputTokens += usage.inputTokens;
+    this._record.tokenUsage.outputTokens += usage.outputTokens;
+    this._record.tokenUsage.totalTokens += usage.totalTokens;
 
     // Check warning threshold
     const max = this._config.maxTotalTokens;
     const threshold = this._config.tokenWarningThreshold ?? 0.8;
-    if (max && max > 0 && this._totalTokens >= max * threshold) {
+    if (max && max > 0 && this._record.tokenUsage.totalTokens >= max * threshold) {
       this._config.onTokenWarning?.({
-        inputTokens: this._inputTokens,
-        outputTokens: this._outputTokens,
-        totalTokens: this._totalTokens,
+        inputTokens: this._record.tokenUsage.inputTokens,
+        outputTokens: this._record.tokenUsage.outputTokens,
+        totalTokens: this._record.tokenUsage.totalTokens,
         maxTotalTokens: max,
-        utilizationPercent: (this._totalTokens / max) * 100,
+        utilizationPercent: (this._record.tokenUsage.totalTokens / max) * 100,
       });
     }
   }
@@ -214,18 +278,18 @@ export class ConversationSession {
   getTokenUsage(): TokenBudget {
     const max = this._config.maxTotalTokens ?? 0;
     return {
-      inputTokens: this._inputTokens,
-      outputTokens: this._outputTokens,
-      totalTokens: this._totalTokens,
+      inputTokens: this._record.tokenUsage.inputTokens,
+      outputTokens: this._record.tokenUsage.outputTokens,
+      totalTokens: this._record.tokenUsage.totalTokens,
       maxTotalTokens: max,
-      utilizationPercent: max > 0 ? (this._totalTokens / max) * 100 : 0,
+      utilizationPercent: max > 0 ? (this._record.tokenUsage.totalTokens / max) * 100 : 0,
     };
   }
 
   /** Whether the session has exceeded its token budget. */
   isOverBudget(): boolean {
     const max = this._config.maxTotalTokens;
-    return max !== undefined && max > 0 && this._totalTokens >= max;
+    return max !== undefined && max > 0 && this._record.tokenUsage.totalTokens >= max;
   }
 
   // -----------------------------------------------------------------------
@@ -251,7 +315,9 @@ export class ConversationSession {
     pricing?: UsagePricing,
   ): void {
     const record = createTurnUsageRecord(turnIndex, model, raw, pricing);
-    this._turnUsages.push(record);
+    const usageHistory = this._record.usageHistory ?? [];
+    usageHistory.push(record);
+    this._record.usageHistory = usageHistory;
   }
 
   /**
@@ -259,8 +325,9 @@ export class ConversationSession {
    * Returns undefined if no usage has been recorded.
    */
   getLastTurnUsage(): TurnUsageRecord | undefined {
-    return this._turnUsages.length > 0
-      ? this._turnUsages[this._turnUsages.length - 1]
+    const usageHistory = this._record.usageHistory ?? [];
+    return usageHistory.length > 0
+      ? usageHistory[usageHistory.length - 1]
       : undefined;
   }
 
@@ -271,15 +338,16 @@ export class ConversationSession {
    * sums costs, and returns the full turn history.
    */
   getUsageSummary(): UsageSummary {
-    const usages = this._turnUsages.map((r) => r.usage);
+    const usageHistory = this._record.usageHistory ?? [];
+    const usages = usageHistory.map((record) => record.usage);
     const totalUsage = usages.length > 0 ? sumUsage(usages) : emptyUsage();
-    const totalCost = this._turnUsages.reduce((sum, r) => sum + (r.cost ?? 0), 0);
+    const totalCost = usageHistory.reduce((sum, record) => sum + (record.cost ?? 0), 0);
 
     return {
-      turnCount: this._turnUsages.length,
+      turnCount: usageHistory.length,
       totalUsage,
       totalCost,
-      turnUsages: [...this._turnUsages],
+      turnUsages: usageHistory.map((record) => ({ ...record, usage: { ...record.usage } })),
     };
   }
 
@@ -293,7 +361,7 @@ export class ConversationSession {
    */
   estimateTokens(): number {
     let totalBytes = 0;
-    for (const msg of this._messages) {
+    for (const msg of this._record.messages) {
       totalBytes += ConversationSession._messageBytes(msg);
     }
     return Math.ceil(totalBytes / 4);
@@ -335,13 +403,10 @@ export class ConversationSession {
     let tokensSaved = 0;
     let messagesPruned = 0;
 
-    // Walk backwards to calculate which messages are "recent" (protected)
-    // We accumulate token counts from the end until we hit the keepRecentTokens budget.
     const protectedIndices = new Set<number>();
 
-    for (let i = this._messages.length - 1; i >= 0; i--) {
-      const msg = this._messages[i];
-      // System messages are always protected
+    for (let i = this._record.messages.length - 1; i >= 0; i--) {
+      const msg = this._record.messages[i];
       if (msg.role === 'system') {
         protectedIndices.add(i);
         continue;
@@ -353,14 +418,13 @@ export class ConversationSession {
       }
     }
 
-    // Now prune unprotected tool messages
-    for (let i = 0; i < this._messages.length; i++) {
+    for (let i = 0; i < this._record.messages.length; i++) {
       if (protectedIndices.has(i)) continue;
-      const msg = this._messages[i];
+      const msg = this._record.messages[i];
       if (msg.role === 'tool' && msg.content !== '[pruned]') {
         const oldBytes = ConversationSession._messageBytes(msg);
         const oldTokens = Math.ceil(oldBytes / 4);
-        this._messages[i] = { ...msg, content: '[pruned]' };
+        this._record.messages[i] = { ...msg, content: '[pruned]' };
         const newTokens = Math.ceil(Buffer.byteLength('[pruned]', 'utf8') / 4);
         tokensSaved += oldTokens - newTokens;
         messagesPruned++;
@@ -368,6 +432,7 @@ export class ConversationSession {
     }
 
     if (messagesPruned > 0) {
+      this._runtimeState.recordCompaction('prune', tokensSaved);
       log().info('Pruned old tool outputs', { tokensSaved, messagesPruned });
     }
 
@@ -379,7 +444,7 @@ export class ConversationSession {
   // -----------------------------------------------------------------------
 
   /** Structured summary template per requirements spec. */
-  private static readonly STRUCTURED_SUMMARY_TEMPLATE = `Provide a concise but thorough summary of the conversation so far covering:
+  static readonly STRUCTURED_SUMMARY_TEMPLATE = `Provide a concise but thorough summary of the conversation so far covering:
 1. Primary Goal: What the user is trying to accomplish
 2. Current Instructions/Preferences: Any rules or constraints stated
 3. Key Discoveries: Important findings about the codebase or environment
@@ -414,7 +479,6 @@ Output only the summary, no preamble.`;
     } = options;
     const limit = Math.floor(contextWindow * compactThreshold);
 
-    // Stage 1: Prune
     const pruneResult = this.prune(pruneKeepTokens);
     const afterPruneTokens = this.estimateTokens();
 
@@ -425,21 +489,18 @@ Output only the summary, no preamble.`;
       limit,
     });
 
-    // If prune brought us under the threshold, we're done
     if (afterPruneTokens <= limit) {
       return { pruned: true, summarized: false };
     }
 
-    // Stage 2: LLM-based structured summary
     log().info('Prune insufficient, starting LLM summarization', {
       afterPruneTokens,
       limit,
     });
 
     try {
-      // Separate system messages (never compacted) from the rest
-      const systemMessages = this._messages.filter((m) => m.role === 'system');
-      const nonSystemMessages = this._messages.filter((m) => m.role !== 'system');
+      const systemMessages = this._record.messages.filter((m) => m.role === 'system');
+      const nonSystemMessages = this._record.messages.filter((m) => m.role !== 'system');
 
       if (nonSystemMessages.length <= keepRecentCount) {
         return { pruned: true, summarized: false };
@@ -447,8 +508,6 @@ Output only the summary, no preamble.`;
 
       const oldMessages = nonSystemMessages.slice(0, -keepRecentCount);
       const recentMessages = nonSystemMessages.slice(-keepRecentCount);
-
-      // Build summarization prompt from old messages
       const conversationText = this._buildCompactPrompt(oldMessages);
 
       const request: LLMRequest = {
@@ -465,8 +524,7 @@ Output only the summary, no preamble.`;
       const response = await provider.complete(request);
       const summary = response.content;
 
-      // Rebuild messages: system messages + summary + recent messages
-      this._messages = [
+      this._record.messages = [
         ...systemMessages,
         {
           role: 'system',
@@ -475,14 +533,14 @@ Output only the summary, no preamble.`;
         ...recentMessages,
       ];
 
+      this._runtimeState.recordCompaction('summary');
       log().info('LLM summarization complete', {
         oldMessageCount: oldMessages.length,
-        newMessageCount: this._messages.length,
+        newMessageCount: this._record.messages.length,
       });
 
       return { pruned: true, summarized: true };
     } catch (err) {
-      // AC-2.7: LLM failure does not crash; prune result is preserved
       const errorMsg = err instanceof Error ? err.message : String(err);
       log().warn('LLM summarization failed, keeping pruned state', { error: errorMsg });
       return { pruned: true, summarized: false, error: errorMsg };
@@ -504,14 +562,12 @@ Output only the summary, no preamble.`;
     provider: LLMProvider,
     keepRecentCount: number = 4,
   ): Promise<string> {
-    if (this._messages.length <= keepRecentCount) {
-      return ''; // Nothing to compact
+    if (this._record.messages.length <= keepRecentCount) {
+      return '';
     }
 
-    const oldMessages = this._messages.slice(0, -keepRecentCount);
-    const recentMessages = this._messages.slice(-keepRecentCount);
-
-    // Build a summarization prompt
+    const oldMessages = this._record.messages.slice(0, -keepRecentCount);
+    const recentMessages = this._record.messages.slice(-keepRecentCount);
     const summaryPrompt = this._buildCompactPrompt(oldMessages);
 
     const request: LLMRequest = {
@@ -524,8 +580,7 @@ Output only the summary, no preamble.`;
     const response = await provider.complete(request);
     const summary = response.content;
 
-    // Replace old messages with a summary message
-    this._messages = [
+    this._record.messages = [
       {
         role: 'system',
         content: `[Conversation summary]\n${summary}`,
@@ -533,6 +588,7 @@ Output only the summary, no preamble.`;
       ...recentMessages,
     ];
 
+    this._runtimeState.recordCompaction('summary');
     return summary;
   }
 
@@ -541,16 +597,17 @@ Output only the summary, no preamble.`;
    * with the provided summary text. No LLM call needed.
    */
   compactManual(summary: string, keepRecentCount: number = 4): void {
-    if (this._messages.length <= keepRecentCount) return;
+    if (this._record.messages.length <= keepRecentCount) return;
 
-    const recentMessages = this._messages.slice(-keepRecentCount);
-    this._messages = [
+    const recentMessages = this._record.messages.slice(-keepRecentCount);
+    this._record.messages = [
       {
         role: 'system',
         content: `[Conversation summary]\n${summary}`,
       },
       ...recentMessages,
     ];
+    this._runtimeState.recordCompaction('manual');
   }
 
   private _buildCompactPrompt(messages: LLMMessage[]): string {
@@ -579,25 +636,22 @@ Output only the summary, no preamble.`;
 
   /** Clear all messages and reset counters. Keeps config. */
   reset(): void {
-    this._messages = [];
-    this._inputTokens = 0;
-    this._outputTokens = 0;
-    this._totalTokens = 0;
-    this._turnCount = 0;
-    this._metadata = {};
-    this._turnUsages = [];
+    this._record.messages = [];
+    this._record.tokenUsage = {
+      inputTokens: 0,
+      outputTokens: 0,
+      totalTokens: 0,
+    };
+    this._record.turnCount = 0;
+    this._record.metadata = {};
+    this._record.usageHistory = [];
+    this._runtimeState.reset();
   }
 
   /** Create a fork (deep copy) of this session. */
   fork(): ConversationSession {
     const forked = new ConversationSession(this._config);
-    forked._messages = this._messages.map((m) => ({ ...m }));
-    forked._inputTokens = this._inputTokens;
-    forked._outputTokens = this._outputTokens;
-    forked._totalTokens = this._totalTokens;
-    forked._turnCount = this._turnCount;
-    forked._metadata = { ...this._metadata };
-    forked._turnUsages = this._turnUsages.map((r) => ({ ...r, usage: { ...r.usage } }));
+    forked._record = cloneSessionRecord(this._record);
     return forked;
   }
 
@@ -607,17 +661,19 @@ Output only the summary, no preamble.`;
 
   /** Set arbitrary metadata on the session. */
   setMetadata(key: string, value: unknown): void {
-    this._metadata[key] = value;
+    const metadata = this._record.metadata ?? {};
+    metadata[key] = value;
+    this._record.metadata = metadata;
   }
 
   /** Get metadata by key. */
   getMetadata(key: string): unknown {
-    return this._metadata[key];
+    return this._record.metadata?.[key];
   }
 
   /** Get all metadata. */
   getAllMetadata(): Readonly<Record<string, unknown>> {
-    return { ...this._metadata };
+    return { ...(this._record.metadata ?? {}) };
   }
 
   // -----------------------------------------------------------------------
@@ -625,28 +681,13 @@ Output only the summary, no preamble.`;
   // -----------------------------------------------------------------------
 
   /** Serialize to a JSON-compatible snapshot. */
-  serialize(): SessionSnapshot {
-    return {
-      version: 1,
-      id: this.id,
-      createdAt: this.createdAt,
-      messages: this._messages.map((m) => ({ ...m })),
-      tokenUsage: {
-        inputTokens: this._inputTokens,
-        outputTokens: this._outputTokens,
-        totalTokens: this._totalTokens,
-      },
-      turnCount: this._turnCount,
-      config: {
-        model: this._config.model,
-        instructions: this._config.instructions,
-        maxTotalTokens: this._config.maxTotalTokens,
-      },
-      metadata: {
-        ...this._metadata,
-        turnUsages: this._turnUsages.length > 0 ? [...this._turnUsages] : undefined,
-      },
+  serialize(): SessionSnapshotModel {
+    this._record.config = {
+      model: this._config.model,
+      instructions: this._config.instructions,
+      maxTotalTokens: this._config.maxTotalTokens,
     };
+    return createSessionSnapshot(this._record);
   }
 
   // -----------------------------------------------------------------------
@@ -655,7 +696,7 @@ Output only the summary, no preamble.`;
 
   /** Default directory for session files: ~/.agent-core/sessions/ */
   static getSessionsDir(): string {
-    return path.join(os.homedir(), '.agent-core', 'sessions');
+    return SessionRepository.getDefaultDir();
   }
 
   /**
@@ -669,50 +710,20 @@ Output only the summary, no preamble.`;
    * @returns The file path written, or '' if skipped/failed.
    */
   async saveToDisk(dir?: string): Promise<string> {
-    // Don't write empty sessions
-    if (this._messages.length === 0) {
-      return '';
-    }
-
-    const targetDir = dir || ConversationSession.getSessionsDir();
-    const filePath = path.join(targetDir, `${this.id}.json`);
-
-    // Build the snapshot and use it for cache comparison.
-    // The cache key is the snapshot WITHOUT updatedAt, so that
-    // repeated saves of unchanged content are correctly deduplicated.
     const snapshot = this.serialize();
     const cacheKey = JSON.stringify(snapshot);
+    const repository = new SessionRepository(dir);
+    const filePath = repository.getFilePath(this.id);
 
-    // Cache check: skip write if content is identical
     if (this._cachedSnapshotJson === cacheKey) {
-      return filePath;
+      return this.messageCount > 0 ? filePath : '';
     }
 
-    // Add updatedAt for the persisted file
-    const persisted: PersistedSnapshot = {
-      ...snapshot,
-      updatedAt: Date.now(),
-    };
-    const json = JSON.stringify(persisted, null, 2);
-
-    try {
-      // Ensure directory exists
-      fs.mkdirSync(targetDir, { recursive: true });
-      fs.writeFileSync(filePath, json, 'utf8');
+    const result = await repository.save(createSessionRecord(snapshot));
+    if (result) {
       this._cachedSnapshotJson = cacheKey;
-      return filePath;
-    } catch (error) {
-      // ENOSPC: graceful degradation -- log warning, don't throw
-      if (
-        error instanceof Error &&
-        'code' in error &&
-        (error as NodeJS.ErrnoException).code === 'ENOSPC'
-      ) {
-        log().warn('Session persistence disabled: no space left on device');
-        return '';
-      }
-      throw error;
     }
+    return result;
   }
 
   /**
@@ -727,23 +738,10 @@ Output only the summary, no preamble.`;
     sessionId: string,
     dir?: string,
   ): Promise<ConversationSession> {
-    const targetDir = dir || ConversationSession.getSessionsDir();
-    const filePath = path.join(targetDir, `${sessionId}.json`);
-
-    if (!fs.existsSync(filePath)) {
-      throw new Error(
-        `Session "${sessionId}" not found at ${filePath}. ` +
-        `Use listSessions() to see available sessions.`,
-      );
-    }
-
-    const raw = fs.readFileSync(filePath, 'utf8');
-    const snapshot = JSON.parse(raw) as SessionSnapshot;
-    const session = ConversationSession.resume(snapshot);
-
-    // Prime the cache so immediate saveToDisk won't rewrite
-    session._cachedSnapshotJson = null; // Will be set on next save
-
+    const repository = new SessionRepository(dir);
+    const record = await repository.load(sessionId);
+    const session = ConversationSession.resume(createSessionSnapshot(record));
+    session._cachedSnapshotJson = JSON.stringify(session.serialize());
     return session;
   }
 
@@ -753,69 +751,37 @@ Output only the summary, no preamble.`;
    * @param dir - Directory to scan (default: ~/.agent-core/sessions/)
    * @returns Array of SessionListItem
    */
-  static async listSessions(dir?: string): Promise<SessionListItem[]> {
-    const targetDir = dir || ConversationSession.getSessionsDir();
-
-    if (!fs.existsSync(targetDir)) {
-      return [];
-    }
-
-    const files = fs.readdirSync(targetDir).filter((f) => f.endsWith('.json'));
-    const items: SessionListItem[] = [];
-
-    for (const file of files) {
-      try {
-        const filePath = path.join(targetDir, file);
-        const raw = fs.readFileSync(filePath, 'utf8');
-        const data = JSON.parse(raw) as PersistedSnapshot;
-
-        // Validate minimum required fields
-        if (!data.id || !data.version) continue;
-
-        items.push({
-          id: data.id,
-          model: data.config?.model,
-          messageCount: data.messages?.length ?? 0,
-          turnCount: data.turnCount ?? 0,
-          updatedAt: data.updatedAt ?? data.createdAt ?? 0,
-          createdAt: data.createdAt ?? 0,
-          filePath,
-        });
-      } catch {
-        // Skip malformed files silently
-        continue;
-      }
-    }
-
-    // Sort by updatedAt descending (most recent first)
-    items.sort((a, b) => b.updatedAt - a.updatedAt);
-    return items;
+  static async listSessions(dir?: string): Promise<SessionListItemModel[]> {
+    const repository = new SessionRepository(dir);
+    return repository.list();
   }
 
   /** Restore a session from a snapshot. */
-  static resume(snapshot: SessionSnapshot, configOverrides?: Partial<SessionConfig>): ConversationSession {
+  static resume(snapshot: SessionSnapshotModel, configOverrides?: Partial<SessionConfig>): ConversationSession {
     const session = new ConversationSession({
       model: snapshot.config.model,
       instructions: snapshot.config.instructions,
       maxTotalTokens: snapshot.config.maxTotalTokens,
       ...configOverrides,
     });
-    // Override the generated id/createdAt with snapshot values
-    (session as { id: string }).id = snapshot.id;
-    (session as { createdAt: number }).createdAt = snapshot.createdAt;
-    session._messages = snapshot.messages.map((m) => ({ ...m }));
-    session._inputTokens = snapshot.tokenUsage.inputTokens;
-    session._outputTokens = snapshot.tokenUsage.outputTokens;
-    session._totalTokens = snapshot.tokenUsage.totalTokens;
-    session._turnCount = snapshot.turnCount;
-    session._metadata = snapshot.metadata ? { ...snapshot.metadata } : {};
 
-    // Restore per-turn usage records (Feature #27)
-    if (snapshot.metadata?.turnUsages && Array.isArray(snapshot.metadata.turnUsages)) {
-      session._turnUsages = (snapshot.metadata.turnUsages as TurnUsageRecord[]).map((r) => ({ ...r }));
-      // Remove turnUsages from general metadata to avoid duplication
-      delete session._metadata.turnUsages;
-    }
+    const record = createSessionRecord(snapshot);
+    session._record = record;
+    session._config = {
+      ...session._config,
+      model: record.config.model,
+      instructions: record.config.instructions,
+      maxTotalTokens: record.config.maxTotalTokens,
+      ...configOverrides,
+    };
+    session._record.config = {
+      model: session._config.model,
+      instructions: session._config.instructions,
+      maxTotalTokens: session._config.maxTotalTokens,
+    };
+
+    (session as { id: string }).id = record.id;
+    (session as { createdAt: number }).createdAt = record.createdAt;
 
     return session;
   }

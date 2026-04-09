@@ -1,6 +1,8 @@
 import { ContextRuntime, DefaultCompactionPolicy } from '../contextRuntime';
 import type { ContextRuntimeConfig, ContextRuntimeState } from '../contextRuntime';
 import type { LLMMessage } from '../llm/types';
+import type { LLMProvider } from '../llm/types';
+import type { ConversationSession } from '../session';
 
 function makeContent(approxTokens: number): string {
   return 'x'.repeat(approxTokens * 4);
@@ -250,5 +252,149 @@ describe('DefaultCompactionPolicy', () => {
     });
     const decision = policy.evaluate(state);
     expect(decision).toEqual({ action: 'prune' });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// DefaultCompactionPolicy.execute() tests
+// ---------------------------------------------------------------------------
+
+describe('DefaultCompactionPolicy.execute()', () => {
+  function createMockSession(
+    estimatedTokens: number,
+    afterPruneTokens?: number,
+  ) {
+    const afterPrune = afterPruneTokens ?? estimatedTokens * 0.7;
+    return {
+      prune: jest.fn().mockReturnValue({
+        tokensSaved: estimatedTokens - afterPrune,
+        messagesPruned: 3,
+      }),
+      estimateTokens: jest.fn()
+        .mockReturnValueOnce(estimatedTokens)   // before prune
+        .mockReturnValueOnce(afterPrune)         // after prune
+        .mockReturnValueOnce(50000),             // after summarize
+      getMessages: jest.fn().mockReturnValue([
+        { role: 'system', content: 'instructions' },
+        { role: 'user', content: 'old 1' },
+        { role: 'assistant', content: 'reply 1' },
+        { role: 'user', content: 'old 2' },
+        { role: 'assistant', content: 'reply 2' },
+        { role: 'user', content: 'recent 1' },
+        { role: 'assistant', content: 'recent 2' },
+        { role: 'user', content: 'recent 3' },
+        { role: 'assistant', content: 'recent 4' },
+      ]),
+      replaceMessages: jest.fn(),
+      buildCompactPrompt: jest.fn().mockReturnValue('conversation text'),
+      config: { model: 'gpt-4' },
+    } as unknown as ConversationSession;
+  }
+
+  function createMockProvider(summaryText: string = 'This is a summary') {
+    return {
+      name: 'mock',
+      complete: jest.fn().mockResolvedValue({
+        id: 'resp-1',
+        model: 'gpt-4',
+        content: summaryText,
+        toolCalls: [],
+        finishReason: 'stop',
+        usage: { inputTokens: 100, outputTokens: 50, totalTokens: 150 },
+        message: { role: 'assistant', content: summaryText },
+      }),
+      stream: jest.fn(),
+    } as unknown as LLMProvider;
+  }
+
+  const policy = new DefaultCompactionPolicy();
+
+  it('returns prune-only result when prune frees enough tokens', async () => {
+    // afterPrune = 70000, which is 100000 * 0.7 <= 100000 * 0.85
+    const session = createMockSession(100000);
+    const provider = createMockProvider();
+
+    const result = await policy.execute(session, provider, {});
+
+    expect(result.method).toBe('prune');
+    expect(result.beforeTokens).toBe(100000);
+    expect(result.afterTokens).toBe(70000);
+    expect(result.freedTokens).toBe(30000);
+    expect(result.summaryInserted).toBe(false);
+    expect(result.warnings).toEqual([]);
+    expect(session.prune).toHaveBeenCalledWith(40000);
+    expect(provider.complete).not.toHaveBeenCalled();
+  });
+
+  it('returns hybrid result when prune is insufficient and summarization succeeds', async () => {
+    // afterPrune = 95000, which is > 100000 * 0.85 = 85000, so summarize
+    const session = createMockSession(100000, 95000);
+    const provider = createMockProvider('Summary of old conversation');
+
+    const result = await policy.execute(session, provider, { keepRecentCount: 4 });
+
+    expect(result.method).toBe('hybrid');
+    expect(result.beforeTokens).toBe(100000);
+    expect(result.afterTokens).toBe(50000); // third estimateTokens call
+    expect(result.freedTokens).toBe(50000);
+    expect(result.summaryInserted).toBe(true);
+    expect(result.warnings).toEqual([]);
+    expect(provider.complete).toHaveBeenCalled();
+    expect(session.replaceMessages).toHaveBeenCalled();
+
+    // Verify the replacement includes system + summary + recent messages
+    const replaceCall = (session.replaceMessages as jest.Mock).mock.calls[0][0];
+    expect(replaceCall[0]).toEqual({ role: 'system', content: 'instructions' });
+    expect(replaceCall[1]).toEqual({
+      role: 'system',
+      content: '[Conversation summary]\nSummary of old conversation',
+    });
+    // Last 4 messages should be the recent ones
+    expect(replaceCall.length).toBe(6); // 1 system + 1 summary + 4 recent
+  });
+
+  it('returns prune result with warning when summarization fails', async () => {
+    const session = createMockSession(100000, 95000);
+    const provider = {
+      name: 'mock',
+      complete: jest.fn().mockRejectedValue(new Error('LLM API timeout')),
+      stream: jest.fn(),
+    } as unknown as LLMProvider;
+
+    const result = await policy.execute(session, provider, {});
+
+    expect(result.method).toBe('prune');
+    expect(result.beforeTokens).toBe(100000);
+    expect(result.afterTokens).toBe(95000);
+    expect(result.freedTokens).toBe(5000);
+    expect(result.summaryInserted).toBe(false);
+    expect(result.warnings.length).toBe(1);
+    expect(result.warnings[0]).toContain('LLM API timeout');
+    expect(session.replaceMessages).not.toHaveBeenCalled();
+  });
+
+  it('skips summarization when too few non-system messages', async () => {
+    const session = {
+      prune: jest.fn().mockReturnValue({ tokensSaved: 100, messagesPruned: 0 }),
+      estimateTokens: jest.fn()
+        .mockReturnValueOnce(100000)  // before
+        .mockReturnValueOnce(95000),  // after prune (not enough)
+      getMessages: jest.fn().mockReturnValue([
+        { role: 'system', content: 'instructions' },
+        { role: 'user', content: 'msg 1' },
+        { role: 'assistant', content: 'msg 2' },
+      ]),
+      replaceMessages: jest.fn(),
+      buildCompactPrompt: jest.fn(),
+      config: { model: 'gpt-4' },
+    } as unknown as ConversationSession;
+    const provider = createMockProvider();
+
+    const result = await policy.execute(session, provider, { keepRecentCount: 4 });
+
+    expect(result.method).toBe('prune');
+    expect(result.summaryInserted).toBe(false);
+    expect(result.warnings).toContain('Too few non-system messages for summarization');
+    expect(provider.complete).not.toHaveBeenCalled();
   });
 });

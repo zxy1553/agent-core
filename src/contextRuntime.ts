@@ -6,9 +6,9 @@
  * runtime subsystem for context window management.
  */
 
-import type { ConversationSession } from './session';
+import { ConversationSession } from './session';
 import type { LLMMessage } from './llm/types';
-import type { LLMProvider } from './llm/types';
+import type { LLMProvider, LLMRequest } from './llm/types';
 import { getLogger } from './logger';
 
 const logger = getLogger().child('ContextRuntime');
@@ -119,18 +119,106 @@ export class DefaultCompactionPolicy implements CompactionPolicy {
   }
 
   async execute(
-    _session: ConversationSession,
-    _provider: LLMProvider,
-    _options: CompactionOptions,
+    session: ConversationSession,
+    provider: LLMProvider,
+    options: CompactionOptions,
   ): Promise<CompactionResult> {
-    return {
-      method: 'none',
-      beforeTokens: 0,
-      afterTokens: 0,
-      freedTokens: 0,
-      summaryInserted: false,
-      warnings: [],
-    };
+    const {
+      pruneKeepTokens = 40000,
+      keepRecentCount = 4,
+    } = options;
+    const warnings: string[] = [];
+
+    // Stage 1: Prune
+    const beforeTokens = session.estimateTokens();
+    const pruneResult = session.prune(pruneKeepTokens);
+    const afterPrune = session.estimateTokens();
+
+    logger.debug('Prune result', {
+      beforeTokens,
+      afterPrune,
+      tokensSaved: pruneResult.tokensSaved,
+      messagesPruned: pruneResult.messagesPruned,
+    });
+
+    // If pruning freed enough tokens (>= 15% reduction), return prune-only
+    if (afterPrune <= beforeTokens * 0.85) {
+      return {
+        method: 'prune',
+        beforeTokens,
+        afterTokens: afterPrune,
+        freedTokens: beforeTokens - afterPrune,
+        summaryInserted: false,
+        warnings,
+      };
+    }
+
+    // Stage 2: LLM Summarization
+    try {
+      const messages = session.getMessages();
+      const systemMessages = messages.filter((m: LLMMessage) => m.role === 'system');
+      const nonSystemMessages = messages.filter((m: LLMMessage) => m.role !== 'system');
+
+      // Skip summarization if too few non-system messages
+      if (nonSystemMessages.length <= keepRecentCount) {
+        warnings.push('Too few non-system messages for summarization');
+        return {
+          method: 'prune',
+          beforeTokens,
+          afterTokens: afterPrune,
+          freedTokens: beforeTokens - afterPrune,
+          summaryInserted: false,
+          warnings,
+        };
+      }
+
+      const oldMessages = nonSystemMessages.slice(0, -keepRecentCount);
+      const recentMessages = nonSystemMessages.slice(-keepRecentCount);
+      const conversationText = session.buildCompactPrompt(oldMessages);
+
+      const request: LLMRequest = {
+        model: session.config.model ?? 'gpt-4',
+        instructions: ConversationSession.STRUCTURED_SUMMARY_TEMPLATE,
+        messages: [
+          {
+            role: 'user' as const,
+            content: `Summarize the following conversation history:\n\n${conversationText}`,
+          },
+        ],
+      };
+
+      const response = await provider.complete(request);
+      const summary = response.content;
+
+      const summaryMsg: LLMMessage = {
+        role: 'system',
+        content: `[Conversation summary]\n${summary}`,
+      };
+
+      session.replaceMessages([...systemMessages, summaryMsg, ...recentMessages]);
+      const afterTokens = session.estimateTokens();
+
+      return {
+        method: pruneResult.messagesPruned > 0 ? 'hybrid' : 'summarize',
+        beforeTokens,
+        afterTokens,
+        freedTokens: beforeTokens - afterTokens,
+        summaryInserted: true,
+        warnings,
+      };
+    } catch (err) {
+      const errorMsg = err instanceof Error ? err.message : String(err);
+      logger.warn('LLM summarization failed during compaction', { error: errorMsg });
+      warnings.push(`Summarization failed: ${errorMsg}`);
+      return {
+        method: 'prune',
+        beforeTokens,
+        afterTokens: afterPrune,
+        freedTokens: beforeTokens - afterPrune,
+        summaryInserted: false,
+        warnings,
+      };
+    }
   }
 }
 
