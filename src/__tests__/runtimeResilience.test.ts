@@ -408,6 +408,16 @@ describe('evaluateRecovery', () => {
     expect(result.disposition).toBe('retry_next_turn');
   });
 
+  // enableAutoRollback: false suppresses rollback_and_fail -> fail_run
+  it('rollback_and_fail suppressed when enableAutoRollback is false', () => {
+    const ps = { ...createEmptyPartialTurnState(), hasFileChanges: true, checkpointId: 'cp_1' };
+    const f = makeFailure('tool_execution_failed', { severity: 'terminal', partialState: ps, phase: 'tool_execution' });
+    const opts2 = makeOptions({ enableAutoRollback: false });
+    const r = evaluateRecovery(f, opts2);
+    expect(r.disposition).toBe('fail_run');
+    expect(r.warnings).toContainEqual(expect.stringContaining('auto-rollback'));
+  });
+
   // Edge case: result always carries failureKind and severity
   it('result always includes failureKind and severity', () => {
     const failure = makeFailure('interrupt_requested');
@@ -513,9 +523,15 @@ describe('deriveCompletionStatus', () => {
     expect(deriveCompletionStatus([makeResult('rollback_and_fail')])).toBe('failed');
   });
 
-  it('max_turns_exceeded kind -> aborted', () => {
+  it('max_turns_exceeded kind -> aborted even with fail_run disposition', () => {
     expect(
-      deriveCompletionStatus([makeResult('retry_same_turn', 'max_turns_exceeded')]),
+      deriveCompletionStatus([makeResult('fail_run', 'max_turns_exceeded')]),
+    ).toBe('aborted');
+  });
+
+  it('context_window_exceeded kind -> aborted even with fail_run disposition', () => {
+    expect(
+      deriveCompletionStatus([makeResult('fail_run', 'context_window_exceeded')]),
     ).toBe('aborted');
   });
 

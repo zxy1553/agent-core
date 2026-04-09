@@ -323,11 +323,26 @@ export function classifyFailureSeverity(
  * Helper: build a rollback_and_fail result with appropriate rollback metadata.
  *
  * When no checkpoint is available, adds a warning about potential inconsistency.
+ * When enableAutoRollback is false, suppresses rollback_and_fail and returns fail_run instead.
  */
 function makeRollbackResult(
   base: Pick<RuntimeRecoveryResult, 'failureKind' | 'severity' | 'userVisibleMessage'>,
   partialState: PartialTurnState,
+  enableAutoRollback: boolean,
 ): RuntimeRecoveryResult {
+  // When auto-rollback is disabled, degrade to fail_run with a warning
+  if (!enableAutoRollback) {
+    return {
+      disposition: 'fail_run',
+      failureKind: base.failureKind,
+      severity: base.severity,
+      rollbackApplied: false,
+      checkpointRestored: false,
+      userVisibleMessage: base.userVisibleMessage,
+      warnings: ['auto-rollback is disabled; skipping checkpoint restore.'],
+    };
+  }
+
   const warnings: string[] = [];
   let rollbackApplied = false;
   let checkpointRestored = false;
@@ -413,6 +428,7 @@ export function evaluateRecovery(
         userVisibleMessage: 'Internal state invariant violated. Run stopped.',
       },
       partialState,
+      options.enableAutoRollback,
     );
   }
 
@@ -543,6 +559,7 @@ export function evaluateRecovery(
           userVisibleMessage: 'Sibling tool failure with file mutations. Rolling back.',
         },
         partialState,
+        options.enableAutoRollback,
       );
     }
     return {
@@ -566,6 +583,7 @@ export function evaluateRecovery(
           userVisibleMessage: 'Tool failure with file mutations. Rolling back.',
         },
         partialState,
+        options.enableAutoRollback,
       );
     }
     // Rule 15: Read-only -- tell LLM, try next turn
@@ -590,6 +608,7 @@ export function evaluateRecovery(
           userVisibleMessage: 'Partial tool batch failure with file mutations. Rolling back.',
         },
         partialState,
+        options.enableAutoRollback,
       );
     }
     // Rule 17: Read-only -- keep successful results, tell LLM about failures
@@ -773,19 +792,20 @@ export function deriveCompletionStatus(
     }
   }
 
-  for (const result of history) {
-    if (result.disposition === 'fail_run' || result.disposition === 'rollback_and_fail') {
-      return 'failed';
-    }
-  }
-
-  // max_turns_exceeded or context_window_exceeded -> aborted
+  // max_turns_exceeded or context_window_exceeded -> aborted (checked before fail_run
+  // because evaluateRecovery assigns fail_run disposition to these kinds)
   for (const result of history) {
     if (
       result.failureKind === 'max_turns_exceeded' ||
       result.failureKind === 'context_window_exceeded'
     ) {
       return 'aborted';
+    }
+  }
+
+  for (const result of history) {
+    if (result.disposition === 'fail_run' || result.disposition === 'rollback_and_fail') {
+      return 'failed';
     }
   }
 
