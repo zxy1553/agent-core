@@ -3,7 +3,8 @@
 import type { ToolDefinition } from './types';
 import type { LLMToolDefinition } from './llm/types';
 import { estimateToolTokens } from './toolCompression';
-import { getToolCategory } from './toolSelector';
+import { compressToolDescriptions, estimateTotalToolTokens } from './toolCompression';
+import { getToolCategory, selectTools, type ToolSelectionConfig } from './toolSelector';
 
 // --- Tool Source Classification ---
 
@@ -244,4 +245,262 @@ function getToolCategorySafe(tool: ToolDefinition): string[] {
   } catch {
     return ['UNKNOWN'];
   }
+}
+
+// --- buildToolSurface ---
+
+export function buildToolSurface(
+  tools: ToolDefinition[],
+  policy: ToolExposurePolicy,
+  userInput?: string,
+): ToolSurface {
+  if (tools.length === 0) {
+    return createEmptyToolSurface();
+  }
+
+  const reasoning: string[] = [];
+
+  // Step 1: Classify all tools into descriptors
+  const allDescriptors = tools.map(t => classifyToolDescriptor(t));
+  reasoning.push(`Classified ${allDescriptors.length} tools`);
+
+  // Step 2: Apply exclusion rules
+  const { eligible, excluded } = applyExclusions(allDescriptors, policy, reasoning);
+
+  // Step 3: Determine always-exposed tools
+  const { alwaysExposed, remaining } = separateAlwaysExposed(eligible, policy, reasoning);
+
+  // Step 4: Apply intent-based selection if enabled
+  let selected: RuntimeToolDescriptor[];
+  let hidden: RuntimeToolDescriptor[];
+  let selectionApplied = false;
+
+  if (policy.enableSelection && userInput) {
+    const selectionResult = applyIntentSelection(remaining, userInput, policy, reasoning);
+    selected = selectionResult.selected;
+    hidden = selectionResult.hidden;
+    selectionApplied = true;
+  } else {
+    selected = remaining;
+    hidden = [];
+  }
+
+  // Step 5: Apply per-source limits (maxMcpTools, maxPluginTools)
+  const { withinLimits, overLimit } = applySourceLimits(selected, policy, reasoning);
+  hidden = [...hidden, ...overLimit];
+
+  // Step 6: Combine always-exposed + selected, enforce maxTools
+  // Explicit alwaysExposeTools take priority over category-based always tools when truncating
+  const explicitAlways = alwaysExposed.filter(d => policy.alwaysExposeTools.includes(d.name));
+  const categoryAlways = alwaysExposed.filter(d => !policy.alwaysExposeTools.includes(d.name));
+  const orderedPool = [...explicitAlways, ...categoryAlways, ...withinLimits];
+  let exposed: RuntimeToolDescriptor[];
+  if (orderedPool.length > policy.maxTools) {
+    const overflow = orderedPool.slice(policy.maxTools);
+    exposed = orderedPool.slice(0, policy.maxTools);
+    hidden = [...hidden, ...overflow];
+    reasoning.push(`Truncated to ${policy.maxTools} tools (${overflow.length} moved to hidden)`);
+  } else {
+    exposed = orderedPool;
+  }
+
+  // Step 7: Compute token budget
+  const llmTools = exposed.map(d => toLLMToolDef(d));
+  let tokenUsed = estimateTotalToolTokens(llmTools);
+
+  // Step 8: Apply compression if needed/enabled
+  let compressionApplied = false;
+  if (policy.enableCompression || exposed.length > 80) {
+    const beforeTokens = tokenUsed;
+    const compressed = compressToolDescriptions(llmTools, policy.compressionMaxChars);
+    tokenUsed = estimateTotalToolTokens(compressed);
+    const saved = beforeTokens - tokenUsed;
+    if (saved > 0) {
+      compressionApplied = true;
+      reasoning.push(`Compression saved ${saved} tokens (${beforeTokens} -> ${tokenUsed})`);
+      const compressedNames = new Set<string>();
+      for (let i = 0; i < compressed.length; i++) {
+        if (JSON.stringify(compressed[i]) !== JSON.stringify(llmTools[i])) {
+          compressedNames.add(compressed[i]!.function.name);
+        }
+      }
+      for (const desc of exposed) {
+        if (compressedNames.has(desc.name)) {
+          desc.compressed = true;
+        }
+      }
+    }
+  }
+
+  // Step 9: Mark deferred tools (hidden tools eligible for request_tools injection)
+  const deferred = hidden.filter(d => d.source === 'mcp' || d.source === 'plugin' || d.exposureLevel === 'selected');
+  const trueHidden = hidden.filter(d => !deferred.includes(d));
+
+  reasoning.push(`Surface: ${exposed.length} exposed, ${deferred.length} deferred, ${trueHidden.length} hidden, ${excluded.length} excluded`);
+
+  return {
+    available: allDescriptors,
+    exposed,
+    hidden: trueHidden,
+    deferred,
+    excluded,
+    tokenBudget: policy.tokenBudget,
+    tokenUsed,
+    tokenRemaining: policy.tokenBudget - tokenUsed,
+    exposureReasoning: reasoning,
+    compressionApplied,
+    selectionApplied,
+    maxToolsLimit: policy.maxTools,
+  };
+}
+
+// --- Internal helpers for buildToolSurface ---
+
+function toLLMToolDef(desc: RuntimeToolDescriptor): LLMToolDefinition {
+  return {
+    type: 'function',
+    function: {
+      name: desc.name,
+      description: desc.definition.description,
+      parameters: desc.definition.parameters,
+    },
+  };
+}
+
+function applyExclusions(
+  descriptors: RuntimeToolDescriptor[],
+  policy: ToolExposurePolicy,
+  reasoning: string[],
+): { eligible: RuntimeToolDescriptor[]; excluded: RuntimeToolDescriptor[] } {
+  const eligible: RuntimeToolDescriptor[] = [];
+  const excluded: RuntimeToolDescriptor[] = [];
+
+  for (const desc of descriptors) {
+    if (policy.toolRules) {
+      if (policy.toolRules[desc.name] === false) {
+        desc.exposureLevel = 'excluded';
+        excluded.push(desc);
+        continue;
+      }
+      if (policy.toolRules[desc.name] === true) {
+        eligible.push(desc);
+        continue;
+      }
+    }
+
+    if (policy.excludeTools.includes(desc.name)) {
+      desc.exposureLevel = 'excluded';
+      excluded.push(desc);
+      continue;
+    }
+
+    if (desc.categories.some(c => policy.excludeCategories.includes(c))) {
+      desc.exposureLevel = 'excluded';
+      excluded.push(desc);
+      continue;
+    }
+
+    eligible.push(desc);
+  }
+
+  if (excluded.length > 0) {
+    reasoning.push(`Excluded ${excluded.length} tools by rules/config`);
+  }
+  return { eligible, excluded };
+}
+
+function separateAlwaysExposed(
+  eligible: RuntimeToolDescriptor[],
+  policy: ToolExposurePolicy,
+  reasoning: string[],
+): { alwaysExposed: RuntimeToolDescriptor[]; remaining: RuntimeToolDescriptor[] } {
+  const alwaysExposed: RuntimeToolDescriptor[] = [];
+  const remaining: RuntimeToolDescriptor[] = [];
+
+  const alwaysNames = new Set(policy.alwaysExposeTools);
+  const alwaysCats = new Set(policy.alwaysExposeCategories);
+
+  for (const desc of eligible) {
+    const isAlways =
+      desc.exposureLevel === 'always' ||
+      alwaysNames.has(desc.name) ||
+      desc.categories.some(c => alwaysCats.has(c));
+
+    if (isAlways) {
+      desc.exposureLevel = 'always';
+      alwaysExposed.push(desc);
+    } else {
+      remaining.push(desc);
+    }
+  }
+
+  if (alwaysExposed.length > 0) {
+    reasoning.push(`${alwaysExposed.length} always-exposed tools`);
+  }
+  return { alwaysExposed, remaining };
+}
+
+function applyIntentSelection(
+  tools: RuntimeToolDescriptor[],
+  userInput: string,
+  policy: ToolExposurePolicy,
+  reasoning: string[],
+): { selected: RuntimeToolDescriptor[]; hidden: RuntimeToolDescriptor[] } {
+  const definitions = tools.map(d => d.definition);
+  const config: ToolSelectionConfig = {
+    maxTools: policy.maxTools,
+    alwaysInclude: [],
+    exclude: [],
+    alwaysIncludeTools: [],
+    excludeTools: [],
+    includeMcp: true,
+    includePlugins: true,
+    maxMcpTools: policy.maxMcpTools,
+    maxPluginTools: policy.maxPluginTools,
+  };
+  const result = selectTools(definitions, userInput, config);
+  const selectedNames = new Set(result.tools.map(t => t.name));
+
+  const selected = tools.filter(d => selectedNames.has(d.name));
+  const hidden = tools.filter(d => !selectedNames.has(d.name));
+
+  reasoning.push(`Intent selection: ${selected.length} selected, ${hidden.length} hidden (categories: ${result.includedCategories.join(', ')})`);
+  return { selected, hidden };
+}
+
+function applySourceLimits(
+  tools: RuntimeToolDescriptor[],
+  policy: ToolExposurePolicy,
+  reasoning: string[],
+): { withinLimits: RuntimeToolDescriptor[]; overLimit: RuntimeToolDescriptor[] } {
+  const withinLimits: RuntimeToolDescriptor[] = [];
+  const overLimit: RuntimeToolDescriptor[] = [];
+
+  let mcpCount = 0;
+  let pluginCount = 0;
+
+  for (const desc of tools) {
+    if (desc.source === 'mcp') {
+      if (mcpCount < policy.maxMcpTools) {
+        withinLimits.push(desc);
+        mcpCount++;
+      } else {
+        overLimit.push(desc);
+      }
+    } else if (desc.source === 'plugin') {
+      if (pluginCount < policy.maxPluginTools) {
+        withinLimits.push(desc);
+        pluginCount++;
+      } else {
+        overLimit.push(desc);
+      }
+    } else {
+      withinLimits.push(desc);
+    }
+  }
+
+  if (overLimit.length > 0) {
+    reasoning.push(`Source limits: ${overLimit.length} tools deferred (MCP: ${mcpCount}/${policy.maxMcpTools}, Plugin: ${pluginCount}/${policy.maxPluginTools})`);
+  }
+  return { withinLimits, overLimit };
 }
