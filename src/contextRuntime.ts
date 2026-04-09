@@ -312,6 +312,118 @@ export class ContextRuntime {
   }
 
   /**
+   * Main entry point called by runner.ts after each turn.
+   * Evaluates whether compaction is needed and executes the policy.
+   * Includes circuit breaker logic for consecutive summarization failures.
+   */
+  async evaluateAndCompact(
+    session: ConversationSession,
+    provider: LLMProvider,
+    options?: CompactionOptions,
+  ): Promise<CompactionResult> {
+    // Step 1: Refresh token estimate from actual messages
+    this.refreshTokenEstimate(session.getMessages());
+
+    // Step 2: Evaluate policy
+    const decision = this.policy.evaluate(this.state);
+
+    // Step 3: Handle no-op
+    if (decision.action === 'none') {
+      return {
+        method: 'none',
+        beforeTokens: this.state.estimatedTokens,
+        afterTokens: this.state.estimatedTokens,
+        freedTokens: 0,
+        summaryInserted: false,
+        warnings: [],
+      };
+    }
+
+    // Step 4: Handle blocked
+    if (decision.action === 'blocked') {
+      logger.warn('Context window blocked', { reason: decision.reason });
+      return {
+        method: 'none',
+        beforeTokens: this.state.estimatedTokens,
+        afterTokens: this.state.estimatedTokens,
+        freedTokens: 0,
+        summaryInserted: false,
+        warnings: [`Context blocked: ${decision.reason ?? 'unknown'}`],
+      };
+    }
+
+    // Step 5: Execute compaction
+    this.state.stage = 'compacting';
+    try {
+      const mergedOptions: CompactionOptions = {
+        pruneKeepTokens: this.config.pruneKeepTokens,
+        keepRecentCount: this.config.keepRecentCount,
+        ...options,
+      };
+
+      const result = await this.policy.execute(session, provider, mergedOptions);
+
+      // Step 6: Circuit breaker logic
+      const hasSummarizationFailure = result.warnings.some(
+        (w) => w.includes('Summarization failed'),
+      );
+
+      if (result.summaryInserted) {
+        // Success -- reset circuit breaker
+        this.state.consecutiveFailures = 0;
+        this.state.circuitBreakerOpen = false;
+      } else if (hasSummarizationFailure) {
+        this.state.consecutiveFailures++;
+        if (this.state.consecutiveFailures >= this.config.circuitBreakerThreshold) {
+          this.state.circuitBreakerOpen = true;
+          logger.warn('Circuit breaker opened after consecutive failures', {
+            consecutiveFailures: this.state.consecutiveFailures,
+          });
+        }
+      }
+
+      // Step 7: Record lastCompaction
+      this.state.lastCompaction = {
+        method: result.method,
+        beforeTokens: result.beforeTokens,
+        afterTokens: result.afterTokens,
+        freedTokens: result.freedTokens,
+        turnIndex: mergedOptions.turnIndex ?? 0,
+        timestamp: new Date().toISOString(),
+      };
+
+      return result;
+    } catch (err) {
+      // Circuit breaker: count thrown errors as failures
+      this.state.consecutiveFailures++;
+      if (this.state.consecutiveFailures >= this.config.circuitBreakerThreshold) {
+        this.state.circuitBreakerOpen = true;
+        logger.warn('Circuit breaker opened after consecutive failures', {
+          consecutiveFailures: this.state.consecutiveFailures,
+        });
+      }
+
+      const errorMsg = err instanceof Error ? err.message : String(err);
+      logger.error('evaluateAndCompact failed', { error: errorMsg });
+
+      return {
+        method: 'none',
+        beforeTokens: this.state.estimatedTokens,
+        afterTokens: this.state.estimatedTokens,
+        freedTokens: 0,
+        summaryInserted: false,
+        warnings: [`Compaction failed: ${errorMsg}`],
+      };
+    } finally {
+      // Step 8: Clear compacting stage so _deriveStage can re-evaluate
+      if (this.state.stage === 'compacting') {
+        this.state.stage = 'healthy';
+      }
+      this._deriveStage();
+    }
+  }
+
+  /**
    * Compute the byte length of a single LLMMessage content.
    */
   private static _messageBytes(msg: LLMMessage): number {

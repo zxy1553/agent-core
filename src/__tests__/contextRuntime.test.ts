@@ -1,5 +1,12 @@
 import { ContextRuntime, DefaultCompactionPolicy } from '../contextRuntime';
-import type { ContextRuntimeConfig, ContextRuntimeState } from '../contextRuntime';
+import type {
+  ContextRuntimeConfig,
+  ContextRuntimeState,
+  CompactionPolicy,
+  CompactionResult,
+  CompactionDecision,
+  CompactionOptions,
+} from '../contextRuntime';
 import type { LLMMessage } from '../llm/types';
 import type { LLMProvider } from '../llm/types';
 import type { ConversationSession } from '../session';
@@ -396,5 +403,249 @@ describe('DefaultCompactionPolicy.execute()', () => {
     expect(result.summaryInserted).toBe(false);
     expect(result.warnings).toContain('Too few non-system messages for summarization');
     expect(provider.complete).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// ContextRuntime.evaluateAndCompact() tests
+// ---------------------------------------------------------------------------
+
+describe('ContextRuntime.evaluateAndCompact()', () => {
+  const defaultConfig: ContextRuntimeConfig = {
+    contextWindow: 128000,
+    reservedOutputTokens: 8000,
+    warningRatio: 0.7,
+    compactRatio: 0.85,
+    blockingRatio: 0.95,
+    pruneKeepTokens: 40000,
+    keepRecentCount: 4,
+    circuitBreakerThreshold: 3,
+  };
+
+  // compactThreshold = floor(120000 * 0.85) = 102000
+  // blockingThreshold = floor(120000 * 0.95) = 114000
+
+  function createMockSession(tokens: number) {
+    // Generate content large enough to produce the desired token count
+    // refreshTokenEstimate uses bytes/4, so we need tokens*4 bytes
+    const bigContent = 'x'.repeat(tokens * 4);
+    return {
+      estimateTokens: jest.fn().mockReturnValue(tokens),
+      getMessages: jest.fn().mockReturnValue([
+        { role: 'system', content: bigContent },
+      ]),
+      prune: jest.fn().mockReturnValue({ tokensSaved: 5000, messagesPruned: 2 }),
+      replaceMessages: jest.fn(),
+      buildCompactPrompt: jest.fn().mockReturnValue('text'),
+      config: { model: 'gpt-4' },
+    } as unknown as ConversationSession;
+  }
+
+  function createMockProvider(summaryText: string = 'Summary') {
+    return {
+      name: 'mock',
+      complete: jest.fn().mockResolvedValue({
+        id: 'resp-1',
+        model: 'gpt-4',
+        content: summaryText,
+        toolCalls: [],
+        finishReason: 'stop',
+        usage: { inputTokens: 100, outputTokens: 50, totalTokens: 150 },
+        message: { role: 'assistant', content: summaryText },
+      }),
+      stream: jest.fn(),
+    } as unknown as LLMProvider;
+  }
+
+  it('returns none when tokens are below compactThreshold', async () => {
+    const runtime = new ContextRuntime(defaultConfig);
+    const session = createMockSession(50000);
+    const provider = createMockProvider();
+
+    const result = await runtime.evaluateAndCompact(session, provider);
+
+    expect(result.method).toBe('none');
+    expect(result.freedTokens).toBe(0);
+    expect(result.summaryInserted).toBe(false);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it('executes compaction when tokens exceed compactThreshold', async () => {
+    // Use a custom policy to control behavior precisely
+    const mockResult: CompactionResult = {
+      method: 'hybrid',
+      beforeTokens: 105000,
+      afterTokens: 60000,
+      freedTokens: 45000,
+      summaryInserted: true,
+      warnings: [],
+    };
+    const mockPolicy: CompactionPolicy = {
+      evaluate: jest.fn().mockReturnValue({ action: 'hybrid' }),
+      execute: jest.fn().mockResolvedValue(mockResult),
+    };
+
+    const runtime = new ContextRuntime(defaultConfig, mockPolicy);
+    const session = createMockSession(105000);
+    const provider = createMockProvider();
+
+    const result = await runtime.evaluateAndCompact(session, provider);
+
+    expect(result.method).toBe('hybrid');
+    expect(result.summaryInserted).toBe(true);
+    expect(result.freedTokens).toBe(45000);
+    expect(mockPolicy.execute).toHaveBeenCalled();
+  });
+
+  it('records lastCompaction with correct turnIndex after successful compaction', async () => {
+    const mockResult: CompactionResult = {
+      method: 'hybrid',
+      beforeTokens: 105000,
+      afterTokens: 60000,
+      freedTokens: 45000,
+      summaryInserted: true,
+      warnings: [],
+    };
+    const mockPolicy: CompactionPolicy = {
+      evaluate: jest.fn().mockReturnValue({ action: 'hybrid' }),
+      execute: jest.fn().mockResolvedValue(mockResult),
+    };
+
+    const runtime = new ContextRuntime(defaultConfig, mockPolicy);
+    const session = createMockSession(105000);
+    const provider = createMockProvider();
+
+    await runtime.evaluateAndCompact(session, provider, { turnIndex: 7 });
+
+    const state = runtime.getState();
+    expect(state.lastCompaction).toBeDefined();
+    expect(state.lastCompaction!.turnIndex).toBe(7);
+    expect(state.lastCompaction!.method).toBe('hybrid');
+    expect(state.lastCompaction!.beforeTokens).toBe(105000);
+    expect(state.lastCompaction!.afterTokens).toBe(60000);
+    expect(state.lastCompaction!.freedTokens).toBe(45000);
+    expect(state.lastCompaction!.timestamp).toBeDefined();
+  });
+
+  it('opens circuit breaker after 3 consecutive summarization failures', async () => {
+    const failResult: CompactionResult = {
+      method: 'prune',
+      beforeTokens: 105000,
+      afterTokens: 100000,
+      freedTokens: 5000,
+      summaryInserted: false,
+      warnings: ['Summarization failed: LLM error'],
+    };
+    const mockPolicy: CompactionPolicy = {
+      evaluate: jest.fn().mockReturnValue({ action: 'hybrid' }),
+      execute: jest.fn().mockResolvedValue(failResult),
+    };
+
+    const runtime = new ContextRuntime(defaultConfig, mockPolicy);
+    const session = createMockSession(105000);
+    const provider = createMockProvider();
+
+    await runtime.evaluateAndCompact(session, provider);
+    await runtime.evaluateAndCompact(session, provider);
+    await runtime.evaluateAndCompact(session, provider);
+
+    const state = runtime.getState();
+    expect(state.consecutiveFailures).toBe(3);
+    expect(state.circuitBreakerOpen).toBe(true);
+  });
+
+  it('resets circuit breaker on successful summarization', async () => {
+    const failResult: CompactionResult = {
+      method: 'prune',
+      beforeTokens: 105000,
+      afterTokens: 100000,
+      freedTokens: 5000,
+      summaryInserted: false,
+      warnings: ['Summarization failed: LLM error'],
+    };
+    const successResult: CompactionResult = {
+      method: 'hybrid',
+      beforeTokens: 105000,
+      afterTokens: 60000,
+      freedTokens: 45000,
+      summaryInserted: true,
+      warnings: [],
+    };
+    const mockPolicy: CompactionPolicy = {
+      evaluate: jest.fn().mockReturnValue({ action: 'hybrid' }),
+      execute: jest.fn()
+        .mockResolvedValueOnce(failResult)
+        .mockResolvedValueOnce(failResult)
+        .mockResolvedValueOnce(successResult),
+    };
+
+    const runtime = new ContextRuntime(defaultConfig, mockPolicy);
+    const session = createMockSession(105000);
+    const provider = createMockProvider();
+
+    await runtime.evaluateAndCompact(session, provider);
+    await runtime.evaluateAndCompact(session, provider);
+    // Two failures so far
+    expect(runtime.getState().consecutiveFailures).toBe(2);
+
+    // Now succeed
+    await runtime.evaluateAndCompact(session, provider);
+    const state = runtime.getState();
+    expect(state.consecutiveFailures).toBe(0);
+    expect(state.circuitBreakerOpen).toBe(false);
+  });
+
+  it('logs warning and returns blocked result when action is blocked', async () => {
+    const mockPolicy: CompactionPolicy = {
+      evaluate: jest.fn().mockReturnValue({
+        action: 'blocked',
+        reason: 'Token usage exceeds blocking threshold',
+      }),
+      execute: jest.fn(),
+    };
+
+    const runtime = new ContextRuntime(defaultConfig, mockPolicy);
+    const session = createMockSession(115000);
+    const provider = createMockProvider();
+
+    const result = await runtime.evaluateAndCompact(session, provider);
+
+    expect(result.method).toBe('none');
+    expect(result.warnings.length).toBeGreaterThan(0);
+    expect(result.warnings[0]).toContain('blocked');
+    expect(mockPolicy.execute).not.toHaveBeenCalled();
+  });
+
+  it('restores stage from compacting in finally block', async () => {
+    const mockPolicy: CompactionPolicy = {
+      evaluate: jest.fn().mockReturnValue({ action: 'hybrid' }),
+      execute: jest.fn().mockRejectedValue(new Error('crash')),
+    };
+
+    const runtime = new ContextRuntime(defaultConfig, mockPolicy);
+    const session = createMockSession(105000);
+    const provider = createMockProvider();
+
+    await runtime.evaluateAndCompact(session, provider);
+
+    const state = runtime.getState();
+    // Stage should NOT be 'compacting' after completion
+    expect(state.stage).not.toBe('compacting');
+  });
+
+  it('increments consecutiveFailures when execute() throws', async () => {
+    const mockPolicy: CompactionPolicy = {
+      evaluate: jest.fn().mockReturnValue({ action: 'hybrid' }),
+      execute: jest.fn().mockRejectedValue(new Error('LLM crash')),
+    };
+
+    const runtime = new ContextRuntime(defaultConfig, mockPolicy);
+    const session = createMockSession(105000);
+    const provider = createMockProvider();
+
+    await runtime.evaluateAndCompact(session, provider);
+
+    const state = runtime.getState();
+    expect(state.consecutiveFailures).toBe(1);
   });
 });
