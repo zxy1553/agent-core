@@ -981,3 +981,19 @@
   - All 171 tests pass (94 core + 77 adapter), build and lint clean
   - References: Codex SQ/EQ pattern, Gemini CLI core/cli separation, OpenCode SessionProcessor
 [2026-04-09 00:00] Task ID: 76 - Runtime Fallback and Turn Resilience - Status: DONE
+  - Created src/runtimeResilience.ts: failure taxonomy, severity classification, evaluateRecovery policy, buildRuntimeFailure helper, deriveCompletionStatus
+  - 63 unit tests in runtimeResilience.test.ts
+  - References: Claude Code (RecoverableError, 529 counter, tombstones), Codex (TurnStatus, clear_pending, atomic retry), Gemini CLI (FallbackIntent)
+[2026-04-09 12:00] Task ID: 77 - Tool Surface Hardening - Status: DONE
+  - Created src/toolSurface.ts: RuntimeToolDescriptor, ToolSurface, ToolExposurePolicy types
+  - classifyToolDescriptor(): structured semantics (source, capabilityClass, mutating, parallelSafe, approvalRequired)
+  - buildToolSurface(): 9-step pipeline (classify -> exclude -> always-expose -> select -> source-limits -> maxTools -> budget -> compress -> deferred)
+  - evolveToolSurface(): dynamic injection as native surface transition (AC-77.4)
+  - toLLMToolsFromSurface(): bridge to LLMToolDefinition[] for request preparation
+  - getToolSurfaceDiagnostics(): adapter-independent inspection (AC-77.7)
+  - ToolExposurePolicy: maxTools, tokenBudget, alwaysExpose, exclude, compression, source limits, toolRules
+  - tool_surface_changed event added to CoreEvent union
+  - Runner integration: diagnostic overlay on existing tool assembly (additive, non-breaking)
+  - Backward compatible: tools_injected event still emitted alongside tool_surface_changed
+  - 49 unit tests covering surface building, budget, injection, diagnostics, edge cases
+  - References: Claude Code (execution semantics), Codex (tool runtime), Gemini CLI (registry/scheduler), OpenCode (agent config)

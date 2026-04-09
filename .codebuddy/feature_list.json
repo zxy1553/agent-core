@@ -741,10 +741,11 @@
     "title": "Tool Surface Hardening",
     "description": "Refactor tool exposure from keyword-driven filtering into a runtime-owned tool surface model with explicit registry semantics, budget-aware selection, execution metadata, and adapter-independent discovery flow. Ref: Claude Code executor semantics, Codex tool runtime, Gemini CLI registry/scheduler split, OpenCode agent tool config, Aider tool usability lessons.",
     "dependencies": [35, 67, 69, 73, 74, 75],
-    "passes": false,
+    "passes": true,
     "priority": 1,
     "phase": "Phase 12: Architecture",
     "requirements_doc": "docs/specs/77.md",
+    "test_files": ["src/__tests__/toolSurface.test.ts"]
     "test_files": []
   },
   {
