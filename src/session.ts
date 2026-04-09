@@ -47,6 +47,16 @@ import {
   SessionRuntimeState,
   type SessionRuntimeStateSnapshot,
 } from './sessionRuntimeState';
+import {
+  buildMessageHistoryView,
+  buildSessionSummaryView,
+  buildLiveRuntimeView,
+  buildUsageView,
+  type MessageHistoryView,
+  type SessionSummaryView,
+  type LiveRuntimeView,
+  type UsageView,
+} from './sessionViews';
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -349,6 +359,28 @@ export class ConversationSession {
       totalCost,
       turnUsages: usageHistory.map((record) => ({ ...record, usage: { ...record.usage } })),
     };
+  }
+
+  // --- Adapter-Neutral Views (Feature 78, AC-78.8) ---
+
+  /** Read-only message history view for adapters. */
+  getMessageHistoryView(): MessageHistoryView {
+    return buildMessageHistoryView(this._record);
+  }
+
+  /** Read-only session summary view for adapters. */
+  getSessionSummaryView(): SessionSummaryView {
+    return buildSessionSummaryView(this._record);
+  }
+
+  /** Read-only live runtime state view for adapters. */
+  getLiveRuntimeView(): LiveRuntimeView {
+    return buildLiveRuntimeView(this._runtimeState.snapshot());
+  }
+
+  /** Read-only usage/cost view for adapters. */
+  getUsageView(): UsageView {
+    return buildUsageView(this._record);
   }
 
   // -----------------------------------------------------------------------
