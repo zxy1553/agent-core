@@ -121,6 +121,14 @@ import {
   type RecoveryPolicyOptions,
   type PartialTurnState,
 } from './runtimeResilience';
+import {
+  buildToolSurface,
+  evolveToolSurface,
+  getToolSurfaceDiagnostics,
+  type ToolSurface as ToolSurfaceModel,
+  type ToolExposurePolicy,
+  DEFAULT_EXPOSURE_POLICY,
+} from './toolSurface';
 import { prepareTurnRequest } from './requestPreparation';
 import {
   createInitialTurnRuntimeState,
@@ -825,6 +833,23 @@ export async function runAgent(
               newTotal: effectiveTools.length,
             },
           });
+          // Emit tool surface changed event (Feature 77)
+          toolSurfaceSnapshot = evolveToolSurface(toolSurfaceSnapshot, {
+            kind: 'tools_requested',
+            toolNames: newTools.map(t => t.name),
+          });
+          emitEvent({
+            type: AgentStreamEventType.tool_surface_changed,
+            data: {
+              diagnostics: getToolSurfaceDiagnostics(toolSurfaceSnapshot),
+              transition: {
+                kind: 'tools_requested' as const,
+                toolsAdded: newTools.map(t => t.name),
+                toolsRemoved: [],
+                reason: `Injected ${newTools.length} tool(s) via request_tools`,
+              },
+            },
+          });
         },
       );
       effectiveTools = [...effectiveTools, discoveryTool];
@@ -859,6 +884,40 @@ export async function runAgent(
       toolCount: effectiveTools.length,
     });
   }
+
+  // --- Tool Surface Diagnostics (Feature 77) ---
+  // Build a diagnostic tool surface snapshot for observability.
+  // The existing tool assembly (selection, compression, injection) remains unchanged.
+  const exposurePolicy: ToolExposurePolicy = {
+    ...DEFAULT_EXPOSURE_POLICY,
+    maxTools: MAX_LLM_TOOLS,
+    enableSelection: !!toolSelectorConfig?.enabled,
+    enableCompression: compressionEnabled,
+    compressionMaxChars,
+    enableMetaTool: toolSelectorConfig?.enableMetaTool !== false,
+    maxMcpTools: toolSelectorConfig?.maxMcpTools ?? 50,
+    maxPluginTools: toolSelectorConfig?.maxPluginTools ?? 30,
+    excludeTools: assembled.toolExclude,
+    toolRules: assembled.toolRules,
+  };
+  let toolSurfaceSnapshot = buildToolSurface(allAvailableTools, exposurePolicy,
+    typeof input === 'string' ? input : input.filter(p => p.type === 'text').map(p => p.text).join('\n'),
+  );
+  emitEvent({
+    type: AgentStreamEventType.tool_surface_changed,
+    data: {
+      diagnostics: getToolSurfaceDiagnostics(toolSurfaceSnapshot),
+    },
+  });
+  log().info('Tool surface diagnostics', {
+    exposed: toolSurfaceSnapshot.exposed.length,
+    deferred: toolSurfaceSnapshot.deferred.length,
+    hidden: toolSurfaceSnapshot.hidden.length,
+    excluded: toolSurfaceSnapshot.excluded.length,
+    tokenUsed: toolSurfaceSnapshot.tokenUsed,
+    compressionApplied: toolSurfaceSnapshot.compressionApplied,
+  });
+
   const toolCallRecords: ToolCallRecord[] = [];
   let fullText = '';
 
