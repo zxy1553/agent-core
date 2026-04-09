@@ -430,6 +430,11 @@ export class ConversationSession {
    * @param keepRecentTokens - Token budget for recent messages to protect (default: 40000)
    * @returns Object with tokensSaved and messagesPruned counts
    */
+  /**
+   * @deprecated Compaction is owned by ContextRuntime (Feature 73).
+   * Use contextRuntime.evaluateAndCompact() instead.
+   * Kept for backward compatibility (Feature 78, AC-78.6).
+   */
   prune(keepRecentTokens: number = 40000): { tokensSaved: number; messagesPruned: number } {
     let recentBudget = 0;
     let tokensSaved = 0;
@@ -487,12 +492,9 @@ export class ConversationSession {
 Output only the summary, no preamble.`;
 
   /**
-   * Two-stage auto-compaction: prune first, then LLM summarize if needed.
-   *
-   * @param provider - LLM provider for summarization (Stage 2)
-   * @param options - Compaction configuration
-   * @returns Result indicating what actions were taken
-   * @deprecated Use ContextRuntime.evaluateAndCompact() instead.
+   * @deprecated Compaction is owned by ContextRuntime (Feature 73).
+   * Use contextRuntime.evaluateAndCompact() instead.
+   * Kept for backward compatibility (Feature 78, AC-78.6).
    */
   async autoCompact(
     provider: LLMProvider,
@@ -579,15 +581,9 @@ Output only the summary, no preamble.`;
   }
 
   /**
-   * Compact the conversation history by summarizing older messages.
-   *
-   * Uses the provided LLM provider to generate a summary of old messages,
-   * then replaces them with a single system message containing the summary.
-   * The most recent `keepRecentCount` messages are preserved verbatim.
-   *
-   * @param provider - LLM provider to use for summarization
-   * @param keepRecentCount - Number of recent messages to keep (default: 4)
-   * @returns The summary text that replaced the old messages
+   * @deprecated Compaction is owned by ContextRuntime (Feature 73).
+   * Use contextRuntime.evaluateAndCompact() instead.
+   * Kept for backward compatibility (Feature 78, AC-78.6).
    */
   async compact(
     provider: LLMProvider,
@@ -623,8 +619,8 @@ Output only the summary, no preamble.`;
   }
 
   /**
-   * Manual compaction -- replace all messages before `keepRecentCount`
-   * with the provided summary text. No LLM call needed.
+   * @deprecated Compaction is owned by ContextRuntime (Feature 73).
+   * Kept for backward compatibility (Feature 78, AC-78.6).
    */
   compactManual(summary: string, keepRecentCount: number = 4): void {
     if (this._record.messages.length <= keepRecentCount) return;
@@ -723,20 +719,17 @@ Output only the summary, no preamble.`;
   // Disk Persistence (Feature #8)
   // -----------------------------------------------------------------------
 
-  /** Default directory for session files: ~/.agent-core/sessions/ */
+  /**
+   * @deprecated Use SessionRepository.getDefaultDir() directly.
+   * Kept for backward compatibility (Feature 78, AC-78.5).
+   */
   static getSessionsDir(): string {
     return SessionRepository.getDefaultDir();
   }
 
   /**
-   * Save the session to a JSON file on disk.
-   *
-   * Uses a cache to skip writing when content hasn't changed.
-   * Creates the target directory if it doesn't exist.
-   * Gracefully degrades on ENOSPC (logs warning, returns empty string).
-   *
-   * @param dir - Directory to write to (default: ~/.agent-core/sessions/)
-   * @returns The file path written, or '' if skipped/failed.
+   * @deprecated Use SessionRepository.save() directly.
+   * Kept for backward compatibility (Feature 78, AC-78.5).
    */
   async saveToDisk(dir?: string): Promise<string> {
     const snapshot = this.serialize();
@@ -756,12 +749,8 @@ Output only the summary, no preamble.`;
   }
 
   /**
-   * Load a session from a JSON file on disk.
-   *
-   * @param sessionId - The session ID (used as filename without .json)
-   * @param dir - Directory to read from (default: ~/.agent-core/sessions/)
-   * @returns The restored ConversationSession
-   * @throws If file not found or JSON is corrupted
+   * @deprecated Use SessionRepository.load() + ConversationSession.resume() directly.
+   * Kept for backward compatibility (Feature 78, AC-78.5).
    */
   static async loadFromDisk(
     sessionId: string,
@@ -775,17 +764,39 @@ Output only the summary, no preamble.`;
   }
 
   /**
-   * List all saved sessions, sorted by updatedAt descending (most recent first).
-   *
-   * @param dir - Directory to scan (default: ~/.agent-core/sessions/)
-   * @returns Array of SessionListItem
+   * @deprecated Use SessionRepository.list() directly.
+   * Kept for backward compatibility (Feature 78, AC-78.5).
    */
   static async listSessions(dir?: string): Promise<SessionListItemModel[]> {
     const repository = new SessionRepository(dir);
     return repository.list();
   }
 
-  /** Restore a session from a snapshot. */
+  /**
+   * Resume a session from a persisted snapshot.
+   *
+   * ## Resume Contract (Feature 78, AC-78.4)
+   *
+   * **Restored from durable state:**
+   * - id, createdAt (session identity)
+   * - messages (conversation history)
+   * - tokenUsage (cumulative token counters)
+   * - turnCount
+   * - config (model, instructions, maxTotalTokens)
+   * - metadata (key-value pairs)
+   * - usageHistory (per-turn usage records)
+   *
+   * **Reconstructed as fresh runtime state:**
+   * - SessionRuntimeState (idle, no active tasks/approvals/requests)
+   * - _cachedSnapshotJson (null, forces re-save on next saveToDisk)
+   * - AbortController (null)
+   *
+   * **Not restored (ephemeral, lost on exit):**
+   * - In-flight tool executions
+   * - Pending approval requests
+   * - Context compaction observations
+   * - Active run status
+   */
   static resume(snapshot: SessionSnapshotModel, configOverrides?: Partial<SessionConfig>): ConversationSession {
     const session = new ConversationSession({
       model: snapshot.config.model,
