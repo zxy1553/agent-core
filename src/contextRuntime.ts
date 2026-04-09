@@ -7,6 +7,7 @@
  */
 
 import type { ConversationSession } from './session';
+import type { LLMMessage } from './llm/types';
 import type { LLMProvider } from './llm/types';
 import { getLogger } from './logger';
 
@@ -164,5 +165,61 @@ export class ContextRuntime {
   /** Return the compaction policy. */
   getPolicy(): CompactionPolicy {
     return this.policy;
+  }
+
+  /**
+   * Estimate tokens from messages using bytes/4 heuristic and update state.
+   * After updating estimatedTokens, derives the current stage from thresholds.
+   */
+  refreshTokenEstimate(messages: LLMMessage[]): void {
+    let totalBytes = 0;
+    for (const msg of messages) {
+      totalBytes += ContextRuntime._messageBytes(msg);
+    }
+    this.state.estimatedTokens = Math.floor(totalBytes / 4);
+    this._deriveStage();
+
+    logger.debug('Token estimate refreshed', {
+      estimatedTokens: this.state.estimatedTokens,
+      stage: this.state.stage,
+    });
+  }
+
+  /**
+   * Derive the context stage from current estimatedTokens and thresholds.
+   * Does not override 'compacting' stage (that is set during active compaction).
+   */
+  private _deriveStage(): void {
+    if (this.state.stage === 'compacting') {
+      return;
+    }
+
+    const tokens = this.state.estimatedTokens;
+    if (tokens >= this.state.compactThreshold) {
+      this.state.stage = 'compact_required';
+    } else if (tokens >= this.state.warningThreshold) {
+      this.state.stage = 'warning';
+    } else {
+      this.state.stage = 'healthy';
+    }
+  }
+
+  /**
+   * Compute the byte length of a single LLMMessage content.
+   */
+  private static _messageBytes(msg: LLMMessage): number {
+    if (typeof msg.content === 'string') {
+      return Buffer.byteLength(msg.content, 'utf8');
+    }
+    if (Array.isArray(msg.content)) {
+      let bytes = 0;
+      for (const part of msg.content) {
+        if ('text' in part && typeof part.text === 'string') {
+          bytes += Buffer.byteLength(part.text, 'utf8');
+        }
+      }
+      return bytes;
+    }
+    return 0;
   }
 }

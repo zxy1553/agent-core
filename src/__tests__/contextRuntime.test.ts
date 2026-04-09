@@ -1,5 +1,10 @@
 import { ContextRuntime } from '../contextRuntime';
 import type { ContextRuntimeConfig, ContextRuntimeState } from '../contextRuntime';
+import type { LLMMessage } from '../llm/types';
+
+function makeContent(approxTokens: number): string {
+  return 'x'.repeat(approxTokens * 4);
+}
 
 describe('ContextRuntime', () => {
   const defaultConfig: ContextRuntimeConfig = {
@@ -73,6 +78,115 @@ describe('ContextRuntime', () => {
       expect(state.compactThreshold).toBe(152000);
       // blockingThreshold = floor(190000 * 0.9) = 171000
       expect(state.blockingThreshold).toBe(171000);
+    });
+  });
+
+  describe('refreshTokenEstimate', () => {
+    it('should update estimatedTokens and derive healthy stage', () => {
+      const runtime = new ContextRuntime(defaultConfig);
+      const messages: LLMMessage[] = [
+        { role: 'user', content: makeContent(15000) },
+      ];
+
+      runtime.refreshTokenEstimate(messages);
+      const state = runtime.getState();
+
+      expect(state.estimatedTokens).toBe(15000);
+      expect(state.stage).toBe('healthy');
+    });
+
+    it('should derive warning stage when above warningThreshold', () => {
+      const runtime = new ContextRuntime(defaultConfig);
+      // warningThreshold = 84000
+      const messages: LLMMessage[] = [
+        { role: 'user', content: makeContent(85000) },
+      ];
+
+      runtime.refreshTokenEstimate(messages);
+      const state = runtime.getState();
+
+      expect(state.estimatedTokens).toBe(85000);
+      expect(state.stage).toBe('warning');
+    });
+
+    it('should derive compact_required stage when above compactThreshold', () => {
+      const runtime = new ContextRuntime(defaultConfig);
+      // compactThreshold = 102000
+      const messages: LLMMessage[] = [
+        { role: 'user', content: makeContent(105000) },
+      ];
+
+      runtime.refreshTokenEstimate(messages);
+      const state = runtime.getState();
+
+      expect(state.estimatedTokens).toBe(105000);
+      expect(state.stage).toBe('compact_required');
+    });
+
+    it('should derive compact_required when above blockingThreshold too', () => {
+      const runtime = new ContextRuntime(defaultConfig);
+      // blockingThreshold = 114000
+      const messages: LLMMessage[] = [
+        { role: 'user', content: makeContent(115000) },
+      ];
+
+      runtime.refreshTokenEstimate(messages);
+      const state = runtime.getState();
+
+      expect(state.estimatedTokens).toBe(115000);
+      expect(state.stage).toBe('compact_required');
+    });
+
+    it('should not override compacting stage', () => {
+      const runtime = new ContextRuntime(defaultConfig);
+      // First, set stage to compacting by accessing internal state
+      // We need to trigger compacting state - use refreshTokenEstimate then manually set
+      // For now, we test via the public API by checking the behavior
+      const messages: LLMMessage[] = [
+        { role: 'user', content: makeContent(15000) },
+      ];
+
+      // Force the stage to 'compacting' via internal mechanism
+      // We'll use Object access to set it for testing
+      (runtime as unknown as { state: { stage: string } }).state.stage = 'compacting';
+
+      runtime.refreshTokenEstimate(messages);
+      const state = runtime.getState();
+
+      expect(state.estimatedTokens).toBe(15000);
+      expect(state.stage).toBe('compacting');
+    });
+
+    it('should handle multipart content messages', () => {
+      const runtime = new ContextRuntime(defaultConfig);
+      const messages: LLMMessage[] = [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: makeContent(10000) },
+            { type: 'text', text: makeContent(5000) },
+          ],
+        },
+      ];
+
+      runtime.refreshTokenEstimate(messages);
+      const state = runtime.getState();
+
+      expect(state.estimatedTokens).toBe(15000);
+      expect(state.stage).toBe('healthy');
+    });
+
+    it('should handle empty content', () => {
+      const runtime = new ContextRuntime(defaultConfig);
+      const messages: LLMMessage[] = [
+        { role: 'user', content: '' },
+      ];
+
+      runtime.refreshTokenEstimate(messages);
+      const state = runtime.getState();
+
+      expect(state.estimatedTokens).toBe(0);
+      expect(state.stage).toBe('healthy');
     });
   });
 });
