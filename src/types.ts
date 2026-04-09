@@ -342,6 +342,7 @@ export interface TurnResult {
 
 import type { ConversationSession } from './session';
 import type { TruncationOptions } from './tools/truncation';
+import type { ContextRuntime } from './contextRuntime';
 
 /**
  * Agent run options
@@ -444,6 +445,11 @@ export interface RunOptions<TContext = unknown> {
    * Defaults to "team-lead" for root runs when omitted.
    */
   teamAgentName?: string;
+
+  /**
+   * Context runtime for compaction management. If provided, runner delegates compaction to it.
+   */
+  contextRuntime?: ContextRuntime;
 }
 
 /**

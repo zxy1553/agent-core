@@ -1251,37 +1251,60 @@ export async function runAgent(
         });
       }
 
-      // --- Auto-compact trigger (Feature 6) ---
-      // After each turn, check if estimated tokens exceed the auto-compact limit.
-      // If so, run two-stage compaction: prune first, then LLM summary if needed.
-      const estimatedTokens = session.estimateTokens();
-      if (estimatedTokens > autoCompactLimit) {
-        log().info('Auto-compact triggered', {
-          estimatedTokens,
-          autoCompactLimit,
-          contextWindow: effectiveContextWindow,
-        });
+      // --- Auto-compact trigger (Feature 6 + 73/74) ---
+      // After each turn, check if context compaction is needed.
+      // If contextRuntime is provided, delegate to it; otherwise use legacy inline path.
+      if (options?.contextRuntime) {
         try {
-          const compactResult = await session.autoCompact(provider, {
-            contextWindow: effectiveContextWindow,
-            compactThreshold,
-            pruneKeepTokens,
-          });
-          log().info('Auto-compact result', compactResult);
-
-          if (stream) {
+          const compactResult = await options.contextRuntime.evaluateAndCompact(
+            session,
+            provider,
+            { turnIndex: turn },
+          );
+          if (compactResult.method !== 'none' && stream) {
             emitEvent({
               type: AgentStreamEventType.status,
-              message: compactResult.summarized
+              message: compactResult.summaryInserted
                 ? 'Context compacted (pruned + summarized)'
-                : compactResult.pruned
+                : compactResult.method === 'prune'
                   ? 'Context compacted (pruned)'
                   : 'Context compaction skipped',
             });
           }
+          // Validate post-compaction invariants
+          options.contextRuntime.validateInvariants(session.getMessages());
         } catch (compactErr) {
-          // Auto-compact failure should never crash the agent loop
-          log().warn('Auto-compact failed', { error: String(compactErr) });
+          log().warn('Context runtime compaction failed', { error: String(compactErr) });
+        }
+      } else {
+        // Legacy fallback: inline compaction for backward compatibility
+        const estimatedTokens = session.estimateTokens();
+        if (estimatedTokens > autoCompactLimit) {
+          log().info('Auto-compact triggered', {
+            estimatedTokens,
+            autoCompactLimit,
+            contextWindow: effectiveContextWindow,
+          });
+          try {
+            const compactResult = await session.autoCompact(provider, {
+              contextWindow: effectiveContextWindow,
+              compactThreshold,
+              pruneKeepTokens,
+            });
+            log().info('Auto-compact result', compactResult);
+            if (stream) {
+              emitEvent({
+                type: AgentStreamEventType.status,
+                message: compactResult.summarized
+                  ? 'Context compacted (pruned + summarized)'
+                  : compactResult.pruned
+                    ? 'Context compacted (pruned)'
+                    : 'Context compaction skipped',
+              });
+            }
+          } catch (compactErr) {
+            log().warn('Auto-compact failed', { error: String(compactErr) });
+          }
         }
       }
 
