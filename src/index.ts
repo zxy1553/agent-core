@@ -25,6 +25,26 @@ export type {
   SessionSnapshot,
   TokenBudget,
 } from './session';
+export {
+  SessionRepository,
+} from './sessionRepository';
+export type {
+  SessionListItem,
+} from './sessionRepository';
+export type {
+  SessionRecord,
+  SessionRecordConfig,
+  SessionRecordTokenUsage,
+  PersistedSessionSnapshot,
+} from './sessionRecord';
+export {
+  SessionRuntimeState,
+} from './sessionRuntimeState';
+export type {
+  SessionContextRuntimeState,
+  SessionRuntimeStateSnapshot,
+  SessionRunStatus,
+} from './sessionRuntimeState';
 
 // Client / provider initialization
 export {
@@ -478,3 +498,26 @@ export type {
   RepoMapResult,
   RankedFileEntry,
 } from './repoMap';
+
+// Runtime Resilience (Feature #76)
+export {
+  classifyFailureSeverity,
+  evaluateRecovery,
+  buildRuntimeFailure,
+  deriveCompletionStatus,
+  createEmptyPartialTurnState,
+  DEFAULT_RECOVERY_OPTIONS,
+} from './runtimeResilience';
+export type {
+  FailureSeverity,
+  TurnPhase,
+  RuntimeFailureKind,
+  ToolAbortReason,
+  PartialTurnState,
+  RuntimeFailure,
+  RecoveryDisposition,
+  RuntimeRecoveryResult,
+  RecoveryPolicyOptions,
+  RunCompletionStatus,
+  BuildFailureContext,
+} from './runtimeResilience';
