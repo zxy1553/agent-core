@@ -753,10 +753,11 @@
     "title": "Session Runtime State and Persistence Separation",
     "description": "Separate live session runtime state from durable persistence ownership so resume, active task/approval state, context runtime, and storage contracts stop collapsing into one session module. Ref: Codex session/task ownership, Gemini CLI conversation state layering, OpenCode session/runtime separation, Aider session-management lessons.",
     "dependencies": [8, 21, 27, 73, 74, 75],
-    "passes": false,
+    "passes": true,
     "priority": 2,
     "phase": "Phase 12: Architecture",
     "requirements_doc": "docs/specs/78.md",
+    "test_files": ["src/__tests__/sessionRuntime.test.ts", "src/__tests__/sessionViews.test.ts"]
     "test_files": []
   },
   {

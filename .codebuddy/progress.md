@@ -997,3 +997,13 @@
   - Backward compatible: tools_injected event still emitted alongside tool_surface_changed
   - 49 unit tests covering surface building, budget, injection, diagnostics, edge cases
   - References: Claude Code (execution semantics), Codex (tool runtime), Gemini CLI (registry/scheduler), OpenCode (agent config)
+[2026-04-09 15:00] Task ID: 78 - Session Runtime State and Persistence Separation - Status: DONE
+  - Removed contextState from SessionRuntimeState (compaction facts are ContextRuntime's concern)
+  - Created src/sessionViews.ts: 4 adapter-neutral views (MessageHistoryView, SessionSummaryView, LiveRuntimeView, UsageView)
+  - Added view methods to ConversationSession (getMessageHistoryView, getSessionSummaryView, getLiveRuntimeView, getUsageView)
+  - Deprecated static persistence methods (saveToDisk, loadFromDisk, listSessions, getSessionsDir) with @deprecated JSDoc
+  - Deprecated compaction methods (prune, compact, compactManual, autoCompact) - ownership is ContextRuntime
+  - Documented resume contract: durable state restored, runtime state fresh, ephemeral state lost
+  - Backward compatible: all deprecated methods still functional (AC-78.5)
+  - 42 tests across sessionRuntime.test.ts, sessionViews.test.ts, session-persistence.test.ts
+  - References: Codex session/task ownership, Gemini CLI conversation layering, OpenCode session/runtime separation
