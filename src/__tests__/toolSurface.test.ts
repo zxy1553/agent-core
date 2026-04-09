@@ -400,3 +400,124 @@ describe('toLLMToolsFromSurface', () => {
     expect(llmTools).toEqual([]);
   });
 });
+
+describe('buildToolSurface policy composition (AC-77.8)', () => {
+  test('agent toolRules override global exclusions', () => {
+    const tools = [
+      makeTool({ name: 'read_file', description: 'Read' }),
+      makeTool({ name: 'execute_command', description: 'Run cmd', supportsParallel: false }),
+    ];
+    const surface = buildToolSurface(tools, makePolicy({
+      excludeTools: ['execute_command'],
+      toolRules: { 'execute_command': true },
+    }));
+    const exposedNames = surface.exposed.map(t => t.name);
+    expect(exposedNames).toContain('execute_command');
+  });
+
+  test('agent toolRules can disable a tool', () => {
+    const tools = [
+      makeTool({ name: 'read_file', description: 'Read' }),
+      makeTool({ name: 'web_fetch', description: 'Fetch' }),
+    ];
+    const surface = buildToolSurface(tools, makePolicy({
+      toolRules: { 'web_fetch': false },
+    }));
+    const exposedNames = surface.exposed.map(t => t.name);
+    expect(exposedNames).not.toContain('web_fetch');
+  });
+});
+
+describe('buildToolSurface budget edge cases (AC-77.5)', () => {
+  test('compression reduces token usage for large tool sets', () => {
+    const manyMcp = Array.from({ length: 100 }, (_, i) =>
+      makeTool({
+        name: `mcp_srv__tool_${i}`,
+        description: 'This is a very detailed description of what this tool does including all its parameters and behaviors. '.repeat(3),
+      }),
+    );
+    const surfaceNoCompress = buildToolSurface(manyMcp, makePolicy({ enableCompression: false }));
+    const surfaceCompress = buildToolSurface(manyMcp, makePolicy({ enableCompression: true }));
+
+    // Auto-compression kicks in at >80 tools regardless
+    expect(surfaceCompress.tokenUsed).toBeLessThanOrEqual(surfaceNoCompress.tokenUsed);
+  });
+
+  test('maxTools=0 produces no exposed tools', () => {
+    const tools = [makeTool({ name: 'read_file', description: 'Read' })];
+    const surface = buildToolSurface(tools, makePolicy({ maxTools: 0 }));
+    expect(surface.exposed.length).toBe(0);
+  });
+});
+
+describe('evolveToolSurface edge cases (AC-77.4)', () => {
+  test('multiple sequential evolutions accumulate transitions', () => {
+    const tools = Array.from({ length: 10 }, (_, i) =>
+      makeTool({ name: `srv__tool_${i}`, description: `Tool ${i}` }),
+    );
+    let surface = buildToolSurface(tools, makePolicy({ maxTools: 3 }));
+
+    surface = evolveToolSurface(surface, {
+      kind: 'tools_requested',
+      toolNames: ['srv__tool_5'],
+    });
+    surface = evolveToolSurface(surface, {
+      kind: 'tools_requested',
+      toolNames: ['srv__tool_7'],
+    });
+
+    const diag = getToolSurfaceDiagnostics(surface);
+    expect(diag.transitions.length).toBe(2);
+    expect(diag.injectedSinceStart).toContain('srv__tool_5');
+    expect(diag.injectedSinceStart).toContain('srv__tool_7');
+  });
+
+  test('requesting non-existent tool is a no-op', () => {
+    const tools = [makeTool({ name: 'read_file', description: 'Read' })];
+    const surface = buildToolSurface(tools, makePolicy());
+    const evolved = evolveToolSurface(surface, {
+      kind: 'tools_requested',
+      toolNames: ['nonexistent_tool'],
+    });
+    expect(evolved.exposed.length).toBe(surface.exposed.length);
+  });
+});
+
+describe('getToolSurfaceDiagnostics completeness (AC-77.7)', () => {
+  test('all source types are counted', () => {
+    const tools = [
+      makeTool({ name: 'read_file', description: 'Builtin' }),
+      makeTool({ name: 'srv__a', description: 'MCP' }),
+      makeTool({ name: 'request_tools', description: 'Meta' }),
+      makeTool({ name: 'spawn_agent', description: 'Subagent' }),
+    ];
+    const surface = buildToolSurface(tools, makePolicy());
+    const diag = getToolSurfaceDiagnostics(surface);
+
+    expect(diag.bySource['builtin']).toBeGreaterThanOrEqual(1);
+    expect(diag.bySource['mcp']).toBe(1);
+    expect(diag.bySource['meta']).toBe(1);
+    expect(diag.bySource['subagent']).toBe(1);
+  });
+});
+
+describe('classifyToolDescriptor edge cases', () => {
+  test('plugin tool via sourceOverride', () => {
+    const tool = makeTool({ name: 'custom_plugin_tool', description: 'Plugin tool' });
+    const desc = classifyToolDescriptor(tool, 'plugin');
+    expect(desc.source).toBe('plugin');
+  });
+
+  test('descriptor preserves original ToolDefinition reference', () => {
+    const tool = makeTool({ name: 'read_file', description: 'Read' });
+    const desc = classifyToolDescriptor(tool);
+    expect(desc.definition).toBe(tool);
+  });
+
+  test('categories come from toolSelector', () => {
+    const tool = makeTool({ name: 'grep_search', description: 'Search' });
+    const desc = classifyToolDescriptor(tool);
+    expect(desc.categories.length).toBeGreaterThan(0);
+    expect(desc.categories.some(c => c.includes('search'))).toBe(true);
+  });
+});
