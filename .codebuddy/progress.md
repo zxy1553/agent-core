@@ -980,3 +980,4 @@
   - 12 new tests in `src/__tests__/runtimeController.test.ts`, 9 in `src/__tests__/approvalController.test.ts`
   - All 171 tests pass (94 core + 77 adapter), build and lint clean
   - References: Codex SQ/EQ pattern, Gemini CLI core/cli separation, OpenCode SessionProcessor
+[2026-04-09 00:00] Task ID: 76 - Runtime Fallback and Turn Resilience - Status: DONE

@@ -730,11 +730,11 @@
     "title": "Runtime Fallback and Turn Resilience",
     "description": "Harden runtime-level fallback behavior beyond model degradation: clean retry boundaries, stream interruption recovery, approval/tool failure recovery, state rollback rules, and deterministic turn continuation semantics. Ref: Gemini CLI executor resilience, Codex turn/runtime recovery, OpenCode session error handling, Aider retry-and-reask lessons.",
     "dependencies": [32, 37, 50, 73, 74, 75],
-    "passes": false,
+    "passes": true,
     "priority": 1,
     "phase": "Phase 12: Architecture",
     "requirements_doc": "docs/specs/76.md",
-    "test_files": []
+    "test_files": ["src/__tests__/runtimeResilience.test.ts"]
   },
   {
     "id": 77,
