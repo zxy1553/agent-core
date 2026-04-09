@@ -25,6 +25,30 @@ import { createAgent, unregisterAgent } from './agent';
 import type { Agent } from './agent';
 import { allTools } from './tools';
 import { ConversationSession } from './session';
+import type { ContextRuntimeConfig } from './contextRuntime';
+
+// ---------------------------------------------------------------------------
+// Context Runtime Config Factory
+// ---------------------------------------------------------------------------
+
+/**
+ * Build a ContextRuntimeConfig from the resolved application config.
+ * Used by adapters when constructing RuntimeController.
+ */
+export function createContextRuntimeConfig(
+  appConfig?: AgentCoreConfig | null,
+): ContextRuntimeConfig {
+  return {
+    contextWindow: appConfig?.context?.contextWindow ?? 128000,
+    reservedOutputTokens: appConfig?.context?.maxOutputTokens ?? 8000,
+    warningRatio: 0.7,
+    compactRatio: appConfig?.context?.compactThreshold ?? 0.85,
+    blockingRatio: 0.95,
+    pruneKeepTokens: appConfig?.context?.pruneKeepTokens ?? 40000,
+    keepRecentCount: 4,
+    circuitBreakerThreshold: 3,
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Constants
