@@ -223,6 +223,13 @@ export interface RuntimeRecoveryEvent {
   turnIndex: number;
 }
 
+/** The tool surface model was rebuilt or evolved (e.g., tools injected via request_tools). */
+export interface ToolSurfaceChangedEvent {
+  type: 'tool_surface_changed';
+  diagnostics: import('./toolSurface').ToolSurfaceDiagnostics;
+  transition?: import('./toolSurface').SurfaceTransition;
+}
+
 /**
  * CoreEvent -- the discriminated union of all events emitted by the core engine.
  *
@@ -259,7 +266,8 @@ export type CoreEvent =
   | BackgroundTaskCompletedEvent
   | BackgroundTaskFailedEvent
   | BackgroundTaskAbortedEvent
-  | RuntimeRecoveryEvent;
+  | RuntimeRecoveryEvent
+  | ToolSurfaceChangedEvent;
 
 /**
  * Envelope that wraps a CoreEvent with metadata.
