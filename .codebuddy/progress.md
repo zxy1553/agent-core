@@ -964,3 +964,19 @@
   - Added focused boundary tests in `src/__tests__/requestPreparation.test.ts` and `src/__tests__/turnLoop.test.ts`
   - Verification: `npm run build`, `npx jest src/__tests__/runner.test.ts src/__tests__/turnLoop.test.ts src/__tests__/requestPreparation.test.ts --no-coverage`, `npm run lint`
   - References validated against Codex, Gemini CLI, OpenCode, and Aider runtime/core-loop patterns
+
+[2026-04-09 23:00] Task ID: 73 - Context Runtime Hardening - Status: COMPLETE
+  - Created `src/contextRuntime.ts`: ContextRuntime class with pluggable CompactionPolicy, three-tier thresholds (warning/compact/blocking), circuit breaker, post-compaction invariant validation (6 invariants)
+  - Created `src/approvalController.ts`: extracted approval/interrupt gating from SharedRuntimeController
+  - Deprecated `session.autoCompact()` in favor of `ContextRuntime.evaluateAndCompact()`
+  - 34 new unit tests in `src/__tests__/contextRuntime.test.ts`
+  - References: Claude Code (explicit budgeting, circuit breaker), OpenCode (2-stage compaction), Codex (session/runtime ownership)
+
+[2026-04-09 23:00] Task ID: 74 - Shared Runtime Controller Extraction - Status: COMPLETE
+  - Rewrote `src/runtimeController.ts`: new RuntimeController composing ApprovalController + ContextRuntime with SQ/EQ pattern
+  - Migrated CLI adapter and HTTP adapter from SharedRuntimeController to RuntimeController
+  - Added `createContextRuntimeConfig()` factory to bootstrap.ts
+  - Integrated ContextRuntime into runner.ts with legacy fallback for backward compatibility
+  - 12 new tests in `src/__tests__/runtimeController.test.ts`, 9 in `src/__tests__/approvalController.test.ts`
+  - All 171 tests pass (94 core + 77 adapter), build and lint clean
+  - References: Codex SQ/EQ pattern, Gemini CLI core/cli separation, OpenCode SessionProcessor

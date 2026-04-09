@@ -701,18 +701,18 @@
     "priority": 2,
     "phase": "Phase 12: Architecture",
     "requirements_doc": "docs/specs/73.md",
-    "test_files": []
+    "test_files": ["src/__tests__/contextRuntime.test.ts"]
   },
   {
     "id": 74,
     "title": "Shared Runtime Controller Extraction",
     "description": "Extract adapter-independent session/run orchestration from CLI and HTTP into a shared runtime controller responsible for submissions, approvals, interrupts, event buffering, and session-scoped execution state. Ref: Codex SQ/EQ runtime boundary, Gemini CLI core-vs-cli split, OpenCode session/server separation.",
     "dependencies": [10, 11, 12, 65, 66],
-    "passes": false,
+    "passes": true,
     "priority": 2,
     "phase": "Phase 12: Architecture",
     "requirements_doc": "docs/specs/74.md",
-    "test_files": []
+    "test_files": ["src/__tests__/runtimeController.test.ts", "src/__tests__/approvalController.test.ts"]
   },
   {
     "id": 75,
