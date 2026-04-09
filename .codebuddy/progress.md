@@ -2,6 +2,13 @@
 
 ## Log
 
+[2026-04-08 00:00] Task ID: 73 - Context Runtime Hardening (Task 4: DefaultCompactionPolicy.execute()) - Status: DONE
+  - Implemented two-stage compaction: prune first, LLM summarize if insufficient
+  - Added getMessages(), replaceMessages(), buildCompactPrompt() public wrappers to session.ts
+  - Made STRUCTURED_SUMMARY_TEMPLATE public static
+  - Graceful degradation on summarization failure (prune-only with warning)
+  - 4 new tests: prune-only, hybrid, error fallback, skip on few messages
+
 [2026-03-30 21:19] Task ID: 17 - Repository Map (Phase A) - Status: DONE
   - Tree-sitter WASM parsing (TypeScript/TSX/JavaScript) via web-tree-sitter
   - Merkle tree incremental index (Cursor-inspired content-hash change detection)
@@ -793,20 +800,6 @@
   - Config priority: RunOptions.enableSubAgents > config.subAgents.enabled > false
   - Parent signal, model, emitEvent, runOptions forwarded to SubAgentManager
   - Zero new compilation errors, all 33 sub-agent tests + 33 config tests pass, 0 lint errors
-
-[2026-03-23 17:20] VS Code Extension Planning - Status: DONE
-  - Analyzed current agent-core architecture and identified gaps for VS Code extension
-  - Registered 5 new features in feature_list.json (IDs 58-62)
-  - Created 5 requirements documents (docs/specs/58.md through 62.md)
-  - Feature breakdown:
-    - 58: Protocol Package Extraction (extract CoreEvent types to @agent-core/protocol)
-    - 59: SDK Package (AgentCoreClient with type-safe HTTP/SSE API)
-    - 60: Server Entry Point (bin/agent-core-server.ts for child process spawning)
-    - 61: VS Code Extension Core (webview chat, commands, status bar)
-    - 62: VS Code Deep Integration (apply to editor, inline diff, context awareness, @mention)
-  - Dependencies: 58 -> 59 -> 61 -> 62, 60 -> 61
-  - Estimated effort: Phase 1 (58-60) ~4 days, Phase 2 (61) ~5-7 days, Phase 3 (62) ~5-10 days
-  - Reference: Continue.dev, Cline, Cursor UX patterns
 
 [2026-03-28 16:20] Task ID: 65 - Bootstrap Layer -- Unified Initialization - Status: DONE
   - Created src/bootstrap.ts: single-source initialization (dotenv, config, logger, LLM client, agent)
