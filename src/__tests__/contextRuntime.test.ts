@@ -1,4 +1,4 @@
-import { ContextRuntime } from '../contextRuntime';
+import { ContextRuntime, DefaultCompactionPolicy } from '../contextRuntime';
 import type { ContextRuntimeConfig, ContextRuntimeState } from '../contextRuntime';
 import type { LLMMessage } from '../llm/types';
 
@@ -188,5 +188,67 @@ describe('ContextRuntime', () => {
       expect(state.estimatedTokens).toBe(0);
       expect(state.stage).toBe('healthy');
     });
+  });
+
+  describe('uses DefaultCompactionPolicy by default', () => {
+    it('should use DefaultCompactionPolicy when no policy is provided', () => {
+      const runtime = new ContextRuntime(defaultConfig);
+      expect(runtime.getPolicy()).toBeInstanceOf(DefaultCompactionPolicy);
+    });
+  });
+});
+
+describe('DefaultCompactionPolicy', () => {
+  function makeState(overrides: Partial<ContextRuntimeState>): ContextRuntimeState {
+    return {
+      estimatedTokens: 0,
+      contextWindow: 128000,
+      reservedOutputTokens: 8000,
+      effectiveWindow: 120000,
+      warningThreshold: 84000,
+      compactThreshold: 102000,
+      blockingThreshold: 114000,
+      stage: 'healthy',
+      consecutiveFailures: 0,
+      circuitBreakerOpen: false,
+      ...overrides,
+    };
+  }
+
+  const policy = new DefaultCompactionPolicy();
+
+  it('returns none when below compactThreshold', () => {
+    const state = makeState({ estimatedTokens: 50000 });
+    const decision = policy.evaluate(state);
+    expect(decision).toEqual({ action: 'none' });
+  });
+
+  it('returns none when in warning stage but below compactThreshold', () => {
+    const state = makeState({ estimatedTokens: 90000, stage: 'warning' });
+    const decision = policy.evaluate(state);
+    expect(decision).toEqual({ action: 'none' });
+  });
+
+  it('returns hybrid when above compactThreshold', () => {
+    const state = makeState({ estimatedTokens: 105000 });
+    const decision = policy.evaluate(state);
+    expect(decision).toEqual({ action: 'hybrid' });
+  });
+
+  it('returns blocked when above blockingThreshold', () => {
+    const state = makeState({ estimatedTokens: 115000 });
+    const decision = policy.evaluate(state);
+    expect(decision.action).toBe('blocked');
+    expect(decision.reason).toBeDefined();
+    expect(typeof decision.reason).toBe('string');
+  });
+
+  it('returns prune when circuit breaker is open', () => {
+    const state = makeState({
+      estimatedTokens: 105000,
+      circuitBreakerOpen: true,
+    });
+    const decision = policy.evaluate(state);
+    expect(decision).toEqual({ action: 'prune' });
   });
 });

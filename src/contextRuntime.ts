@@ -91,12 +91,31 @@ export interface InvariantViolation {
 }
 
 // ---------------------------------------------------------------------------
-// Stub compaction policy (no-op until DefaultCompactionPolicy in Task 3)
+// DefaultCompactionPolicy -- three-tier threshold evaluation
 // ---------------------------------------------------------------------------
 
-class StubCompactionPolicy implements CompactionPolicy {
-  evaluate(_state: ContextRuntimeState): CompactionDecision {
-    return { action: 'none', reason: 'stub policy' };
+export class DefaultCompactionPolicy implements CompactionPolicy {
+  evaluate(state: ContextRuntimeState): CompactionDecision {
+    // Below compact threshold -- no action needed
+    if (state.estimatedTokens < state.compactThreshold) {
+      return { action: 'none' };
+    }
+
+    // At or above blocking threshold -- block further messages
+    if (state.estimatedTokens >= state.blockingThreshold) {
+      return {
+        action: 'blocked',
+        reason: `Token usage ${state.estimatedTokens} exceeds blocking threshold ${state.blockingThreshold}`,
+      };
+    }
+
+    // Circuit breaker open -- skip summarization, prune only
+    if (state.circuitBreakerOpen) {
+      return { action: 'prune' };
+    }
+
+    // Between compact and blocking thresholds -- hybrid compaction
+    return { action: 'hybrid' };
   }
 
   async execute(
@@ -110,7 +129,7 @@ class StubCompactionPolicy implements CompactionPolicy {
       afterTokens: 0,
       freedTokens: 0,
       summaryInserted: false,
-      warnings: ['stub policy -- no compaction performed'],
+      warnings: [],
     };
   }
 }
@@ -126,7 +145,7 @@ export class ContextRuntime {
 
   constructor(config: ContextRuntimeConfig, policy?: CompactionPolicy) {
     this.config = Object.freeze({ ...config });
-    this.policy = policy ?? new StubCompactionPolicy();
+    this.policy = policy ?? new DefaultCompactionPolicy();
 
     const effectiveWindow = config.contextWindow - config.reservedOutputTokens;
 
