@@ -365,6 +365,20 @@ export class RuntimeController {
     });
 
     this._abortController?.abort();
+    // Emit structured recovery event (Feature 76)
+    this._emitter.emit({
+      type: 'runtime_recovery',
+      result: {
+        disposition: 'abort_run',
+        failureKind: 'interrupt_requested',
+        severity: 'user_action',
+        rollbackApplied: false,
+        checkpointRestored: false,
+        userVisibleMessage: 'Run interrupted by user.',
+        warnings: [],
+      },
+      turnIndex: -1,
+    } as import('./events').RuntimeRecoveryEvent);
     this._emitter.emit({ type: 'status', message: 'Run interrupted by user' });
 
     try {
