@@ -2,6 +2,8 @@
 
 import type { ToolDefinition } from './types';
 import type { LLMToolDefinition } from './llm/types';
+import { estimateToolTokens } from './toolCompression';
+import { getToolCategory } from './toolSelector';
 
 // --- Tool Source Classification ---
 
@@ -137,4 +139,109 @@ export function createEmptyToolSurface(): ToolSurface {
     selectionApplied: false,
     maxToolsLimit: DEFAULT_EXPOSURE_POLICY.maxTools,
   };
+}
+
+// --- Tool name classification tables ---
+
+const READ_TOOLS = new Set([
+  'read_file', 'list_dir', 'file_exists', 'grep_search', 'search_files',
+  'view_image', 'web_fetch', 'web_search', 'get_background_task_result',
+  'check_background_tasks',
+]);
+
+const WRITE_TOOLS = new Set([
+  'write_file', 'edit_file', 'delete_file', 'multi_edit_file', 'apply_patch',
+  'save_memory',
+]);
+
+const EXECUTE_TOOLS = new Set(['execute_command']);
+
+const META_TOOLS = new Set(['request_tools', 'update_plan', 'get_plan', 'clear_plan']);
+
+const BACKGROUND_TOOLS = new Set([
+  'spawn_background_task', 'check_background_tasks', 'get_background_task_result',
+]);
+
+const SUBAGENT_TOOLS = new Set([
+  'spawn_agent', 'send_input', 'wait_agent', 'close_agent',
+]);
+
+const TEAM_TOOLS = new Set([
+  'send_team_message', 'read_team_inbox', 'create_shared_task',
+  'update_shared_task', 'list_shared_tasks',
+]);
+
+export function classifyToolDescriptor(
+  tool: ToolDefinition,
+  sourceOverride?: ToolSource,
+): RuntimeToolDescriptor {
+  const source = sourceOverride ?? inferToolSource(tool.name);
+  const capabilityClass = inferCapabilityClass(tool.name);
+  const mutating = capabilityClass === 'write' || capabilityClass === 'execute';
+  const parallelSafe = tool.supportsParallel !== false;
+  const approvalRequired = tool.requiresApproval != null && tool.requiresApproval !== 'never';
+  const categories = getToolCategorySafe(tool);
+
+  const exposureLevel = inferExposureLevel(tool.name, source, categories);
+
+  const llmTool: LLMToolDefinition = {
+    type: 'function',
+    function: {
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.parameters,
+    },
+  };
+  const tokenEstimate = estimateToolTokens(llmTool);
+
+  return {
+    name: tool.name,
+    source,
+    definition: tool,
+    capabilityClass,
+    mutating,
+    parallelSafe,
+    approvalRequired,
+    exposureLevel,
+    categories,
+    compressed: false,
+    compressionSavedTokens: 0,
+    tokenEstimate,
+  };
+}
+
+function inferToolSource(name: string): ToolSource {
+  if (META_TOOLS.has(name)) return 'meta';
+  if (BACKGROUND_TOOLS.has(name)) return 'background';
+  if (SUBAGENT_TOOLS.has(name)) return 'subagent';
+  if (TEAM_TOOLS.has(name)) return 'team';
+  if (name.includes('__')) return 'mcp';
+  return 'builtin';
+}
+
+function inferCapabilityClass(name: string): ToolCapabilityClass {
+  if (META_TOOLS.has(name)) return 'meta';
+  if (READ_TOOLS.has(name)) return 'read';
+  if (WRITE_TOOLS.has(name)) return 'write';
+  if (EXECUTE_TOOLS.has(name)) return 'execute';
+  return 'mixed';
+}
+
+function inferExposureLevel(
+  name: string,
+  source: ToolSource,
+  categories: string[],
+): ToolExposureLevel {
+  if (categories.includes('file_core') || source === 'meta') return 'always';
+  if (source === 'mcp' || source === 'plugin') return 'selected';
+  return 'selected';
+}
+
+function getToolCategorySafe(tool: ToolDefinition): string[] {
+  try {
+    const cats = getToolCategory(tool);
+    return Array.isArray(cats) ? cats.map(String) : [String(cats)];
+  } catch {
+    return ['UNKNOWN'];
+  }
 }
