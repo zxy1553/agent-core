@@ -461,6 +461,7 @@ Output only the summary, no preamble.`;
    * @param provider - LLM provider for summarization (Stage 2)
    * @param options - Compaction configuration
    * @returns Result indicating what actions were taken
+   * @deprecated Use ContextRuntime.evaluateAndCompact() instead.
    */
   async autoCompact(
     provider: LLMProvider,
