@@ -543,3 +543,17 @@ export type {
   ToolSurfaceDiagnostics,
   EvolveSurfaceRequest,
 } from './toolSurface';
+
+// Session Views (Feature #78)
+export {
+  buildMessageHistoryView,
+  buildSessionSummaryView,
+  buildLiveRuntimeView,
+  buildUsageView,
+} from './sessionViews';
+export type {
+  MessageHistoryView,
+  SessionSummaryView,
+  LiveRuntimeView,
+  UsageView,
+} from './sessionViews';
