@@ -4,6 +4,8 @@ import {
   buildLiveRuntimeView,
   buildUsageView,
 } from '../sessionViews';
+import { ConversationSession } from '../session';
+import { ConversationSession } from '../session';
 import type { SessionRecord } from '../sessionRecord';
 import type { SessionRuntimeStateSnapshot } from '../sessionRuntimeState';
 
@@ -160,5 +162,46 @@ describe('buildUsageView', () => {
     expect(view.summary.turnCount).toBe(0);
     expect(view.summary.totalCost).toBe(0);
     expect(view.summary.totalUsage.inputTokens).toBe(0);
+  });
+});
+
+describe('ConversationSession view methods', () => {
+  test('getMessageHistoryView returns frozen read-only view', () => {
+    const session = new ConversationSession({ model: 'test' });
+    session.addMessage({ role: 'user', content: 'hello' });
+    session.addMessage({ role: 'assistant', content: 'hi' });
+
+    const view = session.getMessageHistoryView();
+    expect(view.messageCount).toBe(2);
+    expect(view.turnCount).toBe(0);
+    expect(Object.isFrozen(view.messages)).toBe(true);
+  });
+
+  test('getSessionSummaryView returns session identity', () => {
+    const session = new ConversationSession({ model: 'gpt-4', instructions: 'be nice' });
+    const view = session.getSessionSummaryView();
+    expect(view.id).toMatch(/^session_/);
+    expect(view.model).toBe('gpt-4');
+    expect(view.instructions).toBe('be nice');
+  });
+
+  test('getLiveRuntimeView reflects current runtime state', () => {
+    const session = new ConversationSession();
+    expect(session.getLiveRuntimeView().isRunning).toBe(false);
+
+    session.beginActiveRun('req-1', null);
+    expect(session.getLiveRuntimeView().isRunning).toBe(true);
+
+    session.finishActiveRun('completed');
+    expect(session.getLiveRuntimeView().isRunning).toBe(false);
+    expect(session.getLiveRuntimeView().lastRunStatus).toBe('completed');
+  });
+
+  test('getUsageView reflects token usage', () => {
+    const session = new ConversationSession();
+    session.recordUsage({ inputTokens: 100, outputTokens: 50, totalTokens: 150 });
+    const view = session.getUsageView();
+    expect(view.inputTokens).toBe(100);
+    expect(view.totalTokens).toBe(150);
   });
 });

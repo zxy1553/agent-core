@@ -1,4 +1,5 @@
 import { SessionRuntimeState, type SessionRuntimeStateSnapshot } from '../sessionRuntimeState';
+import { ConversationSession } from '../session';
 
 describe('SessionRuntimeState', () => {
   let state: SessionRuntimeState;
@@ -75,5 +76,38 @@ describe('SessionRuntimeState', () => {
     const snap2 = state.snapshot();
     expect(snap1.activeTaskIds).toEqual(['t-1']);
     expect(snap2.activeTaskIds).toEqual(['t-1', 't-2']);
+  });
+});
+
+describe('Resume contract (AC-78.4)', () => {
+  test('resumed session has fresh runtime state', () => {
+    const original = new ConversationSession({ model: 'test' });
+    original.addMessage({ role: 'user', content: 'hello' });
+    original.beginActiveRun('req-1', null);
+    original.markTaskActive('task-1');
+    original.markApprovalPending('appr-1');
+    original.incrementTurn();
+
+    const snapshot = original.serialize();
+    const resumed = ConversationSession.resume(snapshot);
+
+    // Durable state restored
+    expect(resumed.getMessages().length).toBe(1);
+    expect(resumed.turnCount).toBe(1);
+
+    // Runtime state fresh (not carried from original)
+    const runtime = resumed.getLiveRuntimeView();
+    expect(runtime.isRunning).toBe(false);
+    expect(runtime.lastRunStatus).toBe('idle');
+    expect(runtime.activeTaskCount).toBe(0);
+    expect(runtime.pendingApprovalCount).toBe(0);
+  });
+
+  test('resumed session preserves metadata', () => {
+    const original = new ConversationSession();
+    original.setMetadata('key', 'value');
+    const snapshot = original.serialize();
+    const resumed = ConversationSession.resume(snapshot);
+    expect(resumed.getMetadata('key')).toBe('value');
   });
 });
