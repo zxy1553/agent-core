@@ -111,6 +111,16 @@ import {
   resolveAgentDefinition,
   getDefaultAgentName,
 } from './agentAssembly';
+import {
+  buildRuntimeFailure,
+  evaluateRecovery,
+  deriveCompletionStatus,
+  createEmptyPartialTurnState,
+  DEFAULT_RECOVERY_OPTIONS,
+  type RuntimeRecoveryResult,
+  type RecoveryPolicyOptions,
+  type PartialTurnState,
+} from './runtimeResilience';
 import { prepareTurnRequest } from './requestPreparation';
 import {
   createInitialTurnRuntimeState,
@@ -1097,6 +1107,15 @@ export async function runAgent(
     const workflow = classifyWorkflow(normalizedInput, effectiveTools);
     let workflowState = workflow.state;
     let loopState = createInitialTurnRuntimeState();
+    const recoveryHistory: RuntimeRecoveryResult[] = [];
+    let consecutiveOverloadedCount = 0;
+    const recoveryOptions: RecoveryPolicyOptions = {
+      ...DEFAULT_RECOVERY_OPTIONS,
+      maxRetryAttempts: retryConfig?.maxAttempts ?? 3,
+      fallbackChain: appConfig?.fallback?.chain?.map((e: { model: string }) => e.model) ?? [],
+      enableAutoRollback: appConfig?.checkpointing?.enabled ?? false,
+      enablePersistentRetry: false,
+    };
 
     log().debug('Workflow bootstrap', {
       level: workflow.level,
@@ -1113,6 +1132,7 @@ export async function runAgent(
           error: new AbortError(),
           toolCalls: toolCallRecords,
           sessionId: session.id,
+          completionStatus: deriveCompletionStatus(recoveryHistory),
         };
         await hooks?.onRunComplete?.(result);
         return result;
@@ -1157,7 +1177,7 @@ export async function runAgent(
         toolChoice: request.toolChoice,
       });
 
-      let turnContent: string;
+      let turnContent = '';
       let turnToolCalls: LLMToolCall[];
       let turnResponseId: string;
       let turnUsage: { inputTokens: number; outputTokens: number; totalTokens: number };
@@ -1213,6 +1233,40 @@ export async function runAgent(
           turn--;
           continue;
         }
+
+        // --- Runtime Resilience tracking (Feature 76) ---
+        const partialState: PartialTurnState = {
+          ...createEmptyPartialTurnState(),
+          checkpointId: null,
+          hasFileChanges: diffTracker?.hasChanges() ?? false,
+          orphanedAssistantContent: turnContent.length > 0,
+        };
+
+        const errMsg = (turnError as Error).message?.toLowerCase() ?? '';
+        if (errMsg.includes('overloaded') || errMsg.includes('529')) {
+          consecutiveOverloadedCount++;
+        } else {
+          consecutiveOverloadedCount = 0;
+        }
+
+        const failure = buildRuntimeFailure(turnError as Error, {
+          turnIndex: turn,
+          phase: 'llm_call',
+          model: currentModel,
+          partialState,
+          retryCount: turn,
+          consecutiveOverloadedCount,
+        });
+
+        const recovery = evaluateRecovery(failure, recoveryOptions);
+        recoveryHistory.push(recovery);
+
+        // Emit recovery event for adapters
+        emitEvent({
+          type: AgentStreamEventType.runtime_recovery,
+          data: { result: recovery, turnIndex: turn },
+        });
+
         throw turnError;
       }
 
@@ -1480,6 +1534,7 @@ export async function runAgent(
           lastResponseId: turnResponseId || undefined,
           error: new Error(`Workflow violation: ${completionDecision.violation.type} -- ${completionDecision.violation.message}`),
           sessionId: session.id,
+          completionStatus: deriveCompletionStatus(recoveryHistory),
         };
         await hooks?.onRunComplete?.(result);
         return result;
@@ -1507,6 +1562,7 @@ export async function runAgent(
         toolCalls: toolCallRecords,
         lastResponseId: turnResponseId || undefined,
         sessionId: session.id,
+        completionStatus: deriveCompletionStatus(recoveryHistory),
       };
       await hooks?.onRunComplete?.(result);
       return result;
@@ -1539,6 +1595,7 @@ export async function runAgent(
       toolCalls: toolCallRecords,
       error: new MaxTurnsExceededError(maxTurns, maxTurns),
       sessionId: session.id,
+      completionStatus: deriveCompletionStatus(recoveryHistory),
     };
     await hooks?.onRunComplete?.(result);
     return result;
@@ -1622,6 +1679,7 @@ export async function runAgent(
         output: partialOutput,
         toolCalls: toolCallRecords,
         sessionId: session.id,
+        completionStatus: 'failed',
       };
       await hooks?.onRunComplete?.(result);
       return result;
@@ -1639,6 +1697,7 @@ export async function runAgent(
       error: classified,
       toolCalls: toolCallRecords,
       sessionId: session.id,
+      completionStatus: 'failed',
     };
     await hooks?.onRunComplete?.(result);
     return result;
