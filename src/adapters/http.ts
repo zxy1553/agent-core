@@ -45,15 +45,16 @@
 import { BaseAdapter, AdapterOptions } from './base';
 import {
   CoreEventEmitter,
-  createEventBridge,
 } from '../events';
 import type { CoreEventEnvelope } from '../events';
 import type { Agent } from '../agent';
-import type { RunOptions, ToolApprovalResult } from '../types';
+import type { RunOptions } from '../types';
 import { ConversationSession } from '../session';
 import { getLogger } from '../logger';
-import { TaskManager, TaskKind } from '../task';
-import type { SessionTask, TaskContext, TaskResult } from '../task';
+import { RuntimeController } from '../runtimeController';
+import { ApprovalController } from '../approvalController';
+import { ContextRuntime, DefaultCompactionPolicy } from '../contextRuntime';
+import type { ContextRuntimeConfig } from '../contextRuntime';
 import http, { IncomingMessage, ServerResponse, Server } from 'http';
 import { URL } from 'url';
 import * as os from 'os';
@@ -83,35 +84,53 @@ interface SSEClient {
  */
 class SessionState {
   readonly session: ConversationSession;
+  readonly controller: RuntimeController;
   readonly emitter: CoreEventEmitter;
-  readonly taskManager: TaskManager = new TaskManager();
 
   clients: Set<SSEClient> = new Set();
-  eventBuffer: CoreEventEnvelope[] = [];
-  pendingApprovals: Map<string, (result: ToolApprovalResult) => void> = new Map();
-  isRunning = false;
-  abortController: AbortController | null = null;
+  private _unsubscribeBroadcast: (() => void) | null = null;
 
-  private _maxBufferSize: number;
-
-  constructor(session: ConversationSession, maxBufferSize: number) {
+  constructor(
+    agent: Agent,
+    session: ConversationSession,
+    maxBufferSize: number,
+    runAgent: (
+      input: string | import('../llm').LLMContentPart[],
+      options?: Partial<RunOptions>,
+    ) => Promise<import('../types').AgentRunResult>,
+  ) {
     this.session = session;
-    this._maxBufferSize = maxBufferSize;
-    this.emitter = new CoreEventEmitter();
 
-    // Subscribe to all events for SSE broadcasting and buffering
-    this.emitter.on((envelope) => {
-      this.bufferEvent(envelope);
+    const emitter = new CoreEventEmitter();
+
+    const contextConfig: ContextRuntimeConfig = {
+      contextWindow: 128000,
+      reservedOutputTokens: 8000,
+      warningRatio: 0.7,
+      compactRatio: 0.85,
+      blockingRatio: 0.95,
+      pruneKeepTokens: 40000,
+      keepRecentCount: 4,
+      circuitBreakerThreshold: 3,
+    };
+
+    const contextRuntime = new ContextRuntime(contextConfig, new DefaultCompactionPolicy());
+
+    const approvalController = new ApprovalController({ emitter });
+
+    this.controller = new RuntimeController({
+      session,
+      emitter,
+      contextRuntime,
+      approvalController,
+      runAgent,
+      eventBufferSize: maxBufferSize,
+    });
+    this.emitter = this.controller.emitter;
+
+    this._unsubscribeBroadcast = this.controller.subscribe((envelope) => {
       this.broadcastSSE(envelope);
     });
-  }
-
-  /** Add an event to the circular replay buffer. */
-  bufferEvent(envelope: CoreEventEnvelope): void {
-    this.eventBuffer.push(envelope);
-    while (this.eventBuffer.length > this._maxBufferSize) {
-      this.eventBuffer.shift();
-    }
   }
 
   /** Broadcast an event to all connected SSE clients. */
@@ -139,21 +158,12 @@ class SessionState {
     this.clients.clear();
   }
 
-  /** Abort any running agent task. */
-  abort(): void {
-    this.taskManager.abortAll('user-interrupt').catch((err) => {
-      log().warn('Failed to abort tasks via TaskManager', { error: String(err) });
-    });
-    if (this.abortController) {
-      this.abortController.abort();
-    }
-  }
-
   /** Cleanup all resources. */
-  destroy(): void {
+  async destroy(): Promise<void> {
     this.closeAllClients();
-    this.abort();
-    this.emitter.removeAllListeners();
+    this._unsubscribeBroadcast?.();
+    this._unsubscribeBroadcast = null;
+    await this.controller.destroy();
   }
 }
 
@@ -190,8 +200,8 @@ export interface HTTPAdapterOptions extends AdapterOptions {
 /** Heartbeat interval default: 30 seconds */
 const DEFAULT_HEARTBEAT_INTERVAL = 30_000;
 
-/** Approval timeout: 60 seconds */
-const APPROVAL_TIMEOUT_MS = 60_000;
+
+
 
 /**
  * HTTP/SSE Adapter -- CoreEvent-driven HTTP server with full REST API.
@@ -229,7 +239,12 @@ export class HTTPAdapter extends BaseAdapter {
     this._defaultSessionId = defaultSession.id;
     this._sessions.set(
       defaultSession.id,
-      new SessionState(defaultSession, this._maxBufferSize),
+      new SessionState(
+        this.agent,
+        defaultSession,
+        this._maxBufferSize,
+        (input, runOptions) => this.runAgentRequest(input, runOptions),
+      ),
     );
   }
 
@@ -253,7 +268,7 @@ export class HTTPAdapter extends BaseAdapter {
 
   /** Number of events in the default session's replay buffer. */
   get eventBufferSize(): number {
-    return this._getDefaultState().eventBuffer.length;
+    return this._getDefaultState().controller.getSessionInfo().eventBufferSize;
   }
 
   /** Number of active sessions. */
@@ -494,7 +509,12 @@ export class HTTPAdapter extends BaseAdapter {
 
   private _handleCreateSession(res: ServerResponse): void {
     const session = new ConversationSession({ model: this.agent.model });
-    const state = new SessionState(session, this._maxBufferSize);
+    const state = new SessionState(
+      this.agent,
+      session,
+      this._maxBufferSize,
+      (input, runOptions) => this.runAgentRequest(input, runOptions),
+    );
     this._sessions.set(session.id, state);
 
     log().info('Session created', { sessionId: session.id });
@@ -511,12 +531,13 @@ export class HTTPAdapter extends BaseAdapter {
   private _handleListSessions(res: ServerResponse): void {
     const sessions = [];
     for (const [id, state] of this._sessions) {
+      const info = state.controller.getSessionInfo();
       sessions.push({
         sessionId: id,
-        model: state.session.config.model,
-        messageCount: state.session.messageCount,
-        turnCount: state.session.turnCount,
-        isRunning: state.isRunning,
+        model: info.model,
+        messageCount: info.messageCount,
+        turnCount: info.turnCount,
+        isRunning: info.isRunning,
         clientCount: state.clients.size,
         isDefault: id === this._defaultSessionId,
       });
@@ -529,14 +550,15 @@ export class HTTPAdapter extends BaseAdapter {
   // -----------------------------------------------------------------------
 
   private _handleGetSessionInfo(state: SessionState, res: ServerResponse): void {
+    const info = state.controller.getSessionInfo();
     sendJSON(res, 200, {
       sessionId: state.session.id,
-      model: state.session.config.model,
-      messageCount: state.session.messageCount,
-      turnCount: state.session.turnCount,
-      isRunning: state.isRunning,
+      model: info.model,
+      messageCount: info.messageCount,
+      turnCount: info.turnCount,
+      isRunning: info.isRunning,
       clientCount: state.clients.size,
-      eventBufferSize: state.eventBuffer.length,
+      eventBufferSize: info.eventBufferSize,
       createdAt: state.session.createdAt,
     });
   }
@@ -545,7 +567,7 @@ export class HTTPAdapter extends BaseAdapter {
   // DELETE /sessions/:id -- delete session
   // -----------------------------------------------------------------------
 
-  private _handleDeleteSession(sessionId: string, res: ServerResponse): void {
+  private async _handleDeleteSession(sessionId: string, res: ServerResponse): Promise<void> {
     const state = this._sessions.get(sessionId);
     if (!state) {
       sendJSON(res, 404, { error: `Session not found: ${sessionId}` });
@@ -558,7 +580,7 @@ export class HTTPAdapter extends BaseAdapter {
       return;
     }
 
-    state.destroy();
+    await state.destroy();
     this._sessions.delete(sessionId);
 
     log().info('Session deleted', { sessionId });
@@ -619,10 +641,8 @@ export class HTTPAdapter extends BaseAdapter {
     if (lastEventId !== undefined) {
       const lastSeq = parseInt(lastEventId, 10);
       if (!isNaN(lastSeq)) {
-        for (const envelope of state.eventBuffer) {
-          if (envelope.seq > lastSeq) {
-            writeSSEEvent(res, envelope);
-          }
+        for (const envelope of state.controller.getEventsSince(lastSeq)) {
+          writeSSEEvent(res, envelope);
         }
       }
     }
@@ -662,100 +682,21 @@ export class HTTPAdapter extends BaseAdapter {
       return;
     }
 
-    const requestId = `req_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    state.emitter.setCorrelationId(requestId);
-
-    // Return the request ID immediately
-    sendJSON(res, 200, { requestId, sessionId: state.session.id });
-
-    // Run agent in background
-    this._runAgentAsync(state, parsed.content, requestId, parsed.options);
-  }
-
-  private _runAgentAsync(
-    state: SessionState,
-    content: string,
-    requestId: string,
-    extraOptions?: Partial<RunOptions>,
-  ): void {
-    state.isRunning = true;
-    state.abortController = new AbortController();
-
-    state.emitter.emit({ type: 'run_start' });
-
-    const bridge = createEventBridge(state.emitter, {
-      existingHooks: {
-        onToolApproval: async (request) => {
-          const approvalRequestId = `approval_${Date.now()}_${request.toolName}`;
-          state.emitter.emit({
-            type: 'tool_approval_request',
-            toolName: request.toolName,
-            args: request.args,
-            requestId: approvalRequestId,
-          });
-
-          // Wait for approval response from POST /approve
-          return new Promise<ToolApprovalResult>((resolve) => {
-            state.pendingApprovals.set(approvalRequestId, resolve);
-
-            // Auto-deny after timeout
-            setTimeout(() => {
-              if (state.pendingApprovals.has(approvalRequestId)) {
-                state.pendingApprovals.delete(approvalRequestId);
-                resolve({ approved: false, reason: 'Approval timed out' });
-              }
-            }, APPROVAL_TIMEOUT_MS);
-          });
-        },
-      },
+    const result = await state.controller.submit({
+      type: 'user_message',
+      content: parsed.content,
+      options: parsed.options,
     });
 
-    const options: RunOptions = {
-      maxTurns: 15,
-      stream: true,
-      session: state.session,
-      hooks: bridge.hooks,
-      onEvent: bridge.onEvent,
-      signal: state.abortController.signal,
-      ...extraOptions,
-    };
-
-    // Wrap the agent call as a SessionTask via TaskManager
-    const regularTask: SessionTask = {
-      kind: TaskKind.Regular,
-      run: async (_ctx: TaskContext, signal: AbortSignal): Promise<TaskResult> => {
-        const taskOptions: RunOptions = {
-          ...options,
-          signal,
-        };
-        const result = await this.runAgentRequest(content, taskOptions);
-        if (result.error) {
-          state.emitter.emit({
-            type: 'run_error',
-            error: result.error,
-            partial: result.success,
-          });
-        } else {
-          state.emitter.emit({ type: 'run_complete', result });
-        }
-        return { success: result.success, output: result.output };
-      },
-    };
-
-    state.taskManager.spawn(
-      regularTask,
-      state.session,
-      { emitEvent: bridge.onEvent },
-    )
-      .then((running) => running.done)
-      .catch((err) => {
-        const error = err instanceof Error ? err : new Error(String(err));
-        state.emitter.emit({ type: 'run_error', error, partial: false });
-      })
-      .finally(() => {
-        state.isRunning = false;
-        state.abortController = null;
+    if (!result.accepted || !result.requestId) {
+      sendJSON(res, 409, {
+        error: result.note ?? 'Message submission was rejected',
+        sessionId: state.session.id,
       });
+      return;
+    }
+
+    sendJSON(res, 200, { requestId: result.requestId, sessionId: state.session.id });
   }
 
   // -----------------------------------------------------------------------
@@ -785,34 +726,31 @@ export class HTTPAdapter extends BaseAdapter {
       return;
     }
 
-    const resolver = state.pendingApprovals.get(parsed.requestId);
-    if (resolver) {
-      state.pendingApprovals.delete(parsed.requestId);
-      resolver({
-        approved: parsed.approved !== false,
-        reason: parsed.reason,
-      });
-      sendJSON(res, 200, { ok: true, requestId: parsed.requestId });
-    } else {
-      // No pending approval -- still return 200 (idempotent)
-      sendJSON(res, 200, {
-        ok: true,
-        requestId: parsed.requestId,
-        note: 'No pending approval found',
-      });
-    }
+    const result = await state.controller.submit({
+      type: 'approval_response',
+      requestId: parsed.requestId,
+      approved: parsed.approved !== false,
+      reason: parsed.reason,
+    });
+
+    sendJSON(res, 200, {
+      ok: true,
+      requestId: parsed.requestId,
+      ...(result.note ? { note: result.note } : {}),
+    });
   }
 
   // -----------------------------------------------------------------------
   // POST /interrupt or POST /sessions/:id/interrupt
   // -----------------------------------------------------------------------
 
-  private _handleInterrupt(state: SessionState, res: ServerResponse): void {
-    state.abort();
-    if (state.isRunning) {
-      state.emitter.emit({ type: 'status', message: 'Run interrupted by user' });
-    }
-    sendJSON(res, 200, { ok: true, sessionId: state.session.id });
+  private async _handleInterrupt(state: SessionState, res: ServerResponse): Promise<void> {
+    const result = await state.controller.submit({ type: 'interrupt' });
+    sendJSON(res, 200, {
+      ok: true,
+      sessionId: state.session.id,
+      ...(result.note ? { note: result.note } : {}),
+    });
   }
 
   // -----------------------------------------------------------------------
@@ -820,7 +758,7 @@ export class HTTPAdapter extends BaseAdapter {
   // -----------------------------------------------------------------------
 
   private _handleNewDefaultSession(res: ServerResponse): void {
-    // Destroy old default session state (but keep it in the map for history)
+    // Close old default session clients but keep the session state for history.
     const oldState = this._sessions.get(this._defaultSessionId);
     if (oldState) {
       oldState.closeAllClients();
@@ -828,7 +766,12 @@ export class HTTPAdapter extends BaseAdapter {
 
     // Create new default session
     const newSession = new ConversationSession({ model: this.agent.model });
-    const newState = new SessionState(newSession, this._maxBufferSize);
+    const newState = new SessionState(
+      this.agent,
+      newSession,
+      this._maxBufferSize,
+      (input, runOptions) => this.runAgentRequest(input, runOptions),
+    );
     this._defaultSessionId = newSession.id;
     this._sessions.set(newSession.id, newState);
 
@@ -939,20 +882,22 @@ export class HTTPAdapter extends BaseAdapter {
       // Clear all existing sessions (like opening a new folder in VSCode)
       const sessionCount = this._sessions.size;
       for (const [, state] of this._sessions.entries()) {
-        // Close all SSE connections for this session
-        for (const client of state.clients.values()) {
-          try {
-            client.res.end();
-          } catch { /* ignore */ }
-        }
-        state.clients.clear();
+        await state.destroy();
       }
       this._sessions.clear();
 
       // Create a fresh default session for the new workspace
       const newSession = new ConversationSession({ model: this.agent.model });
       this._defaultSessionId = newSession.id;
-      this._sessions.set(newSession.id, new SessionState(newSession, this._maxBufferSize));
+      this._sessions.set(
+        newSession.id,
+        new SessionState(
+          this.agent,
+          newSession,
+          this._maxBufferSize,
+          (input, runOptions) => this.runAgentRequest(input, runOptions),
+        ),
+      );
 
       log().info(`Cleared ${sessionCount} session(s), created new default session: ${newSession.id}`);
 
