@@ -159,6 +159,9 @@ export interface ToolApprovalResult {
 
 /**
  * Agent stream event types
+ *
+ * @deprecated Use CoreEvent from events.ts instead.
+ * Retained for backward compatibility with the event bridge.
  */
 export enum AgentStreamEventType {
   thinking = 'thinking',
@@ -193,6 +196,9 @@ export enum AgentStreamEventType {
 
 /**
  * Agent stream event
+ *
+ * @deprecated Use CoreEvent from events.ts instead.
+ * The event bridge in events.ts translates these to typed CoreEvent.
  */
 export interface AgentStreamEvent {
   type: AgentStreamEventType;

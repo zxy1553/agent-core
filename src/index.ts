@@ -363,7 +363,42 @@ export type {
   ApprovalResponseSubmission,
   InterruptSubmission,
   SessionConfigureSubmission,
+  // Feature 81: new event interfaces
+  RunInterruptedEvent,
+  ToolApprovalResolvedEvent,
+  SubagentSpawnedEvent,
+  SubagentCompletedEvent,
+  EventScope,
 } from './events';
+
+// Runtime Protocol (Feature #81)
+export {
+  getEventFamily,
+  getEventOutcome,
+  isRunEvent,
+  isTurnEvent,
+  isContentEvent,
+  isToolEvent,
+  isTaskEvent,
+  isAgentEvent,
+  isDiagnosticEvent,
+  isTerminalEvent,
+  ALL_EVENT_TYPES,
+} from './runtimeProtocol';
+export type {
+  EventFamily,
+  RunOutcome,
+  TurnOutcome,
+  TaskOutcome,
+  ApprovalOutcome,
+  RunLifecycleEvent,
+  TurnLifecycleEvent,
+  ContentStreamEvent,
+  ToolLifecycleEvent,
+  TaskLifecycleEvent as ProtocolTaskLifecycleEvent,
+  AgentLifecycleEvent,
+  DiagnosticEvent,
+} from './runtimeProtocol';
 
 // Task System (Feature #21)
 export {
