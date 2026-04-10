@@ -17,6 +17,7 @@ import {
   setCurrentWorktreeSession,
   isInWorktree,
 } from '../worktree/session';
+import { createWorktreeTools } from '../tools/worktreeTools';
 
 const execFile = promisify(execFileCb);
 
@@ -315,6 +316,157 @@ describeIfGit('WorktreeService integration', () => {
       await service.create('agent-fresh');
       const removed = await service.cleanupStale(30);
       expect(removed).not.toContain('agent-fresh');
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Worktree Tools Tests (require git)
+// ---------------------------------------------------------------------------
+
+describeIfGit('Worktree Tools', () => {
+  let tmpDir: string;
+  let service: WorktreeService;
+  let tools: ReturnType<typeof createWorktreeTools>;
+  let savedCwd: string;
+
+  beforeEach(async () => {
+    savedCwd = process.cwd();
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wt-tools-'));
+    await execFile('git', ['init', '--initial-branch=main'], { cwd: tmpDir });
+    await execFile('git', ['config', 'user.email', 'test@test.com'], { cwd: tmpDir });
+    await execFile('git', ['config', 'user.name', 'Test'], { cwd: tmpDir });
+    fs.writeFileSync(path.join(tmpDir, 'file.txt'), 'hello');
+    await execFile('git', ['add', '.'], { cwd: tmpDir });
+    await execFile('git', ['commit', '-m', 'init'], { cwd: tmpDir });
+
+    service = new WorktreeService(tmpDir);
+    tools = createWorktreeTools(service);
+
+    // Start from the tmpDir so enter_worktree works in a git repo
+    process.chdir(tmpDir);
+  });
+
+  afterEach(() => {
+    setCurrentWorktreeSession(null);
+    process.chdir(savedCwd);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  const findTool = (name: string) => tools.find(t => t.name === name)!;
+
+  it('exports two tools', () => {
+    expect(tools).toHaveLength(2);
+    expect(tools.map(t => t.name).sort()).toEqual(['enter_worktree', 'exit_worktree']);
+  });
+
+  // --- enter_worktree ---
+
+  describe('enter_worktree', () => {
+    it('creates worktree and switches cwd', async () => {
+      const enter = findTool('enter_worktree');
+      const result = await enter.execute({ name: 'test-wt' });
+      expect(typeof result).toBe('string');
+      expect(result as string).toContain('Entered worktree');
+      expect(result as string).toContain('test-wt');
+      // CWD should have changed
+      expect(process.cwd()).not.toBe(tmpDir);
+      // Session should be active
+      expect(isInWorktree()).toBe(true);
+      const session = getCurrentWorktreeSession();
+      expect(session).not.toBeNull();
+      expect(session!.info.name).toBe('test-wt');
+      expect(session!.originalCwd).toBe(tmpDir);
+    });
+
+    it('rejects if already in a worktree', async () => {
+      const enter = findTool('enter_worktree');
+      await enter.execute({ name: 'first' });
+      const result = await enter.execute({ name: 'second' });
+      expect(result as string).toContain('Error');
+      expect(result as string).toContain('Already in a worktree');
+    });
+
+    it('auto-generates name when not provided', async () => {
+      const enter = findTool('enter_worktree');
+      const result = await enter.execute({});
+      expect(result as string).toContain('Entered worktree');
+      expect(isInWorktree()).toBe(true);
+      const session = getCurrentWorktreeSession();
+      // Auto-generated name should be a hex string (8 chars from 4 random bytes)
+      expect(session!.info.name).toMatch(/^[0-9a-f]{8}$/);
+    });
+  });
+
+  // --- exit_worktree ---
+
+  describe('exit_worktree', () => {
+    it('exits with keep and restores cwd', async () => {
+      const enter = findTool('enter_worktree');
+      const exit = findTool('exit_worktree');
+
+      await enter.execute({ name: 'keep-me' });
+      const wtPath = process.cwd();
+      const result = await exit.execute({ action: 'keep' });
+
+      expect(result as string).toContain('Exited worktree');
+      expect(result as string).toContain('kept on disk');
+      expect(process.cwd()).toBe(tmpDir);
+      expect(isInWorktree()).toBe(false);
+      // Worktree directory should still exist
+      expect(fs.existsSync(wtPath)).toBe(true);
+    });
+
+    it('exits with remove and deletes worktree', async () => {
+      const enter = findTool('enter_worktree');
+      const exit = findTool('exit_worktree');
+
+      await enter.execute({ name: 'rm-me' });
+      const wtPath = process.cwd();
+      // Clean worktree -- no extra changes, so remove should work
+      const result = await exit.execute({ action: 'remove' });
+
+      expect(result as string).toContain('removed');
+      expect(process.cwd()).toBe(tmpDir);
+      expect(isInWorktree()).toBe(false);
+      expect(fs.existsSync(wtPath)).toBe(false);
+    });
+
+    it('refuses remove when changes exist without discard_changes', async () => {
+      const enter = findTool('enter_worktree');
+      const exit = findTool('exit_worktree');
+
+      await enter.execute({ name: 'dirty-wt' });
+      // Create uncommitted file
+      fs.writeFileSync(path.join(process.cwd(), 'dirty.txt'), 'uncommitted');
+
+      const result = await exit.execute({ action: 'remove' });
+      expect(result as string).toContain('Error');
+      expect(result as string).toContain('uncommitted changes');
+      // Should still be in worktree
+      expect(isInWorktree()).toBe(true);
+    });
+
+    it('allows remove with discard_changes=true', async () => {
+      const enter = findTool('enter_worktree');
+      const exit = findTool('exit_worktree');
+
+      await enter.execute({ name: 'force-rm' });
+      fs.writeFileSync(path.join(process.cwd(), 'dirty.txt'), 'uncommitted');
+      const wtPath = process.cwd();
+
+      const result = await exit.execute({ action: 'remove', discard_changes: true });
+      expect(result as string).toContain('removed');
+      expect(process.cwd()).toBe(tmpDir);
+      expect(isInWorktree()).toBe(false);
+      expect(fs.existsSync(wtPath)).toBe(false);
+    });
+
+    it('rejects when not in a worktree', async () => {
+      const exit = findTool('exit_worktree');
+      const result = await exit.execute({ action: 'keep' });
+      expect(result as string).toContain('Error');
+      expect(result as string).toContain('No active worktree session');
     });
   });
 });
