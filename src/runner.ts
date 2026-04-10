@@ -743,6 +743,14 @@ export async function runAgent(
     }
   };
 
+  // --- Feature 81: Scope correlation ---
+  // Generate a unique runId and set it on the emitter so all events
+  // within this run carry the same runId in their envelope.
+  const runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  if (options?.emitter) {
+    options.emitter.setScope({ runId });
+  }
+
   // --- Dynamic Tool Selection (Feature 64) ---
   // Instead of simple truncation, use intent-based tool selection to stay under the
   // API limit while keeping relevant tools. The meta-tool allows LLM to request more.
@@ -1212,6 +1220,11 @@ export async function runAgent(
       diffTracker.reset();
       fallbackHandler.resetTurn();
       loopState = { ...loopState, turnIndex: turn, status: 'running' };
+
+      // Feature 81: update turnIndex on emitter scope
+      if (options?.emitter) {
+        options.emitter.setScope({ turnIndex: turn });
+      }
 
       const prepared = await prepareTurnRequest({
         session,
@@ -1766,6 +1779,10 @@ export async function runAgent(
   }
 
   } finally {
+    // Feature 81: clear scope so emitter is clean after run
+    if (options?.emitter) {
+      options.emitter.clearScope();
+    }
     // Fire-and-forget cleanup: sub-agents, teams, and telemetry.
     // Note: MCP connections are NOT shut down here -- they persist at project level
     // and are cleaned up by process exit handlers (Feature 63: Per-Project mode).

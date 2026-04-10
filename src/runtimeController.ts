@@ -315,6 +315,7 @@ export class RuntimeController {
       hooks: bridge.hooks,
       onEvent: bridge.onEvent,
       signal: abortController.signal,
+      emitter: this._emitter,
       ...options,
     };
 
@@ -325,16 +326,21 @@ export class RuntimeController {
             type: 'run_error',
             error: result.error,
             partial: result.success,
+            outcome: result.success ? 'partial' : 'failed',
           });
         } else {
-          this._emitter.emit({ type: 'run_complete', result });
+          this._emitter.emit({
+            type: 'run_complete',
+            result,
+            outcome: 'completed',
+          });
         }
         return result;
       })
       .catch((err: unknown) => {
         const error = err instanceof Error ? err : new Error(String(err));
         log().error('Run failed', { requestId, error: error.message });
-        this._emitter.emit({ type: 'run_error', error, partial: false });
+        this._emitter.emit({ type: 'run_error', error, partial: false, outcome: 'failed' });
         return {
           success: false,
           output: '',
@@ -379,6 +385,12 @@ export class RuntimeController {
       },
       turnIndex: -1,
     } as import('./events').RuntimeRecoveryEvent);
+    this._emitter.emit({
+      type: 'run_interrupted',
+      outcome: 'interrupted',
+      reason: 'user_abort',
+      turnIndex: -1,
+    });
     this._emitter.emit({ type: 'status', message: 'Run interrupted by user' });
 
     try {

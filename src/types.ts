@@ -455,6 +455,12 @@ export interface RunOptions<TContext = unknown> {
    * Context runtime for compaction management. If provided, runner delegates compaction to it.
    */
   contextRuntime?: ContextRuntime;
+
+  /**
+   * Optional CoreEventEmitter for enriched event correlation (Feature 81).
+   * When provided, the runner sets scope (runId, turnIndex) on the emitter.
+   */
+  emitter?: import('./events').CoreEventEmitter;
 }
 
 /**

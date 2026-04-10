@@ -1149,4 +1149,33 @@ model: 'gpt-5.4-pro',
       expect(observedParallel).toBe(true);
     });
   });
+
+  // =========================================================================
+  // Feature 81: runId / turnIndex scope correlation
+  // =========================================================================
+
+  describe('Feature 81 scope correlation', () => {
+    it('should set runId on emitter scope and clear it after run completes', async () => {
+      const { CoreEventEmitter } = await import('../events');
+      const emitter = new CoreEventEmitter();
+      const envelopes: import('../events').CoreEventEnvelope[] = [];
+
+      emitter.on((envelope) => {
+        envelopes.push(envelope);
+      });
+
+      const result = await runAgent(mockAgent, 'Hello', {
+        stream: true,
+        onEvent: () => {},
+        emitter,
+      });
+
+      expect(result.success).toBe(true);
+
+      // Scope should be cleared after run
+      const scopeAfter = emitter.getScope();
+      expect(scopeAfter.runId).toBeUndefined();
+      expect(scopeAfter.turnIndex).toBeUndefined();
+    });
+  });
 });
