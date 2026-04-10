@@ -275,6 +275,27 @@ export const ConfigSchema = z.object({
 
   // Default agent name (Feature 69)
   defaultAgent: z.string().optional(),
+
+  // Daemon / Scheduled Tasks (Feature 70)
+  daemon: z.object({
+    enabled: z.boolean().default(false),
+    tasks: z.array(z.object({
+      name: z.string(),
+      description: z.string().optional(),
+      agent: z.string().optional(),
+      prompt: z.string(),
+      trigger: z.discriminatedUnion('type', [
+        z.object({ type: z.literal('cron'), expression: z.string(), timezone: z.string().optional() }),
+        z.object({ type: z.literal('interval'), intervalMs: z.number().int().min(10000) }),
+      ]),
+      cwd: z.string().optional(),
+      enabled: z.boolean().optional(),
+      timeoutMinutes: z.number().positive().optional(),
+      maxConcurrent: z.number().int().min(1).optional(),
+      onFailure: z.enum(['log', 'retry']).optional(),
+      maxRetries: z.number().int().min(0).optional(),
+    })).default([]),
+  }).optional(),
 }).strict();
 
 export type AgentCoreConfig = z.infer<typeof ConfigSchema>;
