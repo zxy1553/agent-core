@@ -746,7 +746,6 @@
     "phase": "Phase 12: Architecture",
     "requirements_doc": "docs/specs/77.md",
     "test_files": ["src/__tests__/toolSurface.test.ts"]
-    "test_files": []
   },
   {
     "id": 78,
@@ -758,18 +757,17 @@
     "phase": "Phase 12: Architecture",
     "requirements_doc": "docs/specs/78.md",
     "test_files": ["src/__tests__/sessionRuntime.test.ts", "src/__tests__/sessionViews.test.ts"]
-    "test_files": []
   },
   {
     "id": 79,
     "title": "Request Preparation Pipeline Extraction",
     "description": "Extract request construction into an explicit pipeline for instruction layering, context-source collection, tool payload shaping, modality normalization, and provider-facing request diagnostics. Ref: Claude Code request layering, Codex runtime-to-request boundary, Gemini CLI executor/core split, OpenCode preparation layering, Aider prompt-loop lessons.",
     "dependencies": [5, 14, 16, 17, 33, 56, 57, 64, 67, 69, 73, 75, 77],
-    "passes": false,
+    "passes": true,
     "priority": 2,
     "phase": "Phase 12: Architecture",
     "requirements_doc": "docs/specs/79.md",
-    "test_files": []
+    "test_files": ["src/__tests__/requestPipeline.test.ts"]
   },
   {
     "id": 80,

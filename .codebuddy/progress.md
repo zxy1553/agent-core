@@ -1007,3 +1007,15 @@
   - Backward compatible: all deprecated methods still functional (AC-78.5)
   - 42 tests across sessionRuntime.test.ts, sessionViews.test.ts, session-persistence.test.ts
   - References: Codex session/task ownership, Gemini CLI conversation layering, OpenCode session/runtime separation
+
+[2026-04-09 18:30] Task ID: 79 - Request Preparation Pipeline Extraction - Status: DONE
+  - Created src/requestPipeline.ts: explicit pipeline boundary for request preparation
+  - collectContextSources(): deterministic context source collection with diagnostics
+  - buildInstructionLayers(): explicit instruction layering model with layer tracking
+  - shapeToolPayload(): tool payload construction from ToolSurface (Feature 77)
+  - buildPipelineDiagnostics(): structured diagnostics for observability
+  - prepareFirstTurnContext(): full pipeline orchestrator replacing scattered runner.ts assembly
+  - Wired pipeline into runner.ts, removed direct prompt.ts calls from runner
+  - Backward compatible: prompt.ts and requestPreparation.ts retained as building blocks (AC-79.9)
+  - Unit-testable independently from turn loop (AC-79.10)
+  - 23 tests in requestPipeline.test.ts
