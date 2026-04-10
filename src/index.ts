@@ -72,6 +72,16 @@ export {
 } from './client';
 export type { ProviderEnvMapping, ModelDisplayEntry, ModelEntry } from './client';
 
+// Model Registry (Feature #80) -- direct access without provider initialization
+export {
+  getResolvedModels,
+  findBestMatch,
+  updateModelRegistryConfig,
+  resetModelRegistryConfig,
+  BUILTIN_MODEL_REGISTRY,
+  BUILTIN_MODEL_CAPABILITIES,
+} from './modelRegistry';
+
 // Agent creation
 export type { Agent } from './agent';
 export {
