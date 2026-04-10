@@ -27,6 +27,8 @@ export interface SpawnSubAgentOptions {
   teamName?: string;
   name?: string;
   model?: string;
+  /** When true, the sub-agent runs in an isolated git worktree (Feature #26). */
+  worktree?: boolean;
 }
 
 /** @deprecated Team manager integration removed in Feature 82. */

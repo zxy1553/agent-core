@@ -270,6 +270,20 @@ export type {
   CheckpointManagerOptions,
 } from './checkpoint';
 
+// Worktree Isolation (Feature 26)
+export {
+  WorktreeService,
+  getCurrentWorktreeSession,
+  setCurrentWorktreeSession,
+  isInWorktree,
+} from './worktree';
+export type {
+  WorktreeInfo,
+  WorktreeChanges,
+  WorktreeSessionState,
+} from './worktree';
+export { createWorktreeTools } from './tools/worktreeTools';
+
 // File Ignore System (Feature 51)
 export {
   IgnoreManager,

@@ -129,6 +129,11 @@ export {
 } from './teamTools';
 export type { CreateTeamToolsOptions } from './teamTools';
 
+// Worktree tools (Feature 26)
+export {
+  createWorktreeTools,
+} from './worktreeTools';
+
 // Truncation utilities
 export {
   truncateOutput,
