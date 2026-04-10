@@ -25,6 +25,7 @@ import {
   TaskScheduler,
   TaskExecutor,
   DaemonHistory,
+  AgentDaemon,
 } from '../daemon';
 import type { TaskExecutorDeps } from '../daemon';
 import type { AgentCoreConfig } from '../config';
@@ -890,5 +891,178 @@ describe('DaemonHistory', () => {
 
     const records = await history.readRecent('my-task/v2', 10);
     expect(records).toHaveLength(1);
+  });
+});
+
+// ============================================================================
+// AgentDaemon
+// ============================================================================
+
+describe('AgentDaemon', () => {
+  let tmpDir: string;
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'daemon-orchestrator-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  function makeDaemon(
+    tasks: ScheduledTask[],
+    runHeadlessFn: TaskExecutorDeps['runHeadless'] = async () => 'mock output',
+  ) {
+    const config = {
+      daemon: {
+        enabled: true,
+        tasks,
+      },
+    } as AgentCoreConfig;
+
+    const agent = Object.freeze({
+      name: 'TestAgent',
+      instructions: 'test',
+      model: 'test-model',
+      tools: [],
+    });
+
+    return new AgentDaemon({
+      agent,
+      config,
+      runHeadless: runHeadlessFn,
+      historyDir: path.join(tmpDir, 'history'),
+      tasksDir: path.join(tmpDir, 'tasks-dir-nonexistent'), // no file tasks
+    });
+  }
+
+  it('starts and stops gracefully', async () => {
+    const daemon = makeDaemon([
+      {
+        name: 'long-interval',
+        prompt: 'Do something',
+        trigger: { type: 'interval', intervalMs: 100000 },
+        enabled: true,
+        timeoutMinutes: 30,
+        maxConcurrent: 1,
+        onFailure: 'log',
+        maxRetries: 0,
+      },
+    ]);
+
+    await daemon.start();
+    const status = daemon.getStatus();
+    expect(status.running).toBe(true);
+    expect(status.tasks).toHaveLength(1);
+    expect(status.tasks[0].name).toBe('long-interval');
+    expect(status.startedAt).toBeTruthy();
+
+    await daemon.stop();
+    const stoppedStatus = daemon.getStatus();
+    expect(stoppedStatus.running).toBe(false);
+  });
+
+  it('manually triggers a task', async () => {
+    const daemon = makeDaemon(
+      [
+        {
+          name: 'manual-task',
+          prompt: 'Run this',
+          trigger: { type: 'interval', intervalMs: 100000 },
+          enabled: true,
+          timeoutMinutes: 30,
+          maxConcurrent: 1,
+          onFailure: 'log',
+          maxRetries: 0,
+        },
+      ],
+      async () => 'manual result',
+    );
+
+    await daemon.start();
+
+    const record = await daemon.triggerManually('manual-task');
+    expect(record).not.toBeNull();
+    expect(record!.success).toBe(true);
+    expect(record!.taskName).toBe('manual-task');
+    expect(record!.output).toBe('manual result');
+
+    const status = daemon.getStatus();
+    expect(status.totalExecutions).toBe(1);
+    expect(status.tasks[0].totalRuns).toBe(1);
+    expect(status.tasks[0].lastRun).toBeDefined();
+    expect(status.tasks[0].lastRun!.success).toBe(true);
+
+    await daemon.stop();
+  });
+
+  it('returns null when triggering unknown task', async () => {
+    const daemon = makeDaemon([
+      {
+        name: 'known',
+        prompt: 'test',
+        trigger: { type: 'interval', intervalMs: 100000 },
+        enabled: true,
+        timeoutMinutes: 30,
+        maxConcurrent: 1,
+        onFailure: 'log',
+        maxRetries: 0,
+      },
+    ]);
+
+    await daemon.start();
+    const record = await daemon.triggerManually('unknown-task');
+    expect(record).toBeNull();
+    await daemon.stop();
+  });
+
+  it('skips disabled tasks', async () => {
+    const daemon = makeDaemon([
+      {
+        name: 'disabled-task',
+        prompt: 'Should not appear',
+        trigger: { type: 'interval', intervalMs: 100000 },
+        enabled: false,
+        timeoutMinutes: 30,
+        maxConcurrent: 1,
+        onFailure: 'log',
+        maxRetries: 0,
+      },
+    ]);
+
+    await daemon.start();
+    const status = daemon.getStatus();
+    expect(status.tasks).toHaveLength(0);
+    await daemon.stop();
+  });
+
+  it('records failure in status when task execution fails', async () => {
+    const daemon = makeDaemon(
+      [
+        {
+          name: 'failing-task',
+          prompt: 'Fail please',
+          trigger: { type: 'interval', intervalMs: 100000 },
+          enabled: true,
+          timeoutMinutes: 30,
+          maxConcurrent: 1,
+          onFailure: 'log',
+          maxRetries: 0,
+        },
+      ],
+      async () => { throw new Error('task failed'); },
+    );
+
+    await daemon.start();
+    const record = await daemon.triggerManually('failing-task');
+
+    expect(record).not.toBeNull();
+    expect(record!.success).toBe(false);
+    expect(record!.error).toBe('task failed');
+
+    const status = daemon.getStatus();
+    expect(status.tasks[0].lastRun!.success).toBe(false);
+
+    await daemon.stop();
   });
 });

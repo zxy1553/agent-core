@@ -20,7 +20,8 @@
     "serve": "npx ts-node scripts/serve.ts",
     "serve:standalone": "npx ts-node scripts/serve.ts",
     "server": "npx ts-node scripts/start-server.ts",
-    "server:start": "npx ts-node scripts/start-server.ts"
+    "server:start": "npx ts-node scripts/start-server.ts",
+    "daemon": "npx ts-node scripts/daemon.ts"
   },
   "keywords": [
     "ai",
