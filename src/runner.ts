@@ -52,7 +52,7 @@ import {
   MaxTurnsExceededError,
 } from './errors';
 import { getLogger } from './logger';
-import { buildSystemPromptBundle, createPromptContext, discoverProjectInstructions } from './prompt';
+import { discoverProjectInstructions } from './prompt';
 import {
   classifyWorkflow,
   updateWorkflowStateFromTool,
@@ -130,6 +130,7 @@ import {
   DEFAULT_EXPOSURE_POLICY,
 } from './toolSurface';
 import { prepareTurnRequest } from './requestPreparation';
+import { prepareFirstTurnContext } from './requestPipeline';
 import {
   createInitialTurnRuntimeState,
   advanceTurnRuntimeState,
@@ -1119,37 +1120,39 @@ export async function runAgent(
       assembled.agentInstructions,
     ].filter(Boolean).join('\n\n') || undefined;
 
-    const promptCtx = createPromptContext(effectiveTools, {
-      projectInstructions: projectInstructions ?? undefined,
-      customInstructions: mergedCustomInstructions,
-      skills: skills.length > 0 ? skills : undefined,
-      modeInstructions: activeMode.instructions || undefined,
-      agentName: agent.name,
-      model: effectiveModel,
-      mode: activeMode.id,
-      // Plugin context files (Feature 48)
-      pluginContext: pluginResults?.contextContents.length
-        ? pluginResults.contextContents.join('\n\n')
-        : undefined,
-      // Repository map (Feature 17)
-      repoMap: repoMapText,
+    // --- Request Pipeline (Feature 79) ---
+    // Replace scattered prompt/context assembly with explicit pipeline.
+    const pipelineResult = prepareFirstTurnContext({
+      agent,
+      effectiveTools,
+      toolSurface: toolSurfaceSnapshot,
+      contextSources: {
+        cwd: process.cwd(),
+        projectInstructions: projectInstructions ?? null,
+        skills,
+        userMemory: null,
+        repoMap: repoMapText ?? null,
+        pluginContext: pluginResults?.contextContents.length
+          ? pluginResults.contextContents.join('\n\n')
+          : null,
+        modeInstructions: activeMode.instructions || null,
+      },
+      customInstructions: mergedCustomInstructions ?? null,
+      agentInstructions: assembled.agentInstructions ?? null,
+      effectiveModel,
+      modeId: activeMode.id,
     });
-    const promptBundle = buildSystemPromptBundle(agent.instructions, promptCtx);
 
-    // Add context injection messages (skip the system message -- it is
-    // handled via LLMRequest.instructions). Only inject the user-role
-    // context messages (environment, tools, project, custom instructions).
-    for (const msg of promptBundle.contextMessages) {
+    // Inject context messages into session
+    for (const msg of pipelineResult.contextMessages) {
       session.addMessage(msg);
     }
 
-    configInstructions = promptBundle.instructions;
+    configInstructions = pipelineResult.instructions;
 
-    log().debug('Prompt context injected', {
-      sectionCount: promptBundle.contextMessages.length,
-      hasProjectInstructions: !!projectInstructions,
-      hasCustomInstructions: !!options?.customInstructions,
-      skillCount: skills.length,
+    log().debug('Request pipeline complete (Feature 79)', {
+      sectionCount: pipelineResult.contextMessages.length,
+      diagnostics: pipelineResult.diagnostics,
     });
   }
 
