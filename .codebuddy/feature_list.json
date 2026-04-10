@@ -199,11 +199,11 @@
   },
   {
     "id": 19,
-    "title": "Sandbox Execution",
-    "description": "Sandboxed shell command execution via Docker/container or OS-level policies (macOS seatbelt, Linux seccomp). Configurable sandbox modes: disabled, read-only, network-disabled, full-auto.",
+    "title": "Sandbox Execution [CANCELLED]",
+    "description": "CANCELLED: Sandbox should be handled by external infrastructure (Docker, CI). agent-core does not need to implement its own sandboxing.",
     "dependencies": [7],
     "passes": false,
-    "priority": 9,
+    "priority": null,
     "phase": "Phase 8: Advanced Features",
     "requirements_doc": null,
     "test_files": []
@@ -254,22 +254,22 @@
   },
   {
     "id": 24,
-    "title": "Team Protocol",
-    "description": "Agent-to-agent communication protocol. Typed message passing between parent and child agents, event forwarding, op submission channels. Thread-based isolation with shared filesystem. Ref: codex codex_delegate.rs forward_ops, AgentControl send_prompt/interrupt/shutdown.",
+    "title": "Team Protocol [CANCELLED]",
+    "description": "CANCELLED: Team system deprecated in Feature 82. External multi-agent frameworks handle inter-agent communication. Sub-agents (Feature 18) cover agent-core's needs.",
     "dependencies": [23],
     "passes": false,
-    "priority": 9,
+    "priority": null,
     "phase": "Phase 9: Multi-Agent",
     "requirements_doc": null,
     "test_files": []
   },
   {
     "id": 25,
-    "title": "Autonomous Agent",
-    "description": "Goal-driven autonomous agent loop. Instead of reactive request-response, the agent maintains an internal goal stack, decomposes goals into sub-goals, and executes them proactively. Includes self-reflection, re-planning on failure, and autonomous decision-making without user intervention.",
+    "title": "Autonomous Agent [CANCELLED]",
+    "description": "CANCELLED: Autonomous behavior already emerges from existing components: Plan Tool (#20) + Headless Mode (#44) + Sub-Agents (#18) + Retry/Recovery (#32, #76). A dedicated runtime is unnecessary; improved prompting (Feature 64) is more effective.",
     "dependencies": [20, 21],
     "passes": false,
-    "priority": 10,
+    "priority": null,
     "phase": "Phase 10: Autonomous",
     "requirements_doc": null,
     "test_files": []
@@ -277,12 +277,12 @@
   {
     "id": 26,
     "title": "Worktree + Task Isolation",
-    "description": "Git worktree-based task isolation. Each background task or sub-agent operates in its own git worktree branch, preventing file conflicts between concurrent agents. Worktree lifecycle management (create/cleanup), merge-back on completion. Ref: codex git_info.rs worktree detection, opencode-worktree plugin.",
-    "dependencies": [22, 23],
+    "description": "Git worktree-based task isolation. Each sub-agent or background task can operate in its own git worktree, preventing file conflicts between concurrent agents. WorktreeService for git operations, enter/exit tools, sub-agent worktree integration, fail-closed safety, stale cleanup. Ref: Claude Code EnterWorktreeTool/ExitWorktreeTool/worktree.ts.",
+    "dependencies": [18, 22, 37],
     "passes": false,
-    "priority": 10,
+    "priority": 3,
     "phase": "Phase 10: Autonomous",
-    "requirements_doc": null,
+    "requirements_doc": "docs/superpowers/specs/2026-04-10-worktree-isolation-design.md",
     "test_files": []
   },
   {
@@ -639,11 +639,11 @@
   },
   {
     "id": 68,
-    "title": "RAG Support (Retrieval Augmented Generation)",
-    "description": "Phase A: Local embedding model (all-MiniLM-L6-v2) for MCP tool semantic routing (ToolSelectionStrategy interface, top-K). Phase B: rag_search tool for external vector store (Chroma/Qdrant/Milvus), document chunking, context injection. Phase C: Repo-level semantic code search complementing repo map.",
+    "title": "RAG Support [CANCELLED]",
+    "description": "CANCELLED: Claude Code does not use RAG/embeddings either. LLM native reasoning + keyword pre-filtering + repo map (Feature 17) is sufficient. External vector stores can be integrated via MCP if ever needed.",
     "dependencies": [17, 42, 67],
     "passes": false,
-    "priority": 3,
+    "priority": null,
     "phase": "Phase 13: RAG & Knowledge",
     "requirements_doc": null,
     "test_files": []
