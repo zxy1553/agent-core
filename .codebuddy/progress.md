@@ -1042,3 +1042,16 @@
   - Exported full protocol API from index.ts (families, outcomes, helpers, new events, EventScope)
   - 15 runtimeProtocol tests, 48 events tests, 26 runner tests, 12 runtimeController tests -- all passing
   - Build: 0 TypeScript errors, 0 new lint errors
+
+[2026-04-10 23:30] Task ID: 82 - Capability Assembly and Task Runtime Family Convergence - Status: DONE
+  - Created src/taskFamily.ts: shared TaskFamilyKind, TaskFamilyState, TaskFamilyResult types with conversion helpers
+  - Created src/capabilityPlan.ts: RuntimeCapabilityPlan, buildCapabilityPlan() pure function, ChildRuntimeScope, CapabilityDiagnostics
+  - Deprecated team system: @deprecated on team.ts, teamMailbox.ts, teamTasks.ts, tools/teamTools.ts
+  - Runner integration: removed all team wiring (~228 lines), added buildCapabilityPlan() call after assembleRuntime()
+  - requestPreparation.ts: removed team mailbox injection
+  - subAgent.ts: removed TeamManager dependency, deprecated team-based spawning
+  - toolExecutionRuntime.ts: removed create_team handler
+  - Exported full capability plan and task family API from index.ts
+  - 12 taskFamily tests, 7 capabilityPlan tests, 24 runner tests -- all passing
+  - Build: 0 TypeScript errors
+  - Phase 12 Architecture series complete (all 10 features: 65, 66, 69, 71, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82)

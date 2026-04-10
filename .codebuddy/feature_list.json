@@ -796,10 +796,10 @@
     "title": "Capability Assembly and Task Runtime Family Convergence",
     "description": "Evolve append-style runtime assembly into a resolved capability plan and converge foreground turns, session tasks, background tasks, sub-agents, and team execution into a clearer task runtime family. Ref: Codex task/collaboration ownership, Gemini CLI capability composition, OpenCode agent/tool configuration, Aider execution-family lessons.",
     "dependencies": [18, 21, 22, 23, 69, 74, 75, 77],
-    "passes": false,
+    "passes": true,
     "priority": 2,
     "phase": "Phase 12: Architecture",
     "requirements_doc": "docs/specs/82.md",
-    "test_files": []
+    "test_files": ["src/__tests__/capabilityPlan.test.ts", "src/__tests__/taskFamily.test.ts", "src/__tests__/runner.test.ts"]
   }
 ]

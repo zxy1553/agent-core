@@ -400,6 +400,31 @@ export type {
   DiagnosticEvent,
 } from './runtimeProtocol';
 
+// Task Family (Feature 82)
+export {
+  toTaskFamilyState,
+  toTaskFamilyResult,
+  isTerminalTaskState,
+  TASK_FAMILY_KINDS,
+  TASK_FAMILY_TERMINAL_STATES,
+} from './taskFamily';
+export type {
+  TaskFamilyKind,
+  TaskFamilyState,
+  TaskFamilyResult,
+} from './taskFamily';
+
+// Capability Plan (Feature 82)
+export {
+  buildCapabilityPlan,
+} from './capabilityPlan';
+export type {
+  RuntimeCapabilityPlan,
+  ChildRuntimeScope,
+  CapabilityDiagnostics,
+  CapabilitySource,
+} from './capabilityPlan';
+
 // Task System (Feature #21)
 export {
   TaskManager,
