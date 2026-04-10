@@ -22,6 +22,7 @@ import type { LLMContentPart, LLMUsage } from './llm';
 import type { DetailedUsage, TurnUsageRecord } from './usage';
 import type { PlanItem } from './tools/planTool';
 import { getLogger } from './logger';
+import type { RunOutcome, TurnOutcome, TaskOutcome, ApprovalOutcome } from './runtimeProtocol';
 
 // ---------------------------------------------------------------------------
 // CoreEvent -- Core -> UI (discriminated union)
@@ -40,6 +41,7 @@ export interface TurnCompleteEvent {
   turnIndex: number;
   output: string;
   usage: LLMUsage;
+  outcome?: TurnOutcome;
 }
 
 /** Content streaming: incremental text delta from the LLM. */
@@ -134,6 +136,7 @@ export interface RunStartEvent {
 export interface RunCompleteEvent {
   type: 'run_complete';
   result: AgentRunResult;
+  outcome?: RunOutcome;
 }
 
 /** Run lifecycle: an agent run ended with an error. */
@@ -141,6 +144,7 @@ export interface RunErrorEvent {
   type: 'run_error';
   error: Error;
   partial: boolean;
+  outcome?: RunOutcome;
 }
 
 /** Informational status message. */
@@ -197,6 +201,7 @@ export interface BackgroundTaskCompletedEvent {
   label: string;
   result: string;
   elapsedMs: number;
+  outcome?: TaskOutcome;
 }
 
 /** A background task failed (non-zero exit or timeout). */
@@ -206,6 +211,7 @@ export interface BackgroundTaskFailedEvent {
   label: string;
   error: string;
   elapsedMs: number;
+  outcome?: TaskOutcome;
 }
 
 /** A background task was aborted by the user. */
@@ -214,6 +220,44 @@ export interface BackgroundTaskAbortedEvent {
   taskId: string;
   label: string;
   reason?: string;
+  outcome?: TaskOutcome;
+}
+
+// ---------------------------------------------------------------------------
+// New Lifecycle Events (Feature 81)
+// ---------------------------------------------------------------------------
+
+/** Run lifecycle: an agent run was interrupted (abort/Ctrl+C). */
+export interface RunInterruptedEvent {
+  type: 'run_interrupted';
+  outcome: 'interrupted';
+  reason?: string;
+  turnIndex: number;
+}
+
+/** Tool lifecycle: an approval decision was made. */
+export interface ToolApprovalResolvedEvent {
+  type: 'tool_approval_resolved';
+  outcome: ApprovalOutcome;
+  requestId: string;
+  toolName: string;
+  reason?: string;
+}
+
+/** Agent lifecycle: a sub-agent was spawned. */
+export interface SubagentSpawnedEvent {
+  type: 'subagent_spawned';
+  agentId: string;
+  agentType?: string;
+  parentAgentId?: string;
+}
+
+/** Agent lifecycle: a sub-agent completed its work. */
+export interface SubagentCompletedEvent {
+  type: 'subagent_completed';
+  agentId: string;
+  outcome: import('./runtimeProtocol').TaskOutcome;
+  result?: string;
 }
 
 /** The runtime resilience system evaluated a failure and determined a recovery disposition. */
@@ -248,6 +292,7 @@ export type CoreEvent =
   | ToolCallStartEvent
   | ToolCallDoneEvent
   | ToolApprovalRequestEvent
+  | ToolApprovalResolvedEvent
   | PlanUpdateEvent
   | CompactionStartEvent
   | CompactionDoneEvent
@@ -257,6 +302,7 @@ export type CoreEvent =
   | RunStartEvent
   | RunCompleteEvent
   | RunErrorEvent
+  | RunInterruptedEvent
   | StatusEvent
   | ErrorEvent
   | CheckpointCreatedEvent
@@ -267,7 +313,9 @@ export type CoreEvent =
   | BackgroundTaskFailedEvent
   | BackgroundTaskAbortedEvent
   | RuntimeRecoveryEvent
-  | ToolSurfaceChangedEvent;
+  | ToolSurfaceChangedEvent
+  | SubagentSpawnedEvent
+  | SubagentCompletedEvent;
 
 /**
  * Envelope that wraps a CoreEvent with metadata.
