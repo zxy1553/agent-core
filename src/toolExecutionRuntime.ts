@@ -26,7 +26,6 @@ function log() { return getLogger().child('ToolExecutionRuntime'); }
 export interface ToolExecutionRuntimeState {
   effectiveTools: ToolDefinition[];
   llmTools: { current: unknown[] };
-  activeTeamNameRef: { current?: string };
 }
 
 export interface ToolExecutionBatchResult {
@@ -57,7 +56,6 @@ export interface ToolExecutionRuntimeParams {
   snapshotBeforeCall?: (call: LLMToolCall) => Promise<void>;
   snapshotAfterCall?: (call: LLMToolCall) => Promise<void>;
   createCheckpoint?: (calls: LLMToolCall[]) => Promise<void>;
-  onCreateTeamResult?: (record: ToolCallRecord) => void | Promise<void>;
   hasChanges?: () => boolean;
   emitDiffEvent?: () => void;
 }
@@ -281,10 +279,6 @@ async function applyRecordToSession(
   call: LLMToolCall,
   params: ToolExecutionRuntimeParams,
 ): Promise<void> {
-  if (record.toolName === 'create_team') {
-    await params.onCreateTeamResult?.(record);
-  }
-
   params.workflowUpdate(record.toolName);
 
   let toolContent = record.result;

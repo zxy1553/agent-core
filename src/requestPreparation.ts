@@ -5,15 +5,6 @@ import { getLogger } from './logger';
 import { filterUnsupportedParts } from './modalityValidation';
 import { getModelCapabilities } from './client';
 
-interface TeamMailboxMessage {
-  from: string;
-  text: string;
-}
-
-interface TeamMailboxReader {
-  readUnreadInbox(teamName: string, agentName: string): Promise<TeamMailboxMessage[]>;
-}
-
 interface BackgroundTaskNotifier {
   getUnnotifiedCompletions(): BackgroundTaskInfo[];
   markNotified(ids: string[]): void;
@@ -26,16 +17,12 @@ export interface PrepareTurnRequestParams {
   llmTools: LLMToolDefinition[];
   stream: boolean;
   signal?: AbortSignal;
-  activeTeamName?: string;
-  currentTeamAgentName: string;
-  teamManager?: TeamMailboxReader;
   backgroundTaskManager: BackgroundTaskNotifier;
   buildNotificationMessage: (task: BackgroundTaskInfo) => string;
 }
 
 export interface PreparedTurnRequestResult {
   request: LLMRequest;
-  injectedTeamMessages: number;
   injectedBackgroundNotifications: number;
 }
 
@@ -51,35 +38,9 @@ export async function prepareTurnRequest(
     llmTools,
     stream,
     signal,
-    activeTeamName,
-    currentTeamAgentName,
-    teamManager,
     backgroundTaskManager,
     buildNotificationMessage,
   } = params;
-
-  let injectedTeamMessages = 0;
-  if (activeTeamName && teamManager) {
-    try {
-      const unreadMessages = await teamManager.readUnreadInbox(
-        activeTeamName,
-        currentTeamAgentName,
-      );
-      for (const teamMessage of unreadMessages) {
-        session.addMessage({
-          role: 'system',
-          content: `[Team message from ${teamMessage.from}] ${teamMessage.text}`,
-        });
-        injectedTeamMessages += 1;
-      }
-    } catch (err) {
-      log().warn('Failed to inject unread team mailbox messages', {
-        teamName: activeTeamName,
-        agentName: currentTeamAgentName,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-  }
 
   let request: LLMRequest = {
     model: currentModel,
@@ -119,7 +80,6 @@ export async function prepareTurnRequest(
 
   return {
     request,
-    injectedTeamMessages,
     injectedBackgroundNotifications: bgCompletions.length,
   };
 }

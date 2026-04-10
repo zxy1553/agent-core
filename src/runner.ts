@@ -93,8 +93,7 @@ import { createConfigHooks, type HooksConfig, type HooksSystemConfig } from './h
 import { BackgroundTaskManager, buildNotificationMessage } from './backgroundTask';
 import { createBackgroundTaskTools } from './tools/backgroundTaskTools';
 import { SubAgentManager, createSubAgentTools } from './subAgent';
-import { TeamManager } from './team';
-import { createTeamTools } from './tools/teamTools';
+import { buildCapabilityPlan } from './capabilityPlan';
 import {
   applyToolSelection,
   ToolSelectorState,
@@ -363,8 +362,6 @@ export async function runAgent(
     mode: runtimeMode,
     agentDefinition: agentDefinitionName,
     enableSubAgents: _runtimeEnableSubAgents,
-    teamName: runtimeTeamName,
-    teamAgentName: runtimeTeamAgentName,
   } = options || {};
 
   // --- Agent Definitions Integration (Feature 38 + 69) ---
@@ -427,6 +424,14 @@ export async function runAgent(
     skillFilter: assembled.skillFilter,
     pluginFilter: assembled.pluginFilter,
     features: assembled.features,
+  });
+
+  // --- Capability Plan (Feature 82) ---
+  const capabilityPlan = buildCapabilityPlan(assembled, appConfig || {});
+  log().info('Capability plan resolved', {
+    taskFamilies: capabilityPlan.diagnostics.taskFamilies,
+    enabledCount: capabilityPlan.diagnostics.enabled.length,
+    disabledCount: capabilityPlan.diagnostics.disabled.length,
   });
   
   // --- Telemetry Integration (Feature 39) ---
@@ -672,37 +677,6 @@ export async function runAgent(
   effectiveTools = [...effectiveTools, ...bgTaskTools];
   log().info(`Background task tools registered (${bgTaskTools.length} tools)`);
 
-  // --- Team System (Feature 23) ---
-  const currentTeamAgentName = runtimeTeamAgentName || 'team-lead';
-  const activeTeamNameRef: { current?: string } = { current: runtimeTeamName };
-  const teamManager = new TeamManager({
-    parentAgent: agent,
-    parentTools: effectiveTools,
-    maxDepth: appConfig?.subAgents?.maxDepth,
-    maxConcurrent: appConfig?.subAgents?.maxConcurrent,
-    parentSignal: signal,
-    model: effectiveModel,
-    emitEvent: onEvent ? (event: AgentStreamEvent) => {
-      try { onEvent(event); } catch (err) {
-        log().error('Error in team onEvent callback', { error: String(err) });
-      }
-    } : undefined,
-    runOptions: {
-      hooks: initialHooks,
-      truncation,
-      mode: runtimeMode,
-    },
-  });
-
-  const baseTeamTools = createTeamTools(teamManager, {
-    currentAgentName: currentTeamAgentName,
-    getTeamName: () => activeTeamNameRef.current,
-    includeCreateTeam: true,
-    includeCollaborationTools: !!activeTeamNameRef.current,
-  });
-  effectiveTools = [...effectiveTools, ...baseTeamTools];
-  log().info(`Team tools registered (${baseTeamTools.length} tools)`);
-
   // --- Sub-Agent / Multi-Agent System (Feature 18 + 69) ---
   // Feature 69: subAgents flag resolved by assembleRuntime().
   const subAgentsEnabled = assembled.features.subAgents;
@@ -725,9 +699,8 @@ export async function runAgent(
         truncation,
         mode: runtimeMode,
       },
-      teamManager,
     });
-    const subAgentTools = createSubAgentTools(subAgentManager, { teamManager });
+    const subAgentTools = createSubAgentTools(subAgentManager);
     effectiveTools = [...effectiveTools, ...subAgentTools];
     log().info(`Sub-agent tools registered (${subAgentTools.length} tools)`);
   }
@@ -1233,9 +1206,6 @@ export async function runAgent(
         llmTools,
         stream,
         signal,
-        activeTeamName: activeTeamNameRef.current,
-        currentTeamAgentName,
-        teamManager,
         backgroundTaskManager,
         buildNotificationMessage,
       });
@@ -1471,7 +1441,6 @@ export async function runAgent(
           state: {
             effectiveTools,
             llmTools: { current: llmTools },
-            activeTeamNameRef,
           },
           session,
           stream,
@@ -1529,27 +1498,6 @@ export async function runAgent(
               });
             }
           } : undefined,
-          onCreateTeamResult: async (record) => {
-            if (record.toolName !== 'create_team' || typeof record.result !== 'string') return;
-            try {
-              const parsed = JSON.parse(record.result) as { team_name?: string };
-              if (!parsed.team_name) return;
-              activeTeamNameRef.current = parsed.team_name;
-              const collaborationTools = createTeamTools(teamManager, {
-                currentAgentName: currentTeamAgentName,
-                getTeamName: () => activeTeamNameRef.current,
-                includeCreateTeam: false,
-                includeCollaborationTools: true,
-              });
-              effectiveTools = [
-                ...effectiveTools.filter((tool) => !['send_message', 'team_create_task', 'team_list_tasks', 'team_update_task'].includes(tool.name)),
-                ...collaborationTools,
-              ];
-              llmTools = toLLMTools(effectiveTools);
-            } catch {
-              // Ignore create_team result parse failures.
-            }
-          },
           hasChanges: () => diffTracker.hasChanges(),
           emitDiffEvent: () => {
             const changedFiles = diffTracker.getChangedFiles();
@@ -1783,28 +1731,12 @@ export async function runAgent(
     if (options?.emitter) {
       options.emitter.clearScope();
     }
-    // Fire-and-forget cleanup: sub-agents, teams, and telemetry.
+    // Fire-and-forget cleanup: sub-agents and telemetry.
     // Note: MCP connections are NOT shut down here -- they persist at project level
     // and are cleaned up by process exit handlers (Feature 63: Per-Project mode).
-    if (activeTeamNameRef.current) {
-      teamManager.setMemberActive(activeTeamNameRef.current, currentTeamAgentName, false).catch((err) => {
-        log().warn('Team member activity cleanup error (non-fatal)', {
-          teamName: activeTeamNameRef.current,
-          agentName: currentTeamAgentName,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      });
-    }
     if (subAgentManager) {
       subAgentManager.closeAll('run_complete').catch((err) => {
         log().warn('Sub-agent cleanup error (non-fatal)', {
-          error: err instanceof Error ? err.message : String(err),
-        });
-      });
-    }
-    if (!runtimeTeamName) {
-      teamManager.cleanupAll().catch((err) => {
-        log().warn('Team cleanup error (non-fatal)', {
           error: err instanceof Error ? err.message : String(err),
         });
       });

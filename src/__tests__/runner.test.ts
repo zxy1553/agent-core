@@ -12,8 +12,6 @@ import type { Agent } from '../agent';
 import { cleanupClient, initializeClient } from '../client';
 import type { LLMProvider, LLMResponse, LLMStreamEvent, LLMRequest } from '../llm';
 import { registerProvider } from '../llm';
-import { createTeamTools } from '../tools/teamTools';
-import { TeamManager } from '../team';
 // ---------------------------------------------------------------------------
 // Mock LLM provider for testing
 // ---------------------------------------------------------------------------
@@ -705,68 +703,6 @@ model: 'gpt-5.4-pro',
   // =========================================================================
   // Parallel Tool Execution (Feature #15)
   // =========================================================================
-
-  describe('Feature 23 team integration', () => {
-    it('should expose create_team when sub-agents are enabled', async () => {
-      const provider = createMockProvider();
-      cleanupClient();
-      registerProvider('mock-team-tools', () => provider);
-      initializeClient(
-        { apiKey: 'test-key', baseURL: 'https://test.example.com' },
-        'mock-team-tools',
-      );
-
-      await runAgent(mockAgent, 'Create a team', {
-        enableSubAgents: true,
-      });
-
-      const request = (provider.complete as jest.Mock).mock.calls[0][0] as LLMRequest;
-      const toolNames = (request.tools ?? []).map((tool) => tool.function.name);
-      expect(toolNames).toContain('create_team');
-      expect(toolNames).toContain('spawn_agent');
-    });
-
-    it('should inject unread team mailbox messages before the LLM request', async () => {
-      const uniqueTeamName = `mailbox-team-${Date.now()}`;
-      const teamManager = new TeamManager({
-        parentAgent: mockAgent,
-        parentTools: [],
-      });
-      teamManager.createTeam(uniqueTeamName);
-      await teamManager.sendMessage(uniqueTeamName, 'teammate', 'team-lead', 'Please review the patch');
-
-      const provider = createMockProvider();
-      cleanupClient();
-      registerProvider('mock-team-mailbox', () => provider);
-      initializeClient(
-        { apiKey: 'test-key', baseURL: 'https://test.example.com' },
-        'mock-team-mailbox',
-      );
-
-      await runAgent(mockAgent, 'Continue working', {
-        teamName: uniqueTeamName,
-        teamAgentName: 'team-lead',
-        enableSubAgents: true,
-      });
-
-      const request = (provider.complete as jest.Mock).mock.calls[0][0] as LLMRequest;
-      const contents = request.messages.map((message) => {
-        if (typeof message.content === 'string') {
-          return message.content;
-        }
-        if (Array.isArray(message.content)) {
-          return message.content
-            .map((part) => (part.type === 'text' ? part.text : ''))
-            .join(' ');
-        }
-        return '';
-      });
-
-      expect(contents.some((content) => content.includes('[Team message from teammate] Please review the patch'))).toBe(true);
-
-      await teamManager.deleteTeam(uniqueTeamName);
-    });
-  });
 
   describe('parallel tool execution', () => {
     it('should execute parallel-safe tools concurrently (faster than serial)', async () => {
