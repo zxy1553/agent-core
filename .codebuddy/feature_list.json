@@ -279,11 +279,11 @@
     "title": "Worktree + Task Isolation",
     "description": "Git worktree-based task isolation. Each sub-agent or background task can operate in its own git worktree, preventing file conflicts between concurrent agents. WorktreeService for git operations, enter/exit tools, sub-agent worktree integration, fail-closed safety, stale cleanup. Ref: Claude Code EnterWorktreeTool/ExitWorktreeTool/worktree.ts.",
     "dependencies": [18, 22, 37],
-    "passes": false,
+    "passes": true,
     "priority": 3,
     "phase": "Phase 10: Autonomous",
     "requirements_doc": "docs/superpowers/specs/2026-04-10-worktree-isolation-design.md",
-    "test_files": []
+    "test_files": ["src/__tests__/worktree.test.ts"]
   },
   {
     "id": 27,
