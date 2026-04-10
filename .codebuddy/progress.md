@@ -1029,3 +1029,16 @@
   - client.ts reduced from 864 to ~370 lines (provider lifecycle only)
   - Backward compatible via re-exports from client.ts (AC-80.7, AC-80.11)
   - 21 new tests in modelRegistry.test.ts, all existing client tests pass
+
+[2026-04-10 23:00] Task ID: 81 - Runtime Event Protocol Normalization - Status: DONE
+  - Created src/runtimeProtocol.ts: event families, outcome types, classification helpers
+  - Enriched CoreEventEnvelope with runId, turnIndex, taskId, childAgentId
+  - Added scope API to CoreEventEmitter (setScope/clearScope/getScope)
+  - New events: RunInterruptedEvent, ToolApprovalResolvedEvent, SubagentSpawnedEvent, SubagentCompletedEvent
+  - Outcome fields added to existing terminal events (RunComplete, RunError, TurnComplete, BackgroundTask*)
+  - Runner wired with runId generation and turnIndex scope per turn
+  - RuntimeController emits run_interrupted on abort, outcome fields on run_complete/run_error
+  - AgentStreamEvent and AgentStreamEventType marked @deprecated
+  - Exported full protocol API from index.ts (families, outcomes, helpers, new events, EventScope)
+  - 15 runtimeProtocol tests, 48 events tests, 26 runner tests, 12 runtimeController tests -- all passing
+  - Build: 0 TypeScript errors, 0 new lint errors
