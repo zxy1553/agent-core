@@ -159,8 +159,9 @@ export function getEventFamily(e: CoreEvent): EventFamily {
  * Returns undefined for non-terminal / non-outcome events.
  */
 export function getEventOutcome(e: CoreEvent): string | undefined {
-  if ('outcome' in e && typeof (e as unknown as Record<string, unknown>).outcome === 'string') {
-    return (e as unknown as Record<string, unknown>).outcome as string;
+  const record = e as unknown as Record<string, unknown>;
+  if ('outcome' in e && typeof record.outcome === 'string') {
+    return record.outcome;
   }
   return undefined;
 }

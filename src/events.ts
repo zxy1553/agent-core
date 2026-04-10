@@ -256,7 +256,7 @@ export interface SubagentSpawnedEvent {
 export interface SubagentCompletedEvent {
   type: 'subagent_completed';
   agentId: string;
-  outcome: import('./runtimeProtocol').TaskOutcome;
+  outcome: TaskOutcome;
   result?: string;
 }
 
