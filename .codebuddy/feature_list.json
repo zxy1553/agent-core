@@ -664,7 +664,7 @@
     "title": "Agent Daemon -- Persistent Process with Scheduled Tasks",
     "description": "Daemon mode: agent-core runs as a persistent Node.js process with a built-in scheduler. Supports cron, interval, file_watch, and webhook triggers. Each triggered task spawns a fresh headless run (disposable worker semantics preserved). Task definitions via agent-core.json daemon section or .agent-core/tasks/*.md files. Integrates with Feature 69 composable agents for per-task agent profiles. History logging to JSONL. Graceful shutdown. Dependencies: node-cron, chokidar.",
     "dependencies": [44, 69, 22, 21],
-    "passes": false,
+    "passes": true,
     "priority": 3,
     "phase": "Phase 14: Daemon",
     "requirements_doc": "docs/specs/70.md",

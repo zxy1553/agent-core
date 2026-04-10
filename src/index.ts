@@ -425,6 +425,29 @@ export type {
   CapabilitySource,
 } from './capabilityPlan';
 
+// Daemon (Feature 70)
+export { AgentDaemon, type AgentDaemonOptions } from './daemon';
+export { TaskScheduler } from './daemon';
+export { TaskExecutor, type TaskExecutorDeps } from './daemon';
+export { DaemonHistory } from './daemon';
+export {
+  loadTasksFromConfig,
+  loadTaskFromMarkdown,
+  loadAllTasks,
+  substitutePromptVars,
+  buildPromptVars,
+} from './daemon';
+export type {
+  ScheduledTask,
+  TaskTrigger,
+  CronTrigger,
+  IntervalTrigger,
+  TaskRunRecord,
+  DaemonStatus,
+  DaemonTaskStatus,
+  PromptTemplateVars,
+} from './daemon';
+
 // Task System (Feature #21)
 export {
   TaskManager,

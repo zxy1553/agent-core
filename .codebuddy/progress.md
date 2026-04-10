@@ -1055,3 +1055,18 @@
   - 12 taskFamily tests, 7 capabilityPlan tests, 24 runner tests -- all passing
   - Build: 0 TypeScript errors
   - Phase 12 Architecture series complete (all 10 features: 65, 66, 69, 71, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82)
+
+[2026-04-10 24:00] Task ID: 70 - Agent Daemon Phase 1 (Cron + Interval) - Status: DONE
+  - Created src/daemon/ module: types.ts, taskLoader.ts, scheduler.ts, executor.ts, history.ts, daemon.ts
+  - TaskScheduler: cron triggers via node-cron, interval triggers with 10s minimum guard
+  - TaskExecutor: runHeadless wrapper with timeout (AbortController), retry (configurable), concurrency guard (maxConcurrent)
+  - Task loading from config daemon.tasks[] and .agent-core/tasks/*.md (YAML frontmatter + body)
+  - Prompt template substitution: {date}, {time}, {datetime}, {cwd}, {task_name}
+  - DaemonHistory: JSONL append/read per task
+  - AgentDaemon orchestrator: start/stop lifecycle, manual trigger, status reporting
+  - CLI entry point: scripts/daemon.ts with --trigger support, SIGINT/SIGTERM graceful shutdown
+  - Config schema: daemon section with Zod validation, discriminated union triggers
+  - npm run daemon script added
+  - 51 tests in daemon.test.ts -- all passing
+  - Build: 0 TypeScript errors
+  - Phase 2 (file watch + webhook) planned as follow-up
