@@ -557,3 +557,26 @@ export type {
   LiveRuntimeView,
   UsageView,
 } from './sessionViews';
+
+// Request Preparation Pipeline (Feature #79)
+export {
+  collectContextSources,
+  buildInstructionLayers,
+  shapeToolPayload,
+  buildPipelineDiagnostics,
+  prepareFirstTurnContext,
+} from './requestPipeline';
+export type {
+  ContextSourceKind,
+  ContextSource,
+  ContextSourceInput,
+  ContextSourceCollection,
+  InstructionLayerName,
+  InstructionLayerInput,
+  InstructionLayers,
+  ToolPayloadResult,
+  PipelineDiagnostics,
+  PipelineDiagnosticsInput,
+  FirstTurnPipelineInput,
+  FirstTurnPipelineResult,
+} from './requestPipeline';
