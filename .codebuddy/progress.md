@@ -1019,3 +1019,13 @@
   - Backward compatible: prompt.ts and requestPreparation.ts retained as building blocks (AC-79.9)
   - Unit-testable independently from turn loop (AC-79.10)
   - 23 tests in requestPipeline.test.ts
+
+[2026-04-10 19:00] Task ID: 80 - Provider Runtime and Model Registry Separation - Status: DONE
+  - Created src/modelRegistry.ts: model metadata, context windows, capabilities, display helpers
+  - Zero dependency on ./llm -- queryable without provider initialization (AC-80.1, AC-80.2)
+  - Extracted: ModelEntry, ProviderEnvMapping, ModelDisplayEntry types
+  - Extracted: BUILTIN_MODEL_REGISTRY, BUILTIN_MODEL_CAPABILITIES, PROVIDER_ENV_MAP constants
+  - Extracted: getModelContextWindow, getModelEntry, getModelCapabilities, getResolvedModels, formatModelDisplay, getModelDisplayList
+  - client.ts reduced from 864 to ~370 lines (provider lifecycle only)
+  - Backward compatible via re-exports from client.ts (AC-80.7, AC-80.11)
+  - 21 new tests in modelRegistry.test.ts, all existing client tests pass

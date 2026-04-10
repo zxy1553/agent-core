@@ -774,11 +774,11 @@
     "title": "Provider Runtime and Model Registry Separation",
     "description": "Split provider lifecycle, model registry, capability lookup, and active runtime selection into cleaner boundaries so fallback and capability policy stop accumulating inside one client module. Ref: Codex provider layering, Gemini CLI provider/capability separation, OpenCode compositional runtime, Aider provider integration lessons.",
     "dependencies": [7, 32, 50, 56, 65, 66, 69, 71, 76],
-    "passes": false,
+    "passes": true,
     "priority": 2,
     "phase": "Phase 12: Architecture",
     "requirements_doc": "docs/specs/80.md",
-    "test_files": []
+    "test_files": ["src/__tests__/modelRegistry.test.ts"]
   },
   {
     "id": 81,
