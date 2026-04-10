@@ -1,3 +1,11 @@
+/**
+ * Team System (Feature #23)
+ *
+ * @deprecated Feature 82 deprecates the team system. Sub-agents (Feature 18)
+ * provide equivalent capabilities. Team tools are no longer injected into
+ * the runner. This module is retained for backward compatibility.
+ */
+
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';

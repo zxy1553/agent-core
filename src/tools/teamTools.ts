@@ -1,3 +1,11 @@
+/**
+ * Team Tools
+ *
+ * @deprecated Part of the deprecated team system (Feature 82).
+ * Team tools are no longer injected into the runner.
+ * Sub-agents (Feature 18) should be used directly instead.
+ */
+
 import type { ToolDefinition } from '../types';
 import { ToolErrorType } from '../types';
 import type { SharedTaskStatus } from '../teamTasks';

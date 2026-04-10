@@ -1,3 +1,10 @@
+/**
+ * Team Shared Tasks
+ *
+ * @deprecated Part of the deprecated team system (Feature 82).
+ * Sub-agents (Feature 18) should be used directly instead.
+ */
+
 import * as fs from 'fs';
 import * as path from 'path';
 import { withLockedFile } from './teamMailbox';
