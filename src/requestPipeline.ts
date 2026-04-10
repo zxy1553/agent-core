@@ -212,3 +212,136 @@ export function shapeToolPayload(surface: ToolSurface): ToolPayloadResult {
   };
 }
 
+// ============================================================================
+// Pipeline Diagnostics (AC-79.8)
+// ============================================================================
+
+export interface PipelineDiagnostics {
+  contextSourcesIncluded: ContextSourceKind[];
+  contextSourcesOmitted: ContextSourceKind[];
+  instructionLayersIncluded: InstructionLayerName[];
+  instructionLayerCount: number;
+  toolCount: number;
+  toolCompressionApplied: boolean;
+  toolTokenEstimate: number;
+  deferredToolCount: number;
+  isFirstTurn: boolean;
+  totalContextBytes: number;
+}
+
+export interface PipelineDiagnosticsInput {
+  contextCollection: ContextSourceCollection;
+  instructionLayers: InstructionLayers;
+  toolPayload: ToolPayloadResult;
+  isFirstTurn: boolean;
+}
+
+export function buildPipelineDiagnostics(input: PipelineDiagnosticsInput): PipelineDiagnostics {
+  const totalContextBytes = input.contextCollection.sources.reduce(
+    (sum, s) => sum + s.byteSize,
+    0,
+  );
+
+  return {
+    contextSourcesIncluded: [...input.contextCollection.includedSources],
+    contextSourcesOmitted: [...input.contextCollection.omittedSources],
+    instructionLayersIncluded: [...input.instructionLayers.includedLayers],
+    instructionLayerCount: input.instructionLayers.layerCount,
+    toolCount: input.toolPayload.toolCount,
+    toolCompressionApplied: input.toolPayload.compressionApplied,
+    toolTokenEstimate: input.toolPayload.tokenEstimate,
+    deferredToolCount: input.toolPayload.deferredCount,
+    isFirstTurn: input.isFirstTurn,
+    totalContextBytes,
+  };
+}
+
+// ============================================================================
+// Pipeline Orchestrator (AC-79.1, AC-79.10)
+// ============================================================================
+
+export interface FirstTurnPipelineInput {
+  agent: { name: string; instructions: string; model?: string; tools: ToolDefinition[] };
+  effectiveTools: ToolDefinition[];
+  toolSurface: ToolSurface;
+  contextSources: ContextSourceInput;
+  customInstructions: string | null;
+  agentInstructions: string | null;
+  effectiveModel: string;
+  modeId: string;
+}
+
+export interface FirstTurnPipelineResult {
+  instructions: string;
+  contextMessages: LLMMessage[];
+  diagnostics: PipelineDiagnostics;
+  toolPayload: ToolPayloadResult;
+}
+
+export function prepareFirstTurnContext(
+  input: FirstTurnPipelineInput,
+): FirstTurnPipelineResult {
+  // Stage 1: Collect context sources (AC-79.3)
+  const contextCollection = collectContextSources(input.contextSources);
+
+  log().debug('Context sources collected', {
+    included: contextCollection.includedSources,
+    omitted: contextCollection.omittedSources,
+  });
+
+  // Stage 2: Layer instructions (AC-79.2)
+  const instructionLayers = buildInstructionLayers({
+    baseInstructions: input.agent.instructions,
+    customInstructions: input.customInstructions,
+    agentInstructions: input.agentInstructions,
+    modeInstructions: input.contextSources.modeInstructions,
+    tools: input.effectiveTools,
+  });
+
+  // Stage 3: Build prompt context and auxiliary messages
+  const mergedCustom = [
+    input.customInstructions,
+    input.agentInstructions,
+  ].filter(Boolean).join('\n\n') || undefined;
+
+  const promptCtx = createPromptContext(input.effectiveTools, {
+    projectInstructions: input.contextSources.projectInstructions ?? undefined,
+    customInstructions: mergedCustom,
+    skills: input.contextSources.skills.length > 0 ? input.contextSources.skills : undefined,
+    modeInstructions: input.contextSources.modeInstructions ?? undefined,
+    agentName: input.agent.name,
+    model: input.effectiveModel,
+    mode: input.modeId,
+    pluginContext: input.contextSources.pluginContext ?? undefined,
+    repoMap: input.contextSources.repoMap ?? undefined,
+    userMemory: input.contextSources.userMemory ?? undefined,
+  });
+
+  const bundle = buildSystemPromptBundle(input.agent.instructions, promptCtx);
+
+  // Stage 4: Shape tool payload from ToolSurface (AC-79.4)
+  const toolPayload = shapeToolPayload(input.toolSurface);
+
+  // Stage 5: Build diagnostics (AC-79.8)
+  const diagnostics = buildPipelineDiagnostics({
+    contextCollection,
+    instructionLayers,
+    toolPayload,
+    isFirstTurn: true,
+  });
+
+  log().info('First-turn pipeline complete', {
+    contextSources: diagnostics.contextSourcesIncluded.length,
+    instructionLayers: diagnostics.instructionLayerCount,
+    tools: diagnostics.toolCount,
+    compressionApplied: diagnostics.toolCompressionApplied,
+  });
+
+  return {
+    instructions: bundle.instructions,
+    contextMessages: bundle.contextMessages,
+    diagnostics,
+    toolPayload,
+  };
+}
+

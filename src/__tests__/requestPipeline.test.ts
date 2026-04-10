@@ -2,10 +2,14 @@ import {
   collectContextSources,
   buildInstructionLayers,
   shapeToolPayload,
+  buildPipelineDiagnostics,
+  prepareFirstTurnContext,
   type ContextSourceCollection,
   type ContextSourceInput,
   type InstructionLayerInput,
   type ToolPayloadResult,
+  type PipelineDiagnosticsInput,
+  type FirstTurnPipelineInput,
 } from '../requestPipeline';
 import { createEmptyToolSurface } from '../toolSurface';
 
@@ -187,5 +191,158 @@ describe('shapeToolPayload', () => {
     surface.tokenUsed = 1500;
     const result = shapeToolPayload(surface);
     expect(result.tokenEstimate).toBe(1500);
+  });
+});
+
+describe('buildPipelineDiagnostics', () => {
+  function makeDiagInput(): PipelineDiagnosticsInput {
+    return {
+      contextCollection: {
+        sources: [
+          { kind: 'project_instructions' as const, content: 'docs', byteSize: 4, priority: 30 },
+        ],
+        totalSources: 1,
+        includedSources: ['project_instructions' as const],
+        omittedSources: ['repo_map' as const],
+      },
+      instructionLayers: {
+        authoritative: 'instructions',
+        includedLayers: ['base' as const, 'behavioral_guidelines' as const],
+        layerCount: 2,
+      },
+      toolPayload: {
+        llmTools: [],
+        toolCount: 5,
+        compressionApplied: false,
+        tokenEstimate: 1000,
+        deferredCount: 3,
+      },
+      isFirstTurn: true,
+    };
+  }
+
+  test('produces complete diagnostics', () => {
+    const diag = buildPipelineDiagnostics(makeDiagInput());
+    expect(diag.contextSourcesIncluded).toEqual(['project_instructions']);
+    expect(diag.contextSourcesOmitted).toEqual(['repo_map']);
+    expect(diag.instructionLayersIncluded).toEqual(['base', 'behavioral_guidelines']);
+    expect(diag.toolCount).toBe(5);
+    expect(diag.toolCompressionApplied).toBe(false);
+    expect(diag.toolTokenEstimate).toBe(1000);
+    expect(diag.deferredToolCount).toBe(3);
+    expect(diag.isFirstTurn).toBe(true);
+  });
+
+  test('calculates total context bytes', () => {
+    const input = makeDiagInput();
+    input.contextCollection.sources = [
+      { kind: 'project_instructions' as const, content: 'docs', byteSize: 100, priority: 30 },
+      { kind: 'repo_map' as const, content: 'map', byteSize: 200, priority: 15 },
+    ];
+    const diag = buildPipelineDiagnostics(input);
+    expect(diag.totalContextBytes).toBe(300);
+  });
+
+  test('diagnostics are serializable', () => {
+    const diag = buildPipelineDiagnostics(makeDiagInput());
+    const json = JSON.stringify(diag);
+    expect(JSON.parse(json)).toEqual(diag);
+  });
+});
+
+describe('prepareFirstTurnContext', () => {
+  function makeInput(overrides: Partial<FirstTurnPipelineInput> = {}): FirstTurnPipelineInput {
+    return {
+      agent: {
+        name: 'test-agent',
+        instructions: 'You are a helpful assistant.',
+        model: 'test-model',
+        tools: [],
+      },
+      effectiveTools: [],
+      toolSurface: createEmptyToolSurface(),
+      contextSources: {
+        cwd: '/test',
+        projectInstructions: null,
+        skills: [],
+        userMemory: null,
+        repoMap: null,
+        pluginContext: null,
+        modeInstructions: null,
+      },
+      customInstructions: null,
+      agentInstructions: null,
+      effectiveModel: 'test-model',
+      modeId: 'execute',
+      ...overrides,
+    };
+  }
+
+  test('returns instructions and context messages', () => {
+    const result = prepareFirstTurnContext(makeInput());
+    expect(typeof result.instructions).toBe('string');
+    expect(result.instructions.length).toBeGreaterThan(0);
+    expect(Array.isArray(result.contextMessages)).toBe(true);
+    expect(result.diagnostics).toBeDefined();
+  });
+
+  test('context messages include environment context', () => {
+    const result = prepareFirstTurnContext(makeInput());
+    const hasEnv = result.contextMessages.some(m =>
+      typeof m.content === 'string' && m.content.includes('environment_context'),
+    );
+    expect(hasEnv).toBe(true);
+  });
+
+  test('diagnostics reflect inputs', () => {
+    const result = prepareFirstTurnContext(makeInput({
+      contextSources: {
+        cwd: '/test',
+        projectInstructions: 'project docs',
+        skills: [],
+        userMemory: null,
+        repoMap: 'repo map',
+        pluginContext: null,
+        modeInstructions: null,
+      },
+    }));
+    expect(result.diagnostics.contextSourcesIncluded).toContain('project_instructions');
+    expect(result.diagnostics.contextSourcesIncluded).toContain('repo_map');
+    expect(result.diagnostics.isFirstTurn).toBe(true);
+  });
+
+  test('custom instructions flow through to authoritative instructions', () => {
+    const result = prepareFirstTurnContext(makeInput({
+      customInstructions: 'Always respond in French.',
+    }));
+    expect(result.instructions).toContain('Always respond in French.');
+  });
+
+  test('tool payload is shaped from surface', () => {
+    const surface = createEmptyToolSurface();
+    surface.exposed = [{
+      name: 'read_file',
+      source: 'builtin',
+      definition: {
+        name: 'read_file',
+        description: 'Read a file',
+        parameters: { type: 'object', properties: {} },
+        execute: async () => '',
+      },
+      capabilityClass: 'read',
+      mutating: false,
+      parallelSafe: true,
+      approvalRequired: false,
+      exposureLevel: 'always',
+      categories: ['file_core'],
+      compressed: false,
+      compressionSavedTokens: 0,
+      tokenEstimate: 50,
+    }];
+
+    const result = prepareFirstTurnContext(makeInput({
+      toolSurface: surface,
+    }));
+    expect(result.diagnostics.toolCount).toBe(1);
   });
 });
