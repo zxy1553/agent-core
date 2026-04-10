@@ -721,7 +721,7 @@ describe('createEventBridge', () => {
     });
   });
 
-  // AC-10.7: all AgentStreamEventType values have a mapping
+  // AC-10.7: all AgentStreamEventType values have a mapping (moved below scope tests)
   describe('event type coverage', () => {
     it('should have a mapping for all AgentStreamEventType values', () => {
       // List all AgentStreamEventType values
@@ -746,5 +746,88 @@ describe('createEventBridge', () => {
       // Verify no events cause errors
       expect(true).toBe(true);
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// CoreEventEmitter scope API (Feature 81, Task 3)
+// ---------------------------------------------------------------------------
+
+describe('CoreEventEmitter scope API', () => {
+  let emitter: CoreEventEmitter;
+  let received: CoreEventEnvelope[];
+
+  beforeEach(() => {
+    emitter = new CoreEventEmitter();
+    received = [];
+    emitter.on((env) => received.push(env));
+  });
+
+  it('setScope merges fields into envelope', () => {
+    emitter.setScope({ runId: 'run_1', turnIndex: 0 });
+    emitter.emit({ type: 'content_delta', text: 'hi' });
+    expect(received[0].runId).toBe('run_1');
+    expect(received[0].turnIndex).toBe(0);
+    expect(received[0].taskId).toBeUndefined();
+    expect(received[0].childAgentId).toBeUndefined();
+  });
+
+  it('setScope merges incrementally (does not clear unset fields)', () => {
+    emitter.setScope({ runId: 'run_1' });
+    emitter.setScope({ turnIndex: 2 });
+    emitter.emit({ type: 'content_done' });
+    expect(received[0].runId).toBe('run_1');
+    expect(received[0].turnIndex).toBe(2);
+  });
+
+  it('clearScope resets all scope fields', () => {
+    emitter.setScope({ runId: 'run_1', turnIndex: 3, taskId: 'task_1' });
+    emitter.clearScope();
+    emitter.emit({ type: 'status', message: 'test' });
+    expect(received[0].runId).toBeUndefined();
+    expect(received[0].turnIndex).toBeUndefined();
+    expect(received[0].taskId).toBeUndefined();
+  });
+
+  it('getScope returns current scope as readonly', () => {
+    emitter.setScope({ runId: 'run_x', childAgentId: 'agent_1' });
+    const scope = emitter.getScope();
+    expect(scope.runId).toBe('run_x');
+    expect(scope.childAgentId).toBe('agent_1');
+    expect(scope.turnIndex).toBeUndefined();
+  });
+
+  it('emit scopeOverride takes precedence over scope', () => {
+    emitter.setScope({ runId: 'run_1', turnIndex: 0 });
+    emitter.emit({ type: 'content_delta', text: '' }, { turnIndex: 5 });
+    expect(received[0].runId).toBe('run_1');
+    expect(received[0].turnIndex).toBe(5);
+  });
+
+  it('emit scopeOverride with taskId for background task events', () => {
+    emitter.setScope({ runId: 'run_1' });
+    emitter.emit(
+      { type: 'background_task_spawned', taskId: 't1', label: 'test' },
+      { taskId: 't1' },
+    );
+    expect(received[0].runId).toBe('run_1');
+    expect(received[0].taskId).toBe('t1');
+  });
+
+  it('scope does not affect correlationId (separate mechanism)', () => {
+    emitter.setCorrelationId('req_abc');
+    emitter.setScope({ runId: 'run_1' });
+    emitter.emit({ type: 'run_start' });
+    expect(received[0].correlationId).toBe('req_abc');
+    expect(received[0].runId).toBe('run_1');
+  });
+
+  it('backward compat: emit without scope works as before', () => {
+    emitter.emit({ type: 'status', message: 'hello' });
+    expect(received[0].runId).toBeUndefined();
+    expect(received[0].turnIndex).toBeUndefined();
+    expect(received[0].event.type).toBe('status');
+    expect(received[0].seq).toBe(0);
+    expect(received[0].timestamp).toBeGreaterThan(0);
   });
 });

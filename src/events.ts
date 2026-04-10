@@ -317,6 +317,21 @@ export type CoreEvent =
   | SubagentSpawnedEvent
   | SubagentCompletedEvent;
 
+// ---------------------------------------------------------------------------
+// EventScope -- correlation context for envelope enrichment (Feature 81)
+// ---------------------------------------------------------------------------
+
+/**
+ * Scope context that auto-populates envelope correlation fields.
+ * Set via `CoreEventEmitter.setScope()` and merged into every emitted envelope.
+ */
+export interface EventScope {
+  runId?: string;
+  turnIndex?: number;
+  taskId?: string;
+  childAgentId?: string;
+}
+
 /**
  * Envelope that wraps a CoreEvent with metadata.
  * This is what handlers actually receive.
@@ -333,6 +348,14 @@ export interface CoreEventEnvelope {
   correlationId: string;
   /** The actual event payload. */
   event: CoreEvent;
+  /** Unique ID for this runAgent() invocation. */
+  runId?: string;
+  /** 0-based turn index within the run. */
+  turnIndex?: number;
+  /** Background task or session task ID. */
+  taskId?: string;
+  /** Sub-agent or team member ID. */
+  childAgentId?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -404,6 +427,7 @@ export class CoreEventEmitter {
   private typedHandlers: Map<string, Set<CoreEventHandler>> = new Map();
   private seq = 0;
   private correlationId = '';
+  private scope: EventScope = {};
 
   /** Lazy logger accessor. */
   private log() { return getLogger().child('CoreEventEmitter'); }
@@ -417,15 +441,46 @@ export class CoreEventEmitter {
   }
 
   /**
-   * Emit a CoreEvent to all matching handlers.
-   * The event is wrapped in a CoreEventEnvelope with seq, timestamp, and correlationId.
+   * Merge scope fields for subsequent events.
+   * Only provided keys are updated; unset keys remain unchanged.
    */
-  emit(event: CoreEvent): void {
+  setScope(scope: Partial<EventScope>): void {
+    this.scope = { ...this.scope, ...scope };
+  }
+
+  /**
+   * Reset the scope to an empty object.
+   */
+  clearScope(): void {
+    this.scope = {};
+  }
+
+  /**
+   * Return a readonly copy of the current scope.
+   */
+  getScope(): Readonly<EventScope> {
+    return { ...this.scope };
+  }
+
+  /**
+   * Emit a CoreEvent to all matching handlers.
+   * The event is wrapped in a CoreEventEnvelope with seq, timestamp, correlationId,
+   * and scope fields. An optional scopeOverride merges on top of the current scope.
+   */
+  emit(event: CoreEvent, scopeOverride?: Partial<EventScope>): void {
+    const mergedScope = scopeOverride
+      ? { ...this.scope, ...scopeOverride }
+      : this.scope;
+
     const envelope: CoreEventEnvelope = {
       seq: this.seq++,
       timestamp: Date.now(),
       correlationId: this.correlationId,
       event,
+      runId: mergedScope.runId,
+      turnIndex: mergedScope.turnIndex,
+      taskId: mergedScope.taskId,
+      childAgentId: mergedScope.childAgentId,
     };
 
     // Deliver to global handlers
