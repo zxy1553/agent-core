@@ -116,5 +116,99 @@ export function collectContextSources(input: ContextSourceInput): ContextSourceC
   };
 }
 
-// Re-export types used by callers that may need them
-export type { LLMMessage, LLMToolDefinition, ToolDefinition, ToolSurface, PromptContext, SystemPromptBuildResult };
+// ============================================================================
+// Instruction Layering (AC-79.2)
+// ============================================================================
+
+export type InstructionLayerName =
+  | 'base'
+  | 'mode_instructions'
+  | 'behavioral_guidelines'
+  | 'command_obedience'
+  | 'workflow_protocol'
+  | 'planning_guidelines'
+  | 'memory_guidelines'
+  | 'custom_instructions'
+  | 'agent_instructions';
+
+export interface InstructionLayerInput {
+  baseInstructions: string;
+  customInstructions: string | null;
+  agentInstructions: string | null;
+  modeInstructions: string | null;
+  tools: ToolDefinition[];
+}
+
+export interface InstructionLayers {
+  authoritative: string;
+  includedLayers: InstructionLayerName[];
+  layerCount: number;
+}
+
+export function buildInstructionLayers(input: InstructionLayerInput): InstructionLayers {
+  const includedLayers: InstructionLayerName[] = ['base'];
+
+  const mergedCustom = [
+    input.customInstructions,
+    input.agentInstructions,
+  ].filter(Boolean).join('\n\n') || undefined;
+
+  const ctx: PromptContext = createPromptContext(input.tools, {
+    customInstructions: mergedCustom,
+    modeInstructions: input.modeInstructions ?? undefined,
+  });
+
+  if (input.modeInstructions && input.modeInstructions.trim().length > 0) {
+    includedLayers.push('mode_instructions');
+  }
+
+  includedLayers.push('behavioral_guidelines');
+  includedLayers.push('command_obedience');
+  includedLayers.push('workflow_protocol');
+
+  if (input.tools.some(t => t.name === 'update_plan')) {
+    includedLayers.push('planning_guidelines');
+  }
+  if (input.tools.some(t => t.name === 'save_memory')) {
+    includedLayers.push('memory_guidelines');
+  }
+  if (input.customInstructions && input.customInstructions.trim().length > 0) {
+    includedLayers.push('custom_instructions');
+  }
+  if (input.agentInstructions && input.agentInstructions.trim().length > 0) {
+    includedLayers.push('agent_instructions');
+  }
+
+  const authoritative = buildSystemPromptBundle(input.baseInstructions, ctx).instructions;
+
+  return {
+    authoritative,
+    includedLayers,
+    layerCount: includedLayers.length,
+  };
+}
+
+// ============================================================================
+// Tool Payload Shaping (AC-79.4)
+// ============================================================================
+
+export interface ToolPayloadResult {
+  llmTools: LLMToolDefinition[];
+  toolCount: number;
+  compressionApplied: boolean;
+  tokenEstimate: number;
+  deferredCount: number;
+}
+
+export function shapeToolPayload(surface: ToolSurface): ToolPayloadResult {
+  const llmTools = toLLMToolsFromSurface(surface);
+
+  return {
+    llmTools,
+    toolCount: llmTools.length,
+    compressionApplied: surface.compressionApplied,
+    tokenEstimate: surface.tokenUsed,
+    deferredCount: surface.deferred.length,
+  };
+}
+
