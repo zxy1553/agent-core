@@ -1,0 +1,37 @@
+schema: spec-driven
+
+context: |
+  Project: agent-core - a configuration-driven AI agent runtime
+  Language: TypeScript (strict mode)
+  Build: tsc
+  Test: Jest (TDD workflow, Red-Green-Refactor)
+  Lint: ESLint
+  Architecture: 3-layer (LLM Provider -> Agent Runtime -> Presentation Adapters)
+  Key patterns:
+    - Tools implement ToolDefinition with execute() returning string | ToolResult
+    - Agent is frozen config object, Runner drives execution loop
+    - ConversationSession manages history, compaction, serialization
+    - CoreEvent pub-sub between core and UI
+    - Config is layered JSON with Zod validation
+  Existing features: 82 features implemented (see .codebuddy/feature_list.json)
+  Development workflow: TDD with feature_list.json tracking and progress.md logging
+  Commit format: <type>(<feature-id>): <description>
+
+rules:
+  proposal:
+    - Reference existing features by ID when describing dependencies
+    - Include impact on PRODUCT.md if scope extends product boundary
+    - List non-goals explicitly
+  specs:
+    - Use Given/When/Then format for all scenarios
+    - Each AC from the original workflow should become a Scenario
+    - Use RFC 2119 keywords (MUST/SHALL/SHOULD/MAY)
+  design:
+    - Include TypeScript interface definitions for new types
+    - List new files and modified files
+    - Reference existing source files by path
+    - Include architecture diagrams in ASCII
+  tasks:
+    - Group by implementation phase
+    - Each task should be completable in one TDD cycle
+    - Include test file paths
