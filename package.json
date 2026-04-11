@@ -21,7 +21,12 @@
     "serve:standalone": "npx ts-node scripts/serve.ts",
     "server": "npx ts-node scripts/start-server.ts",
     "server:start": "npx ts-node scripts/start-server.ts",
-    "daemon": "npx ts-node scripts/daemon.ts"
+    "daemon": "npx ts-node scripts/daemon.ts",
+    "tui": "npx ts-node scripts/tui.ts",
+    "cli": "npx ts-node src/cli/index.ts"
+  },
+  "bin": {
+    "agent-core": "./dist/cli/index.js"
   },
   "keywords": [
     "ai",
