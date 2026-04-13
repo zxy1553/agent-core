@@ -35,6 +35,7 @@ export interface SessionActions {
   approve: (requestId: string, approved: boolean) => Promise<void>;
   interrupt: () => Promise<void>;
   newSession: () => Promise<void>;
+  addSystemMessage: (text: string) => void;
 }
 
 export function useSession(): SessionState & SessionActions {
@@ -236,6 +237,13 @@ export function useSession(): SessionState & SessionActions {
     }
   }, []);
 
+  const addSystemMessage = useCallback((text: string) => {
+    setMessages((prev) => [
+      ...prev,
+      { role: 'system', content: text, timestamp: Date.now() },
+    ]);
+  }, []);
+
   return {
     sessionId,
     connected,
@@ -254,5 +262,6 @@ export function useSession(): SessionState & SessionActions {
     approve,
     interrupt,
     newSession,
+    addSystemMessage,
   };
 }

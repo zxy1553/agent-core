@@ -10,6 +10,7 @@
  */
 
 import * as path from 'path';
+import * as net from 'net';
 import { spawn, type ChildProcess } from 'child_process';
 import { getLogger } from '../src/logger';
 import { bootstrap } from '../src/bootstrap';
@@ -27,8 +28,32 @@ function getArg(name: string, def: string): string {
   return idx >= 0 && args[idx + 1] ? args[idx + 1] : def;
 }
 
-const PORT = parseInt(getArg('port', '3001'), 10);
+const PORT_ARG = getArg('port', '');
 const HOST = getArg('host', 'localhost');
+
+// ---------------------------------------------------------------------------
+// Dynamic port discovery
+// ---------------------------------------------------------------------------
+
+/** Find an available port. If preferredPort is given, try it first. */
+function findFreePort(preferredPort?: number): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.on('error', (err: NodeJS.ErrnoException) => {
+      if (err.code === 'EADDRINUSE' && preferredPort) {
+        // Preferred port busy -- fall back to OS-assigned
+        findFreePort().then(resolve).catch(reject);
+      } else {
+        reject(err);
+      }
+    });
+    server.listen(preferredPort ?? 0, HOST, () => {
+      const addr = server.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      server.close(() => resolve(port));
+    });
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Main
@@ -39,6 +64,10 @@ let tuiProcess: ChildProcess | null = null;
 async function main(): Promise<void> {
   // --- Bootstrap the agent ---
   const { config: appConfig, agent, modelDisplay } = await bootstrap();
+
+  // --- Find available port ---
+  const preferredPort = PORT_ARG ? parseInt(PORT_ARG, 10) : 3001;
+  const PORT = await findFreePort(preferredPort);
 
   console.log(`  Agent Core TUI`);
   console.log(`  Provider: ${appConfig.provider || 'default'} | Model: ${modelDisplay}`);

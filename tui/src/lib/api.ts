@@ -124,4 +124,36 @@ export function getSSEUrl(sessionId: string): string {
   return `${BASE_URL}/sessions/${sessionId}/events`;
 }
 
+// ---------------------------------------------------------------------------
+// Session info & messages
+// ---------------------------------------------------------------------------
+
+export interface SessionInfo {
+  sessionId: string;
+  model: string;
+  messageCount: number;
+  turnCount: number;
+  isRunning: boolean;
+}
+
+export async function getSessionInfo(sessionId: string): Promise<SessionInfo> {
+  return request<SessionInfo>(`/sessions/${sessionId}`);
+}
+
+export async function getMessages(sessionId: string): Promise<{ messages: Array<{ role: string; content: string }> }> {
+  return request<{ messages: Array<{ role: string; content: string }> }>(`/sessions/${sessionId}/messages`);
+}
+
+// ---------------------------------------------------------------------------
+// Agents & config
+// ---------------------------------------------------------------------------
+
+export async function getAgents(): Promise<{ agents: Array<{ name: string; description?: string; model?: string }> }> {
+  return request<{ agents: Array<{ name: string; description?: string; model?: string }> }>('/agents');
+}
+
+export async function getConfigInfo(): Promise<Record<string, unknown>> {
+  return request<Record<string, unknown>>('/config');
+}
+
 export { BASE_URL };

@@ -86,7 +86,7 @@ describe('CLI main()', () => {
 
   it('lists all expected command groups in help', async () => {
     await main([]);
-    const groups = ['config', 'mcp', 'model', 'hook', 'plugin', 'skill', 'session', 'agent', 'doctor'];
+    const groups = ['config', 'mcp', 'model', 'hook', 'plugin', 'skill', 'session', 'agent', 'doctor', 'tui'];
     for (const g of groups) {
       expect(stdoutData).toContain(g);
     }

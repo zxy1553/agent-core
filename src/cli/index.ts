@@ -26,6 +26,7 @@ import { registerSkillCommands } from './commands/skill';
 import { registerSessionCommands } from './commands/session';
 import { registerAgentCommands } from './commands/agent';
 import { registerDoctorCommands } from './commands/doctor';
+import { registerTuiCommands } from './commands/tui';
 
 // ---------------------------------------------------------------------------
 // Build the registry
@@ -42,6 +43,7 @@ function buildRegistry(): CommandRegistry {
   registerSessionCommands(registry);
   registerAgentCommands(registry);
   registerDoctorCommands(registry);
+  registerTuiCommands(registry);
   return registry;
 }
 
@@ -109,13 +111,20 @@ export async function main(argv?: string[]): Promise<number> {
   }
 
   // Group-level --help (e.g., agent-core config --help)
+  // For standalone commands (only a group-level entry, no actions), show command help.
   if (hasFlag(parsed.flags, 'help', 'h') && parsed.group && !parsed.action) {
     const cmds = registry.commandsInGroup(parsed.group);
     if (cmds.length === 0) {
       process.stderr.write(`Unknown command: ${parsed.group}\n`);
       return 1;
     }
-    process.stdout.write(formatGroupHelp(parsed.group, cmds) + '\n');
+    // Standalone command? (only one entry and it has empty action)
+    const standalone = cmds.length === 1 && cmds[0].action === '';
+    if (standalone) {
+      process.stdout.write(formatCommandHelp(cmds[0]) + '\n');
+    } else {
+      process.stdout.write(formatGroupHelp(parsed.group, cmds) + '\n');
+    }
     return 0;
   }
 

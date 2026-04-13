@@ -60,6 +60,8 @@ import { URL } from 'url';
 import * as os from 'os';
 import * as path from 'path';
 import * as fs from 'fs';
+import { parseAtFileReferences, expandAtFileReferences } from '../inputExpansion';
+import type { LLMContentPart } from '../llm/types';
 
 function log() {
   return getLogger().child('HTTPAdapter');
@@ -682,10 +684,31 @@ export class HTTPAdapter extends BaseAdapter {
       return;
     }
 
+    // --- @path expansion (same as CLI adapter) ---
+    // Parse and expand @path references before sending to the agent.
+    // Text files are inlined, images become multipart content parts.
+    let agentInput: string | LLMContentPart[] = parsed.content;
+    const atRefs = parseAtFileReferences(parsed.content);
+    if (atRefs.length > 0) {
+      try {
+        const expanded = await expandAtFileReferences(parsed.content);
+        if (expanded.contentParts.length > 0) {
+          agentInput = [
+            { type: 'text', text: expanded.expandedText },
+            ...expanded.contentParts,
+          ];
+        } else {
+          agentInput = expanded.expandedText;
+        }
+      } catch {
+        // Fall back to raw string on expansion failure
+      }
+    }
+
     const result = await state.controller.submit({
       type: 'user_message',
-      content: parsed.content,
-      options: parsed.options,
+      content: agentInput,
+      options: { maxTurns: 30, ...parsed.options },
     });
 
     if (!result.accepted || !result.requestId) {
