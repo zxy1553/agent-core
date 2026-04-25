@@ -18,7 +18,8 @@ import {
 import { ToolErrorType } from '../types';
 import type { ToolResult as ToolResultType, ToolDefinition } from '../types';
 import { runAgent, createRunOptions } from '../runner';
-import { AgentStreamEventType } from '../types';
+import { CoreEventEmitter } from '../events';
+import type { CoreEvent } from '../events';
 import type { Agent } from '../agent';
 import { cleanupClient, initializeClient } from '../client';
 import type { LLMProvider, LLMResponse, LLMStreamEvent } from '../llm';
@@ -433,7 +434,9 @@ describe('Feature 35: Runner integration', () => {
       execute: () => toolResult('LLM content', 'Display content'),
     };
 
-    const events: Array<{ type: string; data?: unknown }> = [];
+    const events: CoreEvent[] = [];
+    const emitter = new CoreEventEmitter();
+    emitter.on((envelope) => events.push(envelope.event));
 
     let streamCallCount = 0;
     const streamMockProvider: LLMProvider = {
@@ -471,23 +474,17 @@ describe('Feature 35: Runner integration', () => {
 
     await runAgent(agent, 'test', createRunOptions({
       stream: true,
-      onEvent: (evt) => {
-        events.push(evt);
-      },
+      emitter,
     }));
 
-    // Find tool_result events
+    // Find tool_call_done events
     const toolResultEvents = events.filter(
-      (e) => e.type === AgentStreamEventType.tool_result,
+      (e) => e.type === 'tool_call_done',
     );
     expect(toolResultEvents.length).toBeGreaterThanOrEqual(1);
-    const data = toolResultEvents[0].data as {
-      toolName: string;
-      result: string;
-      displayContent?: string;
-    };
-    expect(data.toolName).toBe('display_tool');
-    expect(data.result).toBe('LLM content');
-    expect(data.displayContent).toBe('Display content');
+    const evt = toolResultEvents[0] as any;
+    expect(evt.toolName).toBe('display_tool');
+    expect(evt.result).toBe('LLM content');
+    expect(evt.displayContent).toBe('Display content');
   });
 });

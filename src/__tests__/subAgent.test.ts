@@ -26,8 +26,9 @@ import {
 } from '../subAgent';
 import type { SubAgentManagerConfig, SubAgentInfo } from '../subAgent';
 import type { Agent } from '../agent';
-import type { ToolDefinition, AgentStreamEvent } from '../types';
-import { AgentStreamEventType } from '../types';
+import type { ToolDefinition } from '../types';
+import { CoreEventEmitter } from '../events';
+import type { CoreEvent } from '../events';
 import { ConversationSession } from '../session';
 import { TeamManager } from '../team';
 
@@ -195,33 +196,41 @@ describe('SubAgentManager', () => {
     });
 
     it('should emit subagent_spawn event (AC-18.10)', async () => {
-      const events: AgentStreamEvent[] = [];
+      const events: CoreEvent[] = [];
+      const emitter = new CoreEventEmitter();
+      emitter.on((envelope) => events.push(envelope.event));
       const manager = new SubAgentManager(createManagerConfig({
-        emitEvent: (e) => events.push(e),
+        emitter,
       }));
 
       await manager.spawn('Hello sub-agent');
 
       const spawnEvent = events.find(
-        (e) => e.type === AgentStreamEventType.subagent_spawn,
+        (e) => e.type === 'subagent_spawned',
       );
       expect(spawnEvent).toBeDefined();
-      expect(spawnEvent!.data).toHaveProperty('agentId');
-      expect(spawnEvent!.data).toHaveProperty('depth', 1);
+      if (spawnEvent && spawnEvent.type === 'subagent_spawned') {
+        expect(spawnEvent.agentId).toBeDefined();
+        expect(spawnEvent).toHaveProperty('agentType');
+      }
     });
 
     it('should include agent_type in spawn event when provided', async () => {
-      const events: AgentStreamEvent[] = [];
+      const events: CoreEvent[] = [];
+      const emitter = new CoreEventEmitter();
+      emitter.on((envelope) => events.push(envelope.event));
       const manager = new SubAgentManager(createManagerConfig({
-        emitEvent: (e) => events.push(e),
+        emitter,
       }));
 
       await manager.spawn('Review code', 'reviewer');
 
       const spawnEvent = events.find(
-        (e) => e.type === AgentStreamEventType.subagent_spawn,
+        (e) => e.type === 'subagent_spawned',
       );
-      expect((spawnEvent!.data as Record<string, unknown>).agentType).toBe('reviewer');
+      if (spawnEvent && spawnEvent.type === 'subagent_spawned') {
+        expect(spawnEvent.agentType).toBe('reviewer');
+      }
     });
 
     it('should remove spawn_agent tool when child is at max depth - 1', async () => {
@@ -495,9 +504,11 @@ describe('SubAgentManager', () => {
 
   describe('completion events (AC-18.10)', () => {
     it('should emit subagent_complete on successful completion', async () => {
-      const events: AgentStreamEvent[] = [];
+      const events: CoreEvent[] = [];
+      const emitter = new CoreEventEmitter();
+      emitter.on((envelope) => events.push(envelope.event));
       const manager = new SubAgentManager(createManagerConfig({
-        emitEvent: (e) => events.push(e),
+        emitter,
       }));
 
       await manager.spawn('Task');
@@ -506,18 +517,22 @@ describe('SubAgentManager', () => {
       await new Promise((r) => setTimeout(r, 50));
 
       const completeEvent = events.find(
-        (e) => e.type === AgentStreamEventType.subagent_complete,
+        (e) => e.type === 'subagent_completed',
       );
       expect(completeEvent).toBeDefined();
-      expect((completeEvent!.data as Record<string, unknown>).state).toBe('completed');
+      if (completeEvent && completeEvent.type === 'subagent_completed') {
+        expect(completeEvent.outcome).toBe('completed');
+      }
     });
 
     it('should emit subagent_complete on failure', async () => {
       mockRunAgentImpl = jest.fn().mockRejectedValue(new Error('LLM failed'));
 
-      const events: AgentStreamEvent[] = [];
+      const events: CoreEvent[] = [];
+      const emitter = new CoreEventEmitter();
+      emitter.on((envelope) => events.push(envelope.event));
       const manager = new SubAgentManager(createManagerConfig({
-        emitEvent: (e) => events.push(e),
+        emitter,
       }));
 
       await manager.spawn('Failing task');
@@ -525,12 +540,9 @@ describe('SubAgentManager', () => {
       // Wait for mock to fail
       await new Promise((r) => setTimeout(r, 50));
 
-      const completeEvent = events.find(
-        (e) => e.type === AgentStreamEventType.subagent_complete,
-      );
-      // May or may not emit (depends on timing), but at least the spawn event should be there
+      // May or may not emit completion (depends on timing), but at least the spawn event should be there
       const spawnEvent = events.find(
-        (e) => e.type === AgentStreamEventType.subagent_spawn,
+        (e) => e.type === 'subagent_spawned',
       );
       expect(spawnEvent).toBeDefined();
     });

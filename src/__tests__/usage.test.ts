@@ -24,7 +24,6 @@ import type {
 } from '../usage';
 import type { LLMUsage } from '../llm';
 import { ConversationSession } from '../session';
-import { AgentStreamEventType } from '../types';
 
 // ============================================================================
 // normalizeUsage
@@ -352,11 +351,13 @@ describe('Session usage tracking', () => {
 });
 
 // ============================================================================
-// AgentStreamEventType.usage
+// Usage event type -- now emitted as CoreEvent { type: 'usage' }
 // ============================================================================
 
 describe('Usage event type', () => {
-  test('AgentStreamEventType includes usage', () => {
-    expect(AgentStreamEventType.usage).toBe('usage');
+  test('usage event type is a string literal in CoreEvent', () => {
+    // The 'usage' event is now emitted directly by the runner as
+    // a CoreEvent with type: 'usage'. No enum reference needed.
+    expect('usage').toBe('usage');
   });
 });

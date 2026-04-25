@@ -19,7 +19,7 @@
  */
 
 import type { ConversationSession } from './session';
-import type { AgentStreamEvent } from './types';
+import { CoreEventEmitter } from './events';
 import { getLogger } from './logger';
 
 // ---------------------------------------------------------------------------
@@ -54,8 +54,8 @@ export interface TaskContext {
   readonly taskId: string;
   /** The conversation session this task operates on. */
   readonly session: ConversationSession;
-  /** Emit an event to the UI layer. */
-  readonly emitEvent: (event: AgentStreamEvent) => void;
+  /** CoreEventEmitter for typed event distribution. */
+  readonly emitter: CoreEventEmitter;
 }
 
 /**
@@ -87,8 +87,8 @@ export interface SessionTask {
 
 /** Options for spawning a task. */
 export interface SpawnOptions {
-  /** Custom event emitter for this task's events. */
-  emitEvent?: (event: AgentStreamEvent) => void;
+  /** CoreEventEmitter for this task's events. */
+  emitter?: CoreEventEmitter;
 }
 
 // ---------------------------------------------------------------------------
@@ -226,12 +226,12 @@ export class TaskManager {
 
     const id = `task_${Date.now()}_${++taskIdCounter}`;
     const abortController = new AbortController();
-    const emitEvent = options?.emitEvent ?? (() => { /* no-op */ });
+    const emitter = options?.emitter ?? new CoreEventEmitter();
 
     const context: TaskContext = {
       taskId: id,
       session,
-      emitEvent,
+      emitter,
     };
 
     const running = new MutableRunningTask(

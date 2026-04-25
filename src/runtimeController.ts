@@ -313,7 +313,6 @@ export class RuntimeController {
       stream: true,
       session: this._session,
       hooks: bridge.hooks,
-      onEvent: bridge.onEvent,
       signal: abortController.signal,
       emitter: this._emitter,
       ...options,

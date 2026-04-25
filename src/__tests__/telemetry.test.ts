@@ -277,6 +277,36 @@ describe('TelemetryManager', () => {
       const spans = spanExporter.getFinishedSpans();
       expect(spans.length).toBe(0);
     });
+
+    it('should honor AGENT_CORE_DISABLE_TRACING even when telemetry is enabled', async () => {
+      const previous = process.env.AGENT_CORE_DISABLE_TRACING;
+      process.env.AGENT_CORE_DISABLE_TRACING = 'true';
+
+      try {
+        const config: TelemetryConfig = {
+          enabled: true,
+          serviceName: 'agent-core-test',
+          otlpProtocol: 'http',
+        };
+
+        telemetry = new TelemetryManager();
+        await telemetry.initializeForTest(config, spanExporter);
+
+        const sessionSpan = telemetry.startSessionSpan('session-123', {
+          model: 'gpt-4o',
+          provider: 'openai',
+        });
+        sessionSpan.end();
+
+        expect(spanExporter.getFinishedSpans()).toHaveLength(0);
+      } finally {
+        if (previous === undefined) {
+          delete process.env.AGENT_CORE_DISABLE_TRACING;
+        } else {
+          process.env.AGENT_CORE_DISABLE_TRACING = previous;
+        }
+      }
+    });
   });
 
   describe('telemetry hooks integration', () => {
@@ -558,6 +588,62 @@ describe('TelemetryManager', () => {
       expect(llmSpanResult?.parentSpanContext?.spanId).toBe(
         turnSpanResult?.spanContext().spanId,
       );
+    });
+
+    it('should include sanitized previews only when includeSensitiveData is enabled', async () => {
+      await telemetry.shutdown();
+
+      telemetry = new TelemetryManager();
+      await telemetry.initializeForTest({
+        enabled: true,
+        serviceName: 'agent-core-test',
+        otlpProtocol: 'http',
+        includeSensitiveData: true,
+      }, spanExporter);
+
+      const { hooks } = createTelemetryHooks(telemetry, {
+        sessionId: 'hook-session-6',
+        model: 'gpt-4o',
+        provider: 'openai',
+        agentName: 'test-agent',
+        mode: 'execute',
+      });
+
+      const turnCtx = {
+        turnIndex: 0,
+        agentName: 'test-agent',
+        model: 'gpt-4o',
+        toolCallCount: 0,
+        sessionId: 'hook-session-6',
+        userInput: 'summarize this secret prompt',
+      };
+
+      await hooks.onBeforeTurn?.(turnCtx);
+      await hooks.onBeforeToolExec?.('read_file', { path: '/secret.txt', mode: 'full' }, turnCtx);
+      await hooks.onAfterToolExec?.('read_file', { path: '/secret.txt', mode: 'full' }, 'top secret file contents', turnCtx);
+      await hooks.onAfterTurn?.(turnCtx, {
+        content: 'Done',
+        toolCallNames: ['read_file'],
+        finishReason: 'stop',
+        usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+      });
+      await hooks.onRunComplete?.({
+        success: true,
+        output: 'Done',
+        toolCalls: [],
+        sessionId: 'hook-session-6',
+      });
+
+      const spans = spanExporter.getFinishedSpans();
+      const turnSpan = spans.find(s => s.name === 'turn');
+      const toolSpan = spans.find(s => s.name === 'tool_call');
+      const sessionSpan = spans.find(s => s.name === 'session');
+
+      expect(turnSpan?.attributes['turn.user_input_preview']).toBe('summarize this secret prompt');
+      expect(toolSpan?.attributes['tool.args_preview']).toBe('{"path":"/secret.txt","mode":"full"}');
+      expect(toolSpan?.attributes['tool.result_preview']).toBe('top secret file contents');
+      expect(sessionSpan?.attributes['agent.name']).toBe('test-agent');
+      expect(sessionSpan?.attributes['agent.mode']).toBe('execute');
     });
   });
 });

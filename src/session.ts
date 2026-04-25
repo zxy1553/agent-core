@@ -189,9 +189,92 @@ export class ConversationSession {
     }));
   }
 
-  /** Get messages suitable for the next LLM request. */
+  /** Get messages suitable for the next LLM request (with tool-call pairing repair). */
   getMessagesForRequest(): LLMMessage[] {
-    return this.getHistory() as LLMMessage[];
+    const messages = this.getHistory() as LLMMessage[];
+    return ConversationSession.repairToolCallPairing(messages);
+  }
+
+  /**
+   * Ensure every assistant tool_use has a matching tool_result and vice-versa.
+   *
+   * The Anthropic API (and others) require strict pairing: each tool_use ID in
+   * an assistant message must be followed by a tool role message with a matching
+   * toolCallId. Compaction, summarization, or interrupted tool execution can
+   * break this invariant.
+   *
+   * Repairs performed:
+   * 1. Orphaned tool_use (assistant has toolCalls but no matching tool result):
+   *    inject a synthetic tool result "[No result recorded]".
+   * 2. Orphaned tool_result (tool message whose ID does not match any preceding
+   *    assistant toolCall): remove it from the output.
+   */
+  static repairToolCallPairing(messages: LLMMessage[]): LLMMessage[] {
+    const toolCallIds = new Set<string>();
+    const toolResultIds = new Set<string>();
+
+    for (const msg of messages) {
+      if (msg.role === 'assistant' && msg.toolCalls) {
+        for (const tc of msg.toolCalls) {
+          toolCallIds.add(tc.id);
+        }
+      }
+      if (msg.role === 'tool' && msg.toolCallId) {
+        toolResultIds.add(msg.toolCallId);
+      }
+    }
+
+    const missingResults = new Set<string>();
+    for (const id of toolCallIds) {
+      if (!toolResultIds.has(id)) {
+        missingResults.add(id);
+      }
+    }
+    const orphanedResults = new Set<string>();
+    for (const id of toolResultIds) {
+      if (!toolCallIds.has(id)) {
+        orphanedResults.add(id);
+      }
+    }
+
+    if (missingResults.size === 0 && orphanedResults.size === 0) {
+      return messages;
+    }
+
+    if (missingResults.size > 0) {
+      log().warn('Repairing orphaned tool_use (missing tool_result)', {
+        count: missingResults.size,
+        ids: [...missingResults],
+      });
+    }
+    if (orphanedResults.size > 0) {
+      log().warn('Removing orphaned tool_result (no matching tool_use)', {
+        count: orphanedResults.size,
+        ids: [...orphanedResults],
+      });
+    }
+
+    const repaired: LLMMessage[] = [];
+    for (const msg of messages) {
+      if (msg.role === 'tool' && msg.toolCallId && orphanedResults.has(msg.toolCallId)) {
+        continue;
+      }
+      repaired.push(msg);
+
+      if (msg.role === 'assistant' && msg.toolCalls) {
+        for (const tc of msg.toolCalls) {
+          if (missingResults.has(tc.id)) {
+            repaired.push({
+              role: 'tool',
+              content: '[No result recorded]',
+              toolCallId: tc.id,
+            });
+          }
+        }
+      }
+    }
+
+    return repaired;
   }
 
   /** Get the last N messages. */
@@ -475,6 +558,29 @@ export class ConversationSession {
     return { tokensSaved, messagesPruned };
   }
 
+  /**
+   * Find a safe split index in a message array that does not break tool call
+   * round boundaries.  A "tool round" is an assistant message with toolCalls
+   * followed by its matching tool-result messages.  The returned index is the
+   * earliest position >= targetIndex that sits on a round boundary (i.e. just
+   * before a user/assistant/system message, not in the middle of tool results).
+   *
+   * Falls back to targetIndex if the array is too short or no safe boundary
+   * is found within a reasonable scan window.
+   */
+  static findSafeCompactionSplit(messages: LLMMessage[], targetIndex: number): number {
+    if (targetIndex <= 0) return 0;
+    if (targetIndex >= messages.length) return messages.length;
+
+    for (let i = targetIndex; i < messages.length; i++) {
+      const msg = messages[i];
+      if (msg.role !== 'tool') {
+        return i;
+      }
+    }
+    return targetIndex;
+  }
+
   // -----------------------------------------------------------------------
   // Compaction (Stage 2 -- LLM summarization)
   // -----------------------------------------------------------------------
@@ -540,8 +646,18 @@ Output only the summary, no preamble.`;
         return { pruned: true, summarized: false };
       }
 
-      const oldMessages = nonSystemMessages.slice(0, -keepRecentCount);
-      const recentMessages = nonSystemMessages.slice(-keepRecentCount);
+      const rawSplitIndex = nonSystemMessages.length - keepRecentCount;
+      const safeSplitIndex = ConversationSession.findSafeCompactionSplit(
+        nonSystemMessages,
+        rawSplitIndex,
+      );
+      const oldMessages = nonSystemMessages.slice(0, safeSplitIndex);
+      const recentMessages = nonSystemMessages.slice(safeSplitIndex);
+
+      if (oldMessages.length === 0) {
+        return { pruned: true, summarized: false };
+      }
+
       const conversationText = this._buildCompactPrompt(oldMessages);
 
       const request: LLMRequest = {
@@ -593,8 +709,14 @@ Output only the summary, no preamble.`;
       return '';
     }
 
-    const oldMessages = this._record.messages.slice(0, -keepRecentCount);
-    const recentMessages = this._record.messages.slice(-keepRecentCount);
+    const rawSplitIndex = this._record.messages.length - keepRecentCount;
+    const safeSplitIndex = ConversationSession.findSafeCompactionSplit(
+      this._record.messages,
+      rawSplitIndex,
+    );
+    if (safeSplitIndex === 0) return '';
+    const oldMessages = this._record.messages.slice(0, safeSplitIndex);
+    const recentMessages = this._record.messages.slice(safeSplitIndex);
     const summaryPrompt = this._buildCompactPrompt(oldMessages);
 
     const request: LLMRequest = {
@@ -625,7 +747,13 @@ Output only the summary, no preamble.`;
   compactManual(summary: string, keepRecentCount: number = 4): void {
     if (this._record.messages.length <= keepRecentCount) return;
 
-    const recentMessages = this._record.messages.slice(-keepRecentCount);
+    const rawSplitIndex = this._record.messages.length - keepRecentCount;
+    const safeSplitIndex = ConversationSession.findSafeCompactionSplit(
+      this._record.messages,
+      rawSplitIndex,
+    );
+    if (safeSplitIndex === 0) return;
+    const recentMessages = this._record.messages.slice(safeSplitIndex);
     this._record.messages = [
       {
         role: 'system',

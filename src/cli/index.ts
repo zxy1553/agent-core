@@ -27,6 +27,7 @@ import { registerSessionCommands } from './commands/session';
 import { registerAgentCommands } from './commands/agent';
 import { registerDoctorCommands } from './commands/doctor';
 import { registerTuiCommands } from './commands/tui';
+import { registerRunCommands } from './commands/run';
 
 // ---------------------------------------------------------------------------
 // Build the registry
@@ -44,6 +45,7 @@ function buildRegistry(): CommandRegistry {
   registerAgentCommands(registry);
   registerDoctorCommands(registry);
   registerTuiCommands(registry);
+  registerRunCommands(registry);
   return registry;
 }
 

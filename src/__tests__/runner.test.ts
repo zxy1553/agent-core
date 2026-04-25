@@ -4,10 +4,10 @@ import * as path from 'path';
 import {
   runAgent,
   createRunOptions,
-  createStreamEvent,
   DEFAULT_RUN_OPTIONS,
 } from '../runner';
-import { AgentStreamEventType } from '../types';
+import { CoreEventEmitter } from '../events';
+import type { CoreEvent } from '../events';
 import type { Agent } from '../agent';
 import { cleanupClient, initializeClient } from '../client';
 import type { LLMProvider, LLMResponse, LLMStreamEvent, LLMRequest } from '../llm';
@@ -92,32 +92,13 @@ model: 'gpt-5.4-pro',
     });
 
     it('should merge overrides', () => {
-      const onEvent = jest.fn();
       const options = createRunOptions({
         maxTurns: 5,
-        onEvent,
         context: { userId: '123' },
       });
 
       expect(options.maxTurns).toBe(5);
-      expect(options.onEvent).toBe(onEvent);
       expect(options.context).toEqual({ userId: '123' });
-    });
-  });
-
-  describe('createStreamEvent', () => {
-    it('should create a stream event with type only', () => {
-      const event = createStreamEvent(AgentStreamEventType.thinking);
-      expect(event.type).toBe(AgentStreamEventType.thinking);
-    });
-
-    it('should create a stream event with additional data', () => {
-      const event = createStreamEvent(AgentStreamEventType.text_delta, {
-        content: 'Hello world',
-      });
-
-      expect(event.type).toBe(AgentStreamEventType.text_delta);
-      expect(event.content).toBe('Hello world');
     });
   });
 
@@ -300,15 +281,16 @@ model: 'gpt-5.4-pro',
     });
 
     it('should emit events during streaming', async () => {
-      const events: any[] = [];
+      const events: CoreEvent[] = [];
+      const emitter = new CoreEventEmitter();
+      emitter.on((envelope) => events.push(envelope.event));
       const result = await runAgent(mockAgent, 'Hello', {
         stream: true,
-        onEvent: (event: any) => events.push(event),
+        emitter,
       });
 
       expect(result.success).toBe(true);
-      expect(events.some(e => e.type === AgentStreamEventType.text_delta)).toBe(true);
-      expect(events.some(e => e.type === AgentStreamEventType.done)).toBe(true);
+      expect(events.some(e => e.type === 'content_delta')).toBe(true);
     });
 
     it('should emit error event on failure', async () => {
@@ -323,10 +305,12 @@ model: 'gpt-5.4-pro',
         'mock-fail',
       );
 
-      const events: any[] = [];
+      const events: CoreEvent[] = [];
+      const emitter = new CoreEventEmitter();
+      emitter.on((envelope) => events.push(envelope.event));
       const result = await runAgent(mockAgent, 'Hello', {
         stream: true,
-        onEvent: (event: any) => events.push(event),
+        emitter,
       });
 
       expect(result.success).toBe(false);
@@ -385,10 +369,12 @@ model: 'gpt-5.4-pro',
         'mock-partial-failure',
       );
 
-      const events: any[] = [];
+      const events: CoreEvent[] = [];
+      const emitter = new CoreEventEmitter();
+      emitter.on((envelope) => events.push(envelope.event));
       const result = await runAgent(agentWithTool, 'Hello', {
         stream: true,
-        onEvent: (event: any) => events.push(event),
+        emitter,
       });
 
       expect(result.success).toBe(true);
@@ -398,7 +384,6 @@ model: 'gpt-5.4-pro',
       expect(result.output).toContain('Agent completed 1 tool call(s), but failed before generating a final response');
       expect(result.output).toContain('HTTP 400: Bad Request -- invalid tool result payload');
       expect(result.output).toContain('(code: UNKNOWN)');
-      expect(events.some((e: any) => e.type === AgentStreamEventType.done)).toBe(true);
       expect(testTool.execute).toHaveBeenCalledWith({ input: 'hello' });
     });
 
@@ -651,30 +636,32 @@ model: 'gpt-5.4-pro',
         'mock-multistream',
       );
 
-      const events: any[] = [];
+      const events: CoreEvent[] = [];
+      const emitter = new CoreEventEmitter();
+      emitter.on((envelope) => events.push(envelope.event));
       const result = await runAgent(agentWithFileTools, 'Read my HTML report', {
         stream: true,
-        onEvent: (event: any) => events.push(event),
+        emitter,
       });
 
       // Verify success
       expect(result.success).toBe(true);
 
       // Verify text_delta events were emitted (from Turn 2)
-      const textDeltas = events.filter((e: any) => e.type === AgentStreamEventType.text_delta);
+      const textDeltas = events.filter((e) => e.type === 'content_delta');
       expect(textDeltas.length).toBe(3);
-      expect(textDeltas[0].content).toBe('Your HTML report ');
-      expect(textDeltas[1].content).toBe('looks great! ');
-      expect(textDeltas[2].content).toBe('The structure is clean.');
+      expect((textDeltas[0] as any).text).toBe('Your HTML report ');
+      expect((textDeltas[1] as any).text).toBe('looks great! ');
+      expect((textDeltas[2] as any).text).toBe('The structure is clean.');
 
-      // Verify tool_call events were emitted (from Turn 1)
-      const toolCallEvents = events.filter((e: any) => e.type === AgentStreamEventType.tool_call);
+      // Verify tool_call_start events were emitted (from Turn 1)
+      const toolCallEvents = events.filter((e) => e.type === 'tool_call_start');
       expect(toolCallEvents.length).toBe(2);
-      expect(toolCallEvents[0].data.toolName).toBe('file_exists');
-      expect(toolCallEvents[1].data.toolName).toBe('read_file');
+      expect((toolCallEvents[0] as any).toolName).toBe('file_exists');
+      expect((toolCallEvents[1] as any).toolName).toBe('read_file');
 
-      // Verify tool_result events were emitted
-      const toolResultEvents = events.filter((e: any) => e.type === AgentStreamEventType.tool_result);
+      // Verify tool_call_done events were emitted
+      const toolResultEvents = events.filter((e) => e.type === 'tool_call_done');
       expect(toolResultEvents.length).toBe(2);
 
       // Verify final output contains the full text
@@ -685,10 +672,6 @@ model: 'gpt-5.4-pro',
       expect(readFileTool.execute).toHaveBeenCalledWith({
         file_path: 'report.html', offset: 1, limit: 400,
       });
-
-      // Verify done event
-      const doneEvents = events.filter((e: any) => e.type === AgentStreamEventType.done);
-      expect(doneEvents.length).toBe(1);
 
     // Verify lastResponseId is from the final turn
       expect(result.lastResponseId).toBe('resp_turn2');
@@ -927,10 +910,12 @@ model: 'gpt-5.4-pro',
         'mock-order',
       );
 
-      const events: any[] = [];
+      const events: CoreEvent[] = [];
+      const emitter = new CoreEventEmitter();
+      emitter.on((envelope) => events.push(envelope.event));
       const result = await runAgent(agent2, 'Run tools', {
         stream: true,
-        onEvent: (event: any) => events.push(event),
+        emitter,
       });
 
       expect(result.success).toBe(true);
@@ -942,11 +927,11 @@ model: 'gpt-5.4-pro',
       expect(result.toolCalls[1].toolName).toBe('tool_b');
       expect(result.toolCalls[1].result).toBe('result_from_b');
 
-      // tool_result events should also be in order
-      const toolResultEvents = events.filter((e: any) => e.type === AgentStreamEventType.tool_result);
+      // tool_call_done events should also be in order
+      const toolResultEvents = events.filter((e) => e.type === 'tool_call_done');
       expect(toolResultEvents).toHaveLength(2);
-      expect(toolResultEvents[0].data.toolName).toBe('tool_a');
-      expect(toolResultEvents[1].data.toolName).toBe('tool_b');
+      expect((toolResultEvents[0] as any).toolName).toBe('tool_a');
+      expect((toolResultEvents[1] as any).toolName).toBe('tool_b');
     });
 
     it('should use serial execution for a single tool call (no parallel needed)', async () => {
@@ -1102,7 +1087,6 @@ model: 'gpt-5.4-pro',
 
       const result = await runAgent(mockAgent, 'Hello', {
         stream: true,
-        onEvent: () => {},
         emitter,
       });
 

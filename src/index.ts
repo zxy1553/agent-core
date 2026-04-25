@@ -78,6 +78,7 @@ export {
   findBestMatch,
   updateModelRegistryConfig,
   resetModelRegistryConfig,
+  getModelPricing,
   BUILTIN_MODEL_REGISTRY,
   BUILTIN_MODEL_CAPABILITIES,
 } from './modelRegistry';
@@ -97,7 +98,6 @@ export {
 export {
   runAgent,
   createRunOptions,
-  createStreamEvent,
   DEFAULT_RUN_OPTIONS,
 } from './runner';
 

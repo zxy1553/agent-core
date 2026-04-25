@@ -10,8 +10,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import type { Agent } from './agent';
-import type { ToolDefinition, RunOptions, AgentStreamEvent } from './types';
-import { AgentStreamEventType } from './types';
+import type { ToolDefinition, RunOptions } from './types';
+import type { CoreEventEmitter } from './events';
 import { SubAgentManager } from './subAgent';
 import {
   type TeamMessage,
@@ -61,7 +61,7 @@ export interface TeamState {
 export interface TeamManagerConfig {
   parentAgent: Agent;
   parentTools: ToolDefinition[];
-  emitEvent?: (event: AgentStreamEvent) => void;
+  emitter?: CoreEventEmitter;
   parentSignal?: AbortSignal;
   model?: string;
   runOptions?: Partial<RunOptions>;
@@ -131,7 +131,7 @@ function createTeamState(
   const subAgentManager = new SubAgentManager({
     parentAgent: config.parentAgent,
     parentTools: config.parentTools,
-    emitEvent: config.emitEvent,
+    emitter: config.emitter,
     parentSignal: config.parentSignal,
     model: config.model,
     runOptions: config.runOptions,
@@ -307,16 +307,10 @@ export class TeamManager {
       summary: 'Initial task',
     });
 
-    this.emitEvent({
-      type: AgentStreamEventType.subagent_spawn,
-      message: `Team member spawned: ${agentId}`,
-      data: {
-        agentId,
-        subAgentId,
-        teamName: teamFile.name,
-        memberName: member.name,
-        agentType: member.agentType,
-      },
+    this.config.emitter?.emit({
+      type: 'subagent_spawned',
+      agentId,
+      agentType: member.agentType,
     });
 
     return agentId;
@@ -433,8 +427,4 @@ export class TeamManager {
     writeTeamFile(state.teamDir, teamFile);
   }
 
-  private emitEvent(event: AgentStreamEvent): void {
-    if (!this.config.emitEvent) return;
-    this.config.emitEvent(event);
-  }
 }

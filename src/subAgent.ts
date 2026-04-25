@@ -15,8 +15,9 @@
  */
 
 import type { Agent } from './agent';
-import type { ToolDefinition, AgentRunResult, RunOptions, AgentStreamEvent } from './types';
-import { AgentStreamEventType, ToolErrorType } from './types';
+import type { ToolDefinition, AgentRunResult, RunOptions } from './types';
+import { ToolErrorType } from './types';
+import type { CoreEventEmitter } from './events';
 import { ConversationSession } from './session';
 import { runAgent } from './runner';
 import { getLogger } from './logger';
@@ -75,8 +76,8 @@ export interface SubAgentManagerConfig {
   parentAgent: Agent;
   /** Tools available to the parent (sub-agents inherit a subset). */
   parentTools: ToolDefinition[];
-  /** Emit a stream event upward to the parent's event handler. */
-  emitEvent?: (event: AgentStreamEvent) => void;
+  /** CoreEventEmitter for event distribution to parent. */
+  emitter?: CoreEventEmitter;
   /** AbortSignal from the parent -- propagated to all sub-agents. */
   parentSignal?: AbortSignal;
   /** Model override for sub-agents. */
@@ -252,15 +253,11 @@ export class SubAgentManager {
     this.agents.set(id, info);
 
     // Emit spawn event
-    this.emitEvent({
-      type: AgentStreamEventType.subagent_spawn,
-      message: `Sub-agent spawned: ${id}`,
-      data: {
-        agentId: id,
-        depth: childDepth,
-        agentType: spawnOptions.agentType || 'default',
-        task: message.substring(0, 200),
-      },
+    this.config.emitter?.emit({
+      type: 'subagent_spawned',
+      agentId: id,
+      agentType: spawnOptions.agentType || 'default',
+      parentAgentId: this.config.parentAgent.name,
     });
 
     log().info('Sub-agent spawned', {
@@ -504,15 +501,11 @@ export class SubAgentManager {
         info.state = result.success ? 'completed' : 'failed';
         info.result = result;
 
-        this.emitEvent({
-          type: AgentStreamEventType.subagent_complete,
-          message: `Sub-agent ${id} ${info.state}`,
-          data: {
-            agentId: id,
-            state: info.state,
-            outputLength: result.output?.length ?? 0,
-            toolCallCount: result.toolCalls?.length ?? 0,
-          },
+        this.config.emitter?.emit({
+          type: 'subagent_completed',
+          agentId: id,
+          outcome: result.success ? 'completed' : 'failed',
+          result: result.output,
         });
 
         log().info('Sub-agent completed', {
@@ -580,20 +573,6 @@ export class SubAgentManager {
     return Math.max(MIN_WAIT_TIMEOUT_MS, Math.min(MAX_WAIT_TIMEOUT_MS, timeoutMs));
   }
 
-  /**
-   * Emit an event through the parent's event handler.
-   */
-  private emitEvent(event: AgentStreamEvent): void {
-    if (this.config.emitEvent) {
-      try {
-        this.config.emitEvent(event);
-      } catch (err) {
-        log().warn('Error in sub-agent event emitter', {
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
-    }
-  }
 }
 
 // ---------------------------------------------------------------------------

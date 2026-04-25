@@ -53,6 +53,7 @@ import { ConversationSession } from '../session';
 import { getLogger } from '../logger';
 import { RuntimeController } from '../runtimeController';
 import { ApprovalController } from '../approvalController';
+import { getModelDisplayList } from '../modelRegistry';
 import { ContextRuntime, DefaultCompactionPolicy } from '../contextRuntime';
 import type { ContextRuntimeConfig } from '../contextRuntime';
 import http, { IncomingMessage, ServerResponse, Server } from 'http';
@@ -226,6 +227,9 @@ export class HTTPAdapter extends BaseAdapter {
   // SSE client ID counter (global across all sessions)
   private _nextClientId = 0;
 
+  // Model override (set via POST /config/model, used for new sessions and runs)
+  private _modelOverride: string | null = null;
+
   constructor(agent: Agent, options: HTTPAdapterOptions = {}) {
     super(agent, options);
 
@@ -271,6 +275,11 @@ export class HTTPAdapter extends BaseAdapter {
   /** Number of events in the default session's replay buffer. */
   get eventBufferSize(): number {
     return this._getDefaultState().controller.getSessionInfo().eventBufferSize;
+  }
+
+  /** Effective model (override or agent default). */
+  private get _effectiveModel(): string {
+    return this._modelOverride || this.agent.model;
   }
 
   /** Number of active sessions. */
@@ -385,11 +394,23 @@ export class HTTPAdapter extends BaseAdapter {
       if (url.pathname === '/config' && method === 'GET') {
         return this._handleGetConfig(res);
       }
+      if (url.pathname === '/models' && method === 'GET') {
+        return this._handleListModels(res);
+      }
+      if (url.pathname === '/config/model' && method === 'POST') {
+        return await this._handleSetModel(req, res);
+      }
       if (url.pathname === '/workspace' && method === 'GET') {
         return this._handleGetWorkspace(res);
       }
       if (url.pathname === '/workspace' && method === 'POST') {
         return await this._handleSetWorkspace(req, res);
+      }
+      if (url.pathname === '/workspace/files' && method === 'GET') {
+        return this._handleListFiles(url, res);
+      }
+      if (url.pathname === '/workspace/file' && method === 'GET') {
+        return this._handleReadFile(url, res);
       }
 
       // --- Legacy flat endpoints (route to default session) ---
@@ -510,7 +531,7 @@ export class HTTPAdapter extends BaseAdapter {
   // -----------------------------------------------------------------------
 
   private _handleCreateSession(res: ServerResponse): void {
-    const session = new ConversationSession({ model: this.agent.model });
+    const session = new ConversationSession({ model: this._effectiveModel });
     const state = new SessionState(
       this.agent,
       session,
@@ -705,10 +726,11 @@ export class HTTPAdapter extends BaseAdapter {
       }
     }
 
+    const modelOpts = this._modelOverride ? { model: this._modelOverride } : {};
     const result = await state.controller.submit({
       type: 'user_message',
       content: agentInput,
-      options: { maxTurns: 30, ...parsed.options },
+      options: { maxTurns: 30, ...modelOpts, ...parsed.options },
     });
 
     if (!result.accepted || !result.requestId) {
@@ -788,7 +810,7 @@ export class HTTPAdapter extends BaseAdapter {
     }
 
     // Create new default session
-    const newSession = new ConversationSession({ model: this.agent.model });
+    const newSession = new ConversationSession({ model: this._effectiveModel });
     const newState = new SessionState(
       this.agent,
       newSession,
@@ -842,7 +864,7 @@ export class HTTPAdapter extends BaseAdapter {
     const config = this.config;
     if (config) {
       sendJSON(res, 200, {
-        model: config.model,
+        model: this._effectiveModel,
         provider: config.provider,
         mode: config.mode,
         tools: config.tools,
@@ -852,12 +874,56 @@ export class HTTPAdapter extends BaseAdapter {
     } else {
       // Config may not be provided via options
       sendJSON(res, 200, {
-        model: this.agent.model,
+        model: this._effectiveModel,
         provider: undefined,
         workspace: process.cwd(),
         note: 'Config not available via adapter options',
       });
     }
+  }
+
+  // -----------------------------------------------------------------------
+  // GET /models -- list available models
+  // -----------------------------------------------------------------------
+
+  private _handleListModels(res: ServerResponse): void {
+    try {
+      const entries = getModelDisplayList();
+      sendJSON(res, 200, {
+        models: entries.map(e => ({
+          model: e.model,
+          provider: e.provider,
+          display: e.display,
+        })),
+        current: this._effectiveModel,
+      });
+    } catch {
+      sendJSON(res, 200, { models: [], current: this._effectiveModel });
+    }
+  }
+
+  // -----------------------------------------------------------------------
+  // POST /config/model -- switch active model
+  // -----------------------------------------------------------------------
+
+  private async _handleSetModel(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await readBody(req);
+    let parsed: { model?: string };
+    try {
+      parsed = JSON.parse(body);
+    } catch {
+      sendJSON(res, 400, { error: 'Invalid JSON' });
+      return;
+    }
+
+    if (!parsed.model || typeof parsed.model !== 'string') {
+      sendJSON(res, 400, { error: 'Missing required field: model' });
+      return;
+    }
+
+    this._modelOverride = parsed.model;
+    log().info('Model override set', { model: parsed.model });
+    sendJSON(res, 200, { ok: true, model: parsed.model });
   }
 
   // -----------------------------------------------------------------------
@@ -871,6 +937,125 @@ export class HTTPAdapter extends BaseAdapter {
       current: cwd,
       recent: [cwd],
     });
+  }
+
+  // -----------------------------------------------------------------------
+  // GET /workspace/files?path=... -- list directory contents
+  // -----------------------------------------------------------------------
+
+  private _handleListFiles(url: URL, res: ServerResponse): void {
+    const cwd = process.cwd();
+    const relPath = url.searchParams.get('path') || '.';
+    const absPath = path.resolve(cwd, relPath);
+
+    // Security: must stay within workspace
+    if (!absPath.startsWith(cwd)) {
+      sendJSON(res, 403, { error: 'Path outside workspace' });
+      return;
+    }
+
+    try {
+      const stat = fs.statSync(absPath);
+      if (!stat.isDirectory()) {
+        sendJSON(res, 400, { error: 'Not a directory' });
+        return;
+      }
+
+      const entries = fs.readdirSync(absPath, { withFileTypes: true });
+      const result: Array<{ name: string; type: 'file' | 'dir'; size?: number }> = [];
+
+      // Directories first, then files, alphabetical within each group
+      const dirs: typeof result = [];
+      const files: typeof result = [];
+
+      for (const entry of entries) {
+        // Skip hidden/system entries
+        if (entry.name.startsWith('.') && entry.name !== '.env') continue;
+        if (entry.name === 'node_modules') continue;
+
+        if (entry.isDirectory()) {
+          dirs.push({ name: entry.name, type: 'dir' });
+        } else if (entry.isFile()) {
+          try {
+            const fileStat = fs.statSync(path.join(absPath, entry.name));
+            files.push({ name: entry.name, type: 'file', size: fileStat.size });
+          } catch {
+            files.push({ name: entry.name, type: 'file' });
+          }
+        }
+      }
+
+      dirs.sort((a, b) => a.name.localeCompare(b.name));
+      files.sort((a, b) => a.name.localeCompare(b.name));
+
+      sendJSON(res, 200, {
+        path: path.relative(cwd, absPath) || '.',
+        entries: [...dirs, ...files],
+      });
+    } catch (err) {
+      sendJSON(res, 500, { error: `Failed to list: ${err instanceof Error ? err.message : String(err)}` });
+    }
+  }
+
+  // -----------------------------------------------------------------------
+  // GET /workspace/file?path=... -- read file content
+  // -----------------------------------------------------------------------
+
+  private _handleReadFile(url: URL, res: ServerResponse): void {
+    const cwd = process.cwd();
+    const relPath = url.searchParams.get('path') || '';
+    if (!relPath) {
+      sendJSON(res, 400, { error: 'Missing path parameter' });
+      return;
+    }
+
+    const absPath = path.resolve(cwd, relPath);
+
+    // Security: must stay within workspace
+    if (!absPath.startsWith(cwd)) {
+      sendJSON(res, 403, { error: 'Path outside workspace' });
+      return;
+    }
+
+    try {
+      const stat = fs.statSync(absPath);
+      if (!stat.isFile()) {
+        sendJSON(res, 400, { error: 'Not a file' });
+        return;
+      }
+
+      // Limit to 500KB for safety
+      if (stat.size > 512_000) {
+        sendJSON(res, 200, {
+          path: path.relative(cwd, absPath),
+          size: stat.size,
+          truncated: true,
+          content: fs.readFileSync(absPath, 'utf-8').slice(0, 100_000),
+        });
+        return;
+      }
+
+      // Detect binary
+      const buffer = fs.readFileSync(absPath);
+      const isBinary = buffer.some((b, i) => i < 8192 && b === 0);
+      if (isBinary) {
+        sendJSON(res, 200, {
+          path: path.relative(cwd, absPath),
+          size: stat.size,
+          binary: true,
+          content: null,
+        });
+        return;
+      }
+
+      sendJSON(res, 200, {
+        path: path.relative(cwd, absPath),
+        size: stat.size,
+        content: buffer.toString('utf-8'),
+      });
+    } catch (err) {
+      sendJSON(res, 500, { error: `Failed to read: ${err instanceof Error ? err.message : String(err)}` });
+    }
   }
 
   // -----------------------------------------------------------------------
@@ -910,7 +1095,7 @@ export class HTTPAdapter extends BaseAdapter {
       this._sessions.clear();
 
       // Create a fresh default session for the new workspace
-      const newSession = new ConversationSession({ model: this.agent.model });
+      const newSession = new ConversationSession({ model: this._effectiveModel });
       this._defaultSessionId = newSession.id;
       this._sessions.set(
         newSession.id,
@@ -962,7 +1147,14 @@ function writeSSEEvent(res: ServerResponse, envelope: CoreEventEnvelope): void {
   if (res.writableEnded) return;
 
   const eventType = envelope.event.type;
-  const data = JSON.stringify(envelope);
+  // Serialize with Error handling -- JSON.stringify(Error) produces "{}",
+  // so we need to convert Error objects to plain objects for transmission.
+  const data = JSON.stringify(envelope, (_key, value) => {
+    if (value instanceof Error) {
+      return { message: value.message, name: value.name, stack: value.stack };
+    }
+    return value;
+  });
 
   res.write(`id: ${envelope.seq}\n`);
   res.write(`event: ${eventType}\n`);

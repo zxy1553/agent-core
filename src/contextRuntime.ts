@@ -172,8 +172,25 @@ export class DefaultCompactionPolicy implements CompactionPolicy {
         };
       }
 
-      const oldMessages = nonSystemMessages.slice(0, -keepRecentCount);
-      const recentMessages = nonSystemMessages.slice(-keepRecentCount);
+      const rawSplitIndex = nonSystemMessages.length - keepRecentCount;
+      const safeSplitIndex = ConversationSession.findSafeCompactionSplit(
+        nonSystemMessages,
+        rawSplitIndex,
+      );
+      const oldMessages = nonSystemMessages.slice(0, safeSplitIndex);
+      const recentMessages = nonSystemMessages.slice(safeSplitIndex);
+
+      if (oldMessages.length === 0) {
+        warnings.push('Safe split left no messages to summarize');
+        return {
+          method: 'prune',
+          beforeTokens,
+          afterTokens: afterPrune,
+          freedTokens: beforeTokens - afterPrune,
+          summaryInserted: false,
+          warnings,
+        };
+      }
       const conversationText = session.buildCompactPrompt(oldMessages);
 
       const request: LLMRequest = {

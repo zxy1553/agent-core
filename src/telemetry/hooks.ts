@@ -47,6 +47,10 @@ export interface TelemetryHookOptions {
   model: string;
   /** Provider name (e.g. "openai", "anthropic"). */
   provider: string;
+  /** Current agent name for top-level run grouping. */
+  agentName?: string;
+  /** Current collaboration mode (plan/code/execute). */
+  mode?: string;
 }
 
 /**
@@ -101,6 +105,11 @@ export function createTelemetryHooks(
   state.sessionSpan = telemetry.startSessionSpan(options.sessionId, {
     model: options.model,
     provider: options.provider,
+    agentName: options.agentName,
+    mode: options.mode,
+    extraAttributes: {
+      'telemetry.source': 'agent-core',
+    },
   });
 
   log().debug('Telemetry session span created', {
@@ -118,7 +127,17 @@ export function createTelemetryHooks(
         state.turnSpan = null;
       }
 
-      state.turnSpan = telemetry.startTurnSpan(state.sessionSpan, ctx.turnIndex);
+      const userInputPreview = telemetry.shouldIncludeSensitiveData()
+        ? serializePreview(ctx.userInput)
+        : undefined;
+      state.turnSpan = telemetry.startTurnSpanWithAttributes(state.sessionSpan, ctx.turnIndex, {
+        'agent.name': ctx.agentName,
+        'gen_ai.request.model': ctx.model,
+        'session.id': ctx.sessionId,
+      });
+      if (userInputPreview) {
+        state.turnSpan.setAttribute('turn.user_input_preview', userInputPreview);
+      }
       telemetry.recordTurnStart();
 
       log().debug('Telemetry turn span started', { turn: ctx.turnIndex });
@@ -149,14 +168,18 @@ export function createTelemetryHooks(
 
     onBeforeToolExec(
       toolName: string,
-      _args: Record<string, unknown>,
+      args: Record<string, unknown>,
       _ctx: TurnContext,
     ): boolean {
       const parentSpan = state.turnSpan || state.sessionSpan;
       if (!parentSpan) return true;
 
       const key = `${toolName}:${Date.now()}`;
-      const span = telemetry.startToolSpan(parentSpan, toolName);
+      const span = telemetry.startToolSpan(parentSpan, toolName, {
+        'tool.args_preview': telemetry.shouldIncludeSensitiveData()
+          ? serializePreview(args)
+          : undefined,
+      });
       state.toolSpans.set(key, { span, startTime: Date.now() });
 
       log().debug('Telemetry tool span started', { tool: toolName, key });
@@ -196,6 +219,12 @@ export function createTelemetryHooks(
 
       matchedEntry.span.setAttribute('tool.success', !isError);
       matchedEntry.span.setAttribute('tool.duration_ms', durationMs);
+      if (telemetry.shouldIncludeSensitiveData()) {
+        const resultPreview = serializePreview(result);
+        if (resultPreview) {
+          matchedEntry.span.setAttribute('tool.result_preview', resultPreview);
+        }
+      }
       if (isError) {
         matchedEntry.span.setStatus({
           code: SpanStatusCode.ERROR,
@@ -266,4 +295,25 @@ export function createTelemetryHooks(
     getSessionSpan: () => state.sessionSpan,
     getTurnSpan: () => state.turnSpan,
   };
+}
+
+function serializePreview(value: unknown, maxLength: number = 240): string | undefined {
+  if (value === undefined) return undefined;
+
+  const raw = typeof value === 'string'
+    ? value
+    : safeJsonStringify(value);
+  const normalized = raw.replace(/\s+/g, ' ').trim();
+
+  if (!normalized) return undefined;
+  if (normalized.length <= maxLength) return normalized;
+  return `${normalized.slice(0, maxLength)}...`;
+}
+
+function safeJsonStringify(value: unknown): string {
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
 }

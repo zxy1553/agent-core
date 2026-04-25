@@ -5,11 +5,12 @@
  * Supports three output formats:
  * - text: plain text (default)
  * - json: structured JSON with response, stats, error
- * - stream-json: JSONL events in real-time
+ * - stream-json: JSONL events (system/assistant/result/log) -- the native
+ *   streaming protocol, compatible with Claude Code stream-json format
  *
  * Design:
  * - Pure logic module (no process.exit, no process.stdin reads)
- * - Entry point (chat.ts or separate bin) handles I/O and process lifecycle
+ * - Entry point (CLI `run` command or separate bin) handles I/O and process lifecycle
  * - All tools auto-approved in headless mode
  * - Uses CoreEventEmitter + createEventBridge for event-driven execution
  *
@@ -17,6 +18,7 @@
  * - Gemini CLI nonInteractiveCli.ts + headless.md
  * - Codex `codex exec PROMPT`
  * - OpenCode headless API server
+ * - Claude Code pipe mode protocol
  */
 
 import type { Agent } from './agent';
@@ -31,6 +33,11 @@ import { runAgent } from './runner';
 import { getLogger } from './logger';
 import { TaskManager, TaskKind } from './task';
 import type { SessionTask, TaskContext, TaskResult } from './task';
+import {
+  serializeCoreEvent,
+  toJsonLine,
+} from './streamProtocol';
+import type { StreamEvent } from './streamProtocol';
 
 function log() {
   return getLogger().child('Headless');
@@ -67,7 +74,8 @@ export interface HeadlessOptions {
   signal?: AbortSignal;
   /**
    * Callback for stream-json format: receives each JSONL line as it is produced.
-   * If not provided in stream-json mode, events are collected internally.
+   * Lines follow the stream protocol (system/assistant/result/log events).
+   * If not provided, events are collected internally in streamEvents[].
    */
   onStreamEvent?: (line: string) => void;
   /** Additional RunOptions overrides. */
@@ -186,19 +194,18 @@ export async function runHeadless(
   const session = new ConversationSession({ model: model ?? agent.model });
   const emitter = new CoreEventEmitter();
   const streamEvents: string[] = [];
+  const isStreaming = outputFormat === 'stream-json';
 
-  // In stream-json mode, subscribe to events and emit JSONL lines
-  if (outputFormat === 'stream-json') {
+  // In stream-json mode, serialize CoreEvents to the stream protocol format
+  if (isStreaming) {
     emitter.on((envelope: CoreEventEnvelope) => {
-      const line = JSON.stringify({
-        ...envelope.event,
-        type: envelope.event.type,
-        seq: envelope.seq,
-        timestamp: envelope.timestamp,
-      });
-      streamEvents.push(line);
-      if (onStreamEvent) {
-        onStreamEvent(line);
+      const events: StreamEvent[] = serializeCoreEvent(envelope);
+      for (const se of events) {
+        const line = toJsonLine(se);
+        streamEvents.push(line);
+        if (onStreamEvent) {
+          onStreamEvent(line);
+        }
       }
     });
   }
@@ -213,10 +220,10 @@ export async function runHeadless(
 
   const runOpts: RunOptions = {
     maxTurns,
-    stream: outputFormat === 'stream-json',
+    stream: isStreaming,
     session,
     hooks: bridge.hooks,
-    onEvent: bridge.onEvent,
+    emitter,
     signal,
     model,
     ...extraRunOptions,
@@ -245,7 +252,7 @@ export async function runHeadless(
     const running = await taskManager.spawn(
       regularTask,
       session,
-      { emitEvent: bridge.onEvent },
+      { emitter },
     );
 
     // Link external signal to TaskManager abort
@@ -274,7 +281,7 @@ export async function runHeadless(
         toolCalls: [],
         sessionId: session.id,
         error: errorMsg,
-        streamEvents: outputFormat === 'stream-json' ? streamEvents : undefined,
+        streamEvents: isStreaming ? streamEvents : undefined,
       };
     }
     result = capturedResult;
@@ -289,7 +296,7 @@ export async function runHeadless(
       toolCalls: [],
       sessionId: session.id,
       error: error.message,
-      streamEvents: outputFormat === 'stream-json' ? streamEvents : undefined,
+      streamEvents: isStreaming ? streamEvents : undefined,
     };
   }
 
@@ -311,7 +318,7 @@ export async function runHeadless(
     sessionId: result.sessionId ?? session.id,
     usage,
     error: result.error?.message,
-    streamEvents: outputFormat === 'stream-json' ? streamEvents : undefined,
+    streamEvents: isStreaming ? streamEvents : undefined,
   };
 }
 

@@ -5,8 +5,7 @@ import type {
   LLMResponse,
   LLMToolCall,
 } from './llm';
-import type { AgentStreamEvent } from './types';
-import { AgentStreamEventType } from './types';
+import type { CoreEventEmitter } from './events';
 import {
   validateWorkflowCompletion,
   validateCommandObedience,
@@ -18,6 +17,11 @@ import {
 import { getLogger } from './logger';
 
 function log() { return getLogger().child('TurnLoop'); }
+
+/** Safe JSON parse helper. */
+function safeParseJson(str: string): Record<string, unknown> {
+  try { return JSON.parse(str); } catch { return {}; }
+}
 
 export interface TurnRuntimeState {
   turnIndex: number;
@@ -45,7 +49,7 @@ export interface ExecuteProviderTurnParams {
   provider: LLMProvider;
   request: LLMRequest;
   stream: boolean;
-  emitEvent: (event: AgentStreamEvent) => void;
+  emitter: CoreEventEmitter;
   ensureToolCallId: (
     toolCall: LLMToolCall,
     index: number,
@@ -93,7 +97,7 @@ export function advanceTurnRuntimeState(
 export async function executeStreamTurn(
   provider: LLMProvider,
   request: LLMRequest,
-  emitEvent: (event: AgentStreamEvent) => void,
+  emitter: CoreEventEmitter,
   ensureToolCallId: (
     toolCall: LLMToolCall,
     index: number,
@@ -121,27 +125,24 @@ export async function executeStreamTurn(
       case 'content_delta':
         if (event.contentDelta) {
           turnContent += event.contentDelta;
-          emitEvent({
-            type: AgentStreamEventType.text_delta,
-            content: event.contentDelta,
-            message: event.contentDelta,
+          emitter.emit({
+            type: 'content_delta',
+            text: event.contentDelta,
           });
         }
         break;
 
       case 'content_done':
-        emitEvent({
-          type: AgentStreamEventType.text_done,
-          message: 'Text output completed',
+        emitter.emit({
+          type: 'content_done',
         });
         break;
 
       case 'thinking_delta':
         if (event.thinkingDelta) {
-          emitEvent({
-            type: AgentStreamEventType.thinking,
-            content: event.thinkingDelta,
-            message: event.thinkingDelta,
+          emitter.emit({
+            type: 'thinking_delta',
+            text: event.thinkingDelta,
           });
         }
         break;
@@ -173,14 +174,13 @@ export async function executeStreamTurn(
             responseId,
           );
           turnToolCalls.push(normalizedToolCall);
-          emitEvent({
-            type: AgentStreamEventType.tool_call,
-            message: `Calling tool: ${normalizedToolCall.function.name}`,
-            data: {
-              toolName: normalizedToolCall.function.name,
-              args: normalizedToolCall.function.arguments,
-              callId: normalizedToolCall.id,
-            },
+          emitter.emit({
+            type: 'tool_call_start',
+            toolName: normalizedToolCall.function.name,
+            args: typeof normalizedToolCall.function.arguments === 'string'
+              ? safeParseJson(normalizedToolCall.function.arguments)
+              : (normalizedToolCall.function.arguments as Record<string, unknown> ?? {}),
+            callId: normalizedToolCall.id,
           });
         }
         break;
@@ -206,8 +206,8 @@ export async function executeStreamTurn(
         break;
 
       case 'error':
-        emitEvent({
-          type: AgentStreamEventType.error,
+        emitter.emit({
+          type: 'error',
           message: event.error || 'Unknown streaming error',
         });
         break;
@@ -234,9 +234,9 @@ export async function executeStreamTurn(
 export async function executeProviderTurn(
   params: ExecuteProviderTurnParams,
 ): Promise<ExecutedTurnResult> {
-  const { provider, request, stream, emitEvent, ensureToolCallId } = params;
+  const { provider, request, stream, emitter, ensureToolCallId } = params;
   if (stream) {
-    return executeStreamTurn(provider, request, emitEvent, ensureToolCallId);
+    return executeStreamTurn(provider, request, emitter, ensureToolCallId);
   }
 
   const response: LLMResponse = await provider.complete(request);

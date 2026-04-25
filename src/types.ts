@@ -154,66 +154,11 @@ export interface ToolApprovalResult {
 }
 
 // ---------------------------------------------------------------------------
-// Stream events
+// Stream events (REMOVED -- use CoreEvent from events.ts)
+// AgentStreamEventType and AgentStreamEvent were removed in the
+// CoreEvent unification refactor. All event producers now emit
+// typed CoreEvent directly via CoreEventEmitter.
 // ---------------------------------------------------------------------------
-
-/**
- * Agent stream event types
- *
- * @deprecated Use CoreEvent from events.ts instead.
- * Retained for backward compatibility with the event bridge.
- */
-export enum AgentStreamEventType {
-  thinking = 'thinking',
-  text_delta = 'text_delta',
-  text_done = 'text_done',
-  tool_call = 'tool_call',
-  tool_result = 'tool_result',
-  tool_approval = 'tool_approval',
-  turn_complete = 'turn_complete',
-  agent_updated = 'agent_updated',
-  plan_update = 'plan_update',
-  status = 'status',
-  turn_diff = 'turn_diff',
-  lint_error = 'lint_error',
-  format_done = 'format_done',
-  usage = 'usage',
-  error = 'error',
-  web_search_call = 'web_search_call',
-  model_fallback = 'model_fallback',
-  subagent_spawn = 'subagent_spawn',
-  subagent_complete = 'subagent_complete',
-  background_task_spawned = 'background_task_spawned',
-  background_task_progress = 'background_task_progress',
-  background_task_completed = 'background_task_completed',
-  background_task_failed = 'background_task_failed',
-  background_task_aborted = 'background_task_aborted',
-  tools_injected = 'tools_injected',
-  tool_surface_changed = 'tool_surface_changed',
-  runtime_recovery = 'runtime_recovery',
-  done = 'done',
-}
-
-/**
- * Agent stream event
- *
- * @deprecated Use CoreEvent from events.ts instead.
- * The event bridge in events.ts translates these to typed CoreEvent.
- */
-export interface AgentStreamEvent {
-  type: AgentStreamEventType;
-  content?: string;
-  message?: string;
-  data?: unknown;
-  toolCall?: {
-    name: string;
-    arguments: string;
-  };
-  toolResult?: unknown;
-  error?: string;
-  rawResponse?: unknown;
-  timestamp?: number;
-}
 
 /**
  * Agent run result
@@ -360,7 +305,6 @@ import type { ContextRuntime } from './contextRuntime';
  */
 export interface RunOptions<TContext = unknown> {
   context?: TContext;
-  onEvent?: (event: AgentStreamEvent) => void;
   onProgress?: (message: string) => void;
   maxTurns?: number;
   model?: string;
@@ -371,7 +315,7 @@ export interface RunOptions<TContext = unknown> {
    * Enable streaming mode.
    *
    * When true, the runner uses `provider.stream()` and emits real-time
-   * events (text deltas, tool calls, etc.) through `onEvent`.
+   * events (text deltas, tool calls, etc.) through the `emitter`.
    * When false (default), the runner uses `provider.complete()` and
    * returns the full result synchronously.
    */
@@ -463,8 +407,10 @@ export interface RunOptions<TContext = unknown> {
   contextRuntime?: ContextRuntime;
 
   /**
-   * Optional CoreEventEmitter for enriched event correlation (Feature 81).
-   * When provided, the runner sets scope (runId, turnIndex) on the emitter.
+   * CoreEventEmitter for typed event distribution.
+   * The runner emits all lifecycle events (content_delta, tool_call_start,
+   * usage, status, etc.) directly on this emitter. If not provided,
+   * a transient no-op emitter is used internally.
    */
   emitter?: import('./events').CoreEventEmitter;
 }

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { Attributes } from '@opentelemetry/api';
 
 /**
  * Telemetry configuration schema
@@ -10,6 +11,8 @@ export const TelemetryConfigSchema = z.object({
   otlpProtocol: z.enum(['grpc', 'http']).default('http'),
   attributes: z.record(z.string(), z.string()).optional(),
   exportInterval: z.number().default(5000),
+  includeSensitiveData: z.boolean().default(false),
+  flushOnShutdown: z.boolean().default(true),
 });
 
 export type TelemetryConfig = z.infer<typeof TelemetryConfigSchema>;
@@ -20,4 +23,7 @@ export type TelemetryConfig = z.infer<typeof TelemetryConfigSchema>;
 export interface SessionAttributes {
   model: string;
   provider: string;
+  agentName?: string;
+  mode?: string;
+  extraAttributes?: Attributes;
 }

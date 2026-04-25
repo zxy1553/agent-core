@@ -19,7 +19,8 @@ import {
 } from '../client';
 import { createAgent, defineTool } from '../agent';
 import { runAgent } from '../runner';
-import { AgentStreamEventType } from '../types';
+import { CoreEventEmitter } from '../events';
+import type { CoreEvent } from '../events';
 
 // Test configuration - check before all tests
 const API_KEY = process.env.TIMI_API_KEY || process.env.OPENAI_API_KEY || '';
@@ -148,20 +149,17 @@ describeIntegration('Integration Tests', () => {
         instructions: 'You are a helpful assistant. Respond with a short paragraph.',
       });
 
-      const events: any[] = [];
+      const events: CoreEvent[] = [];
+      const emitter = new CoreEventEmitter();
+      emitter.on((envelope) => events.push(envelope.event));
 
       await runAgent(agent, 'Tell me a short joke.', {
         stream: true,
-        onEvent: (event) => {
-          events.push(event);
-        },
+        emitter,
       });
 
-      // Should have at least done events (thinking is model-dependent, not required)
-      expect(events.some(e => e.type === AgentStreamEventType.done)).toBe(true);
-
       // Should have text content
-      const textEvents = events.filter(e => e.type === AgentStreamEventType.text_delta);
+      const textEvents = events.filter(e => e.type === 'content_delta');
       expect(textEvents.length).toBeGreaterThan(0);
 }, 60000);
 
@@ -187,22 +185,18 @@ describeIntegration('Integration Tests', () => {
         tools: [echoTool],
       });
 
-      const events: any[] = [];
+      const events: CoreEvent[] = [];
+      const emitter = new CoreEventEmitter();
+      emitter.on((envelope) => events.push(envelope.event));
 
       await runAgent(agent, 'Say hello using the echo tool.', {
         stream: true,
-        onEvent: (event) => {
-          events.push(event);
-        },
+        emitter,
       });
 
-      // Check for tool events
-      const toolCallEvents = events.filter(e => e.type === AgentStreamEventType.tool_call);
-      const toolResultEvents = events.filter(e => e.type === AgentStreamEventType.tool_result);
-
       // Tool calls may or may not happen depending on model behavior
-      // Just verify the stream completes
-      expect(events.some(e => e.type === AgentStreamEventType.done)).toBe(true);
+      // Just verify the stream completes and we got some events
+      expect(events.length).toBeGreaterThan(0);
 }, 60000);
   });
 

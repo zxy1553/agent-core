@@ -13,11 +13,10 @@
  * - CoreEvent (Core -> UI): discriminated union of all lifecycle events
  * - CoreSubmission (UI -> Core): discriminated union of all UI inputs
  * - CoreEventEmitter: typed pub-sub bus with optional type-filtered subscriptions
- * - createEventBridge(): adapts existing RunHooks + onEvent to CoreEvent emissions
+ * - createEventBridge(): adapts RunHooks to CoreEvent emissions on an emitter
  */
 
-import type { AgentRunResult, AgentStreamEvent, RunHooks, RunOptions, ToolApprovalRequest, ToolApprovalResult } from './types';
-import { AgentStreamEventType } from './types';
+import type { AgentRunResult, RunHooks, RunOptions, ToolApprovalRequest, ToolApprovalResult } from './types';
 import type { LLMContentPart, LLMUsage } from './llm';
 import type { DetailedUsage, TurnUsageRecord } from './usage';
 import type { PlanItem } from './tools/planTool';
@@ -594,191 +593,21 @@ export class CoreEventEmitter {
 }
 
 // ---------------------------------------------------------------------------
-// Event Bridge -- translates AgentStreamEvent + RunHooks -> CoreEvent
+// Event Bridge -- translates RunHooks -> CoreEvent
 // ---------------------------------------------------------------------------
 
 /**
- * Maps AgentStreamEventType to the corresponding CoreEvent factory.
- * Used by the event bridge to translate old-style events to new typed events.
- */
-function translateStreamEvent(event: AgentStreamEvent): CoreEvent | null {
-  switch (event.type) {
-    case AgentStreamEventType.text_delta:
-      return { type: 'content_delta', text: event.content ?? event.message ?? '' };
-
-    case AgentStreamEventType.text_done:
-      return { type: 'content_done' };
-
-    case AgentStreamEventType.thinking:
-      return { type: 'thinking_delta', text: event.content ?? event.message ?? '' };
-
-    case AgentStreamEventType.tool_call: {
-      const data = event.data as Record<string, unknown> | undefined;
-      return {
-        type: 'tool_call_start',
-        toolName: data?.toolName as string ?? '',
-        args: typeof data?.args === 'string' ? safeParseJson(data.args as string) : (data?.args as Record<string, unknown> ?? {}),
-        callId: data?.callId as string ?? '',
-      };
-    }
-
-    case AgentStreamEventType.tool_result: {
-      const data = event.data as Record<string, unknown> | undefined;
-      return {
-        type: 'tool_call_done',
-        toolName: data?.toolName as string ?? '',
-        result: data?.result as string ?? '',
-        displayContent: data?.displayContent as string | undefined,
-        errorType: data?.errorType as string | undefined,
-        duration: 0, // not available from old event
-      };
-    }
-
-    case AgentStreamEventType.tool_approval: {
-      const data = event.data as Record<string, unknown> | undefined;
-      return {
-        type: 'tool_approval_request',
-        toolName: data?.toolName as string ?? '',
-        args: data?.args as Record<string, unknown> ?? {},
-        requestId: data?.requestId as string ?? '',
-      };
-    }
-
-    case AgentStreamEventType.plan_update: {
-      const data = event.data as Record<string, unknown> | undefined;
-      return {
-        type: 'plan_update',
-        steps: (data?.steps as PlanItem[]) ?? [],
-      };
-    }
-
-    case AgentStreamEventType.usage: {
-      const data = event.data as Record<string, unknown> | undefined;
-      return {
-        type: 'usage',
-        turn: data?.turn as TurnUsageRecord,
-        cumulative: data?.cumulative as DetailedUsage,
-        totalCost: (data?.totalCost as number) ?? 0,
-      };
-    }
-
-    case AgentStreamEventType.turn_diff: {
-      const data = event.data as Record<string, unknown> | undefined;
-      return {
-        type: 'turn_diff',
-        changedFiles: (data?.changedFiles as string[]) ?? [],
-        unifiedDiff: data?.unifiedDiff as string | undefined,
-      };
-    }
-
-    case AgentStreamEventType.lint_error: {
-      const data = event.data as Record<string, unknown> | undefined;
-      return {
-        type: 'lint_error',
-        toolName: data?.toolName as string ?? '',
-        output: event.content ?? event.message ?? '',
-      };
-    }
-
-    case AgentStreamEventType.status:
-      return { type: 'status', message: event.message ?? '' };
-
-    case AgentStreamEventType.error:
-      return { type: 'error', message: event.message ?? event.error ?? 'Unknown error' };
-
-    case AgentStreamEventType.done:
-      // 'done' is translated to run_complete at the bridge level, not here
-      return null;
-
-    case AgentStreamEventType.turn_complete:
-      // Handled via hooks, not stream events
-      return null;
-
-    case AgentStreamEventType.agent_updated:
-    case AgentStreamEventType.web_search_call:
-      // Pass as status events
-      return { type: 'status', message: event.message ?? `${event.type}` };
-
-    case AgentStreamEventType.background_task_spawned: {
-      const data = event.data as Record<string, unknown> | undefined;
-      return {
-        type: 'background_task_spawned',
-        taskId: data?.taskId as string ?? '',
-        label: data?.label as string ?? '',
-      };
-    }
-
-    case AgentStreamEventType.background_task_progress: {
-      const data = event.data as Record<string, unknown> | undefined;
-      return {
-        type: 'background_task_progress',
-        taskId: data?.taskId as string ?? '',
-        message: data?.message as string ?? event.message ?? '',
-      };
-    }
-
-    case AgentStreamEventType.background_task_completed: {
-      const data = event.data as Record<string, unknown> | undefined;
-      return {
-        type: 'background_task_completed',
-        taskId: data?.taskId as string ?? '',
-        label: data?.label as string ?? '',
-        result: data?.result as string ?? '',
-        elapsedMs: (data?.elapsedMs as number) ?? 0,
-      };
-    }
-
-    case AgentStreamEventType.background_task_failed: {
-      const data = event.data as Record<string, unknown> | undefined;
-      return {
-        type: 'background_task_failed',
-        taskId: data?.taskId as string ?? '',
-        label: data?.label as string ?? '',
-        error: data?.error as string ?? '',
-        elapsedMs: (data?.elapsedMs as number) ?? 0,
-      };
-    }
-
-    case AgentStreamEventType.background_task_aborted: {
-      const data = event.data as Record<string, unknown> | undefined;
-      return {
-        type: 'background_task_aborted',
-        taskId: data?.taskId as string ?? '',
-        label: data?.label as string ?? '',
-        reason: data?.reason as string | undefined,
-      };
-    }
-
-    default:
-      return null;
-  }
-}
-
-/** Safe JSON parse helper. */
-function safeParseJson(str: string): Record<string, unknown> {
-  try {
-    return JSON.parse(str);
-  } catch {
-    return {};
-  }
-}
-
-/**
- * Result of createEventBridge() -- a pair of RunHooks + onEvent callback
- * that bridge existing runner internals to CoreEvent emissions.
+ * Result of createEventBridge() -- RunHooks that bridge runner lifecycle
+ * callbacks to typed CoreEvent emissions on the emitter.
  */
 export interface EventBridge {
   /** RunHooks to pass to runAgent(). */
   hooks: RunHooks;
-  /** onEvent callback to pass to RunOptions. */
-  onEvent: (event: AgentStreamEvent) => void;
 }
 
 export interface CreateEventBridgeOptions {
   /** Existing hooks to merge with (bridge hooks run after these). */
   existingHooks?: RunHooks;
-  /** Existing onEvent to chain with (runs before bridge translation). */
-  existingOnEvent?: (event: AgentStreamEvent) => void;
   /** Optional custom request ID factory for approval events. */
   approvalRequestIdFactory?: (request: ToolApprovalRequest) => string;
   /** Optional handler that can fully own the approval decision path. */
@@ -789,7 +618,7 @@ export interface CreateEventBridgeOptions {
 }
 
 /**
- * Create an event bridge that translates RunHooks and AgentStreamEvent
+ * Create an event bridge that translates RunHooks lifecycle callbacks
  * into typed CoreEvent emissions on the given emitter.
  *
  * Usage:
@@ -799,7 +628,7 @@ export interface CreateEventBridgeOptions {
  * const result = await runAgent(agent, input, {
  *   stream: true,
  *   hooks: bridge.hooks,
- *   onEvent: bridge.onEvent,
+ *   emitter,
  * });
  * ```
  */
@@ -808,7 +637,6 @@ export function createEventBridge(
   options?: CreateEventBridgeOptions,
 ): EventBridge {
   const existing = options?.existingHooks;
-  const existingOnEvent = options?.existingOnEvent;
 
   const hooks: RunHooks = {
     onBeforeTurn: async (ctx) => {
@@ -834,7 +662,6 @@ export function createEventBridge(
       const proceed = existing?.onBeforeToolExec
         ? await existing.onBeforeToolExec(toolName, args, ctx)
         : true;
-      // Tool start is emitted via onEvent (tool_call stream event), not here
       return proceed;
     },
 
@@ -842,7 +669,6 @@ export function createEventBridge(
       const transformed = existing?.onAfterToolExec
         ? await existing.onAfterToolExec(toolName, args, result, ctx)
         : undefined;
-      // Tool result is emitted via onEvent (tool_result stream event), not here
       return transformed;
     },
 
@@ -886,16 +712,5 @@ export function createEventBridge(
     },
   };
 
-  const onEvent = (event: AgentStreamEvent): void => {
-    // Chain existing handler
-    existingOnEvent?.(event);
-
-    // Translate to CoreEvent
-    const coreEvent = translateStreamEvent(event);
-    if (coreEvent) {
-      emitter.emit(coreEvent);
-    }
-  };
-
-  return { hooks, onEvent };
+  return { hooks };
 }

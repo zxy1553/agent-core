@@ -291,7 +291,7 @@ export class SharedRuntimeController {
       stream: true,
       session: this.session,
       hooks: bridge.hooks,
-      onEvent: bridge.onEvent,
+      emitter: this.emitter,
       signal: abortController.signal,
       ...options,
     };
@@ -326,7 +326,7 @@ export class SharedRuntimeController {
 
     try {
       const running = await this.taskManager.spawn(regularTask, this.session, {
-        emitEvent: bridge.onEvent,
+        emitter: this.emitter,
       });
 
       this.activeRunDone = running.done.finally(() => {

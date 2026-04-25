@@ -32,7 +32,6 @@ import type {
 } from './llm';
 import type {
   AgentRunResult,
-  AgentStreamEvent,
   ToolCallRecord,
   ToolDefinition,
   RunOptions,
@@ -40,10 +39,11 @@ import type {
   TurnContext,
   TurnResult,
 } from './types';
-import { AgentStreamEventType } from './types';
+import { CoreEventEmitter } from './events';
 import type { Agent } from './agent';
 import { getProvider, ensureClientInitialized, getModelContextWindow } from './client';
 import { initModelsDev } from './models-dev';
+import { getModelPricing } from './modelRegistry';
 import { ConversationSession } from './session';
 import {
   classifyError,
@@ -314,7 +314,7 @@ function ensureToolCallId(
  * Run an agent to completion.
  *
  * Supports both streaming and non-streaming modes via `options.stream`.
- * When `stream` is true, text deltas are emitted through `options.onEvent`.
+ * When `stream` is true, text deltas are emitted through `options.emitter`.
  *
  * Features:
  * - Multi-turn tool use
@@ -353,7 +353,6 @@ export async function runAgent(
     model: _runtimeModel,
     signal,
     stream = false,
-    onEvent,
     onProgress,
     session: externalSession,
     hooks: initialHooks,
@@ -447,6 +446,8 @@ export async function runAgent(
         otlpProtocol: telemetryConfig.otlpProtocol ?? 'http',
         attributes: telemetryConfig.attributes,
         exportInterval: telemetryConfig.exportInterval ?? 5000,
+        includeSensitiveData: telemetryConfig.includeSensitiveData ?? false,
+        flushOnShutdown: telemetryConfig.flushOnShutdown ?? true,
       };
       await initTelemetry(telConfig);
       telemetryInitialized = true;
@@ -689,11 +690,7 @@ export async function runAgent(
       maxConcurrent: appConfig?.subAgents?.maxConcurrent,
       parentSignal: signal,
       model: effectiveModel,
-      emitEvent: onEvent ? (event: AgentStreamEvent) => {
-        try { onEvent(event); } catch (err) {
-          log().error('Error in sub-agent onEvent callback', { error: String(err) });
-        }
-      } : undefined,
+      emitter: options?.emitter,
       runOptions: {
         hooks: initialHooks,
         truncation,
@@ -707,14 +704,7 @@ export async function runAgent(
 
   // Event emitter helper (no-op when not streaming) -- defined early so
   // that tool selection callbacks (Feature 67) can reference it via closure.
-  const emitEvent = (event: AgentStreamEvent): void => {
-    if (!onEvent) return;
-    try {
-      onEvent(event);
-    } catch (err) {
-      log().error('Error in onEvent callback', { error: String(err) });
-    }
-  };
+  const emitter = options?.emitter ?? new CoreEventEmitter();
 
   // --- Feature 81: Scope correlation ---
   // Generate a unique runId and set it on the emitter so all events
@@ -807,29 +797,23 @@ export async function runAgent(
             newTotal: effectiveTools.length,
           });
           // Emit observability event
-          emitEvent({
-            type: AgentStreamEventType.tools_injected,
+          emitter.emit({
+            type: 'status',
             message: `Injected ${newTools.length} tool(s)`,
-            data: {
-              injected: newTools.map(t => t.name),
-              newTotal: effectiveTools.length,
-            },
           });
           // Emit tool surface changed event (Feature 77)
           toolSurfaceSnapshot = evolveToolSurface(toolSurfaceSnapshot, {
             kind: 'tools_requested',
             toolNames: newTools.map(t => t.name),
           });
-          emitEvent({
-            type: AgentStreamEventType.tool_surface_changed,
-            data: {
-              diagnostics: getToolSurfaceDiagnostics(toolSurfaceSnapshot),
-              transition: {
-                kind: 'tools_requested' as const,
-                toolsAdded: newTools.map(t => t.name),
-                toolsRemoved: [],
-                reason: `Injected ${newTools.length} tool(s) via request_tools`,
-              },
+          emitter.emit({
+            type: 'tool_surface_changed',
+            diagnostics: getToolSurfaceDiagnostics(toolSurfaceSnapshot),
+            transition: {
+              kind: 'tools_requested' as const,
+              toolsAdded: newTools.map(t => t.name),
+              toolsRemoved: [],
+              reason: `Injected ${newTools.length} tool(s) via request_tools`,
             },
           });
         },
@@ -885,11 +869,9 @@ export async function runAgent(
   let toolSurfaceSnapshot = buildToolSurface(allAvailableTools, exposurePolicy,
     typeof input === 'string' ? input : input.filter(p => p.type === 'text').map(p => p.text).join('\n'),
   );
-  emitEvent({
-    type: AgentStreamEventType.tool_surface_changed,
-    data: {
-      diagnostics: getToolSurfaceDiagnostics(toolSurfaceSnapshot),
-    },
+  emitter.emit({
+    type: 'tool_surface_changed',
+    diagnostics: getToolSurfaceDiagnostics(toolSurfaceSnapshot),
   });
   log().info('Tool surface diagnostics', {
     exposed: toolSurfaceSnapshot.exposed.length,
@@ -937,10 +919,9 @@ export async function runAgent(
         to: event.fallbackModel,
         reason: event.reason,
       });
-      emitEvent({
-        type: AgentStreamEventType.model_fallback,
+      emitter.emit({
+        type: 'status',
         message: `Switching from ${event.originalModel} to ${event.fallbackModel} due to ${event.reason}`,
-        data: event,
       });
     },
   );
@@ -973,6 +954,8 @@ export async function runAgent(
         sessionId: session.id,
         model: effectiveModel,
         provider: providerName,
+        agentName: agent.name,
+        mode: activeMode.id,
       });
     } catch (err) {
       log().warn('Telemetry hooks creation failed (continuing without telemetry hooks)', {
@@ -1168,7 +1151,6 @@ export async function runAgent(
 
     for (let turn = 0; turn < maxTurns; turn++) {
       if (signal?.aborted) {
-        if (stream) emitEvent({ type: AgentStreamEventType.done, message: 'Aborted' });
         const result: AgentRunResult = {
           success: toolCallRecords.length > 0 || fullText.length > 0,
           output: fullText || 'Agent run was aborted.',
@@ -1248,7 +1230,7 @@ export async function runAgent(
           provider,
           request,
           stream,
-          emitEvent,
+          emitter,
           ensureToolCallId,
         });
         turnContent = executedTurn.content;
@@ -1307,9 +1289,10 @@ export async function runAgent(
         recoveryHistory.push(recovery);
 
         // Emit recovery event for adapters
-        emitEvent({
-          type: AgentStreamEventType.runtime_recovery,
-          data: { result: recovery, turnIndex: turn },
+        emitter.emit({
+          type: 'runtime_recovery',
+          result: recovery,
+          turnIndex: turn,
         });
 
         throw turnError;
@@ -1323,7 +1306,8 @@ export async function runAgent(
 
       // Record usage and turn
       session.recordUsage(turnUsage);
-      session.recordDetailedUsage(turn, currentModel, turnUsage as DetailedUsage);
+      const pricing = getModelPricing(currentModel);
+      session.recordDetailedUsage(turn, currentModel, turnUsage as DetailedUsage, pricing);
       session.incrementTurn();
 
       // --- Emit usage event (Feature 27) ---
@@ -1339,14 +1323,11 @@ export async function runAgent(
           cumulativeTotal: usageSummary.totalUsage.totalTokens,
           totalCost: usageSummary.totalCost,
         });
-        emitEvent({
-          type: AgentStreamEventType.usage,
-          message: `Turn ${turn + 1} usage: ${lastTurnUsage.usage.totalTokens} tokens`,
-          data: {
-            turn: lastTurnUsage,
-            cumulative: usageSummary.totalUsage,
-            totalCost: usageSummary.totalCost,
-          },
+        emitter.emit({
+          type: 'usage',
+          turn: lastTurnUsage,
+          cumulative: usageSummary.totalUsage,
+          totalCost: usageSummary.totalCost,
         });
       }
 
@@ -1360,9 +1341,9 @@ export async function runAgent(
             provider,
             { turnIndex: turn },
           );
-          if (compactResult.method !== 'none' && stream) {
-            emitEvent({
-              type: AgentStreamEventType.status,
+          if (compactResult.method !== 'none') {
+            emitter.emit({
+              type: 'status',
               message: compactResult.summaryInserted
                 ? 'Context compacted (pruned + summarized)'
                 : compactResult.method === 'prune'
@@ -1391,16 +1372,14 @@ export async function runAgent(
               pruneKeepTokens,
             });
             log().info('Auto-compact result', compactResult);
-            if (stream) {
-              emitEvent({
-                type: AgentStreamEventType.status,
-                message: compactResult.summarized
-                  ? 'Context compacted (pruned + summarized)'
-                  : compactResult.pruned
-                    ? 'Context compacted (pruned)'
-                    : 'Context compaction skipped',
-              });
-            }
+            emitter.emit({
+              type: 'status',
+              message: compactResult.summarized
+                ? 'Context compacted (pruned + summarized)'
+                : compactResult.pruned
+                  ? 'Context compacted (pruned)'
+                  : 'Context compaction skipped',
+            });
           } catch (compactErr) {
             log().warn('Auto-compact failed', { error: String(compactErr) });
           }
@@ -1444,7 +1423,7 @@ export async function runAgent(
           },
           session,
           stream,
-          emitEvent,
+          emitter,
           toolFailureTracker,
           workflowUpdate: (toolName) => {
             workflowState = updateWorkflowStateFromTool(workflowState, toolName);
@@ -1481,17 +1460,12 @@ export async function runAgent(
                 filePaths: [...new Set(allMutatingPaths)],
                 session: session.serialize(),
               });
-              if (stream) {
-                emitEvent({
-                  type: AgentStreamEventType.status,
-                  message: `Checkpoint created: ${checkpoint.label}`,
-                  data: {
-                    checkpointId: checkpoint.id,
-                    label: checkpoint.label,
-                    fileCount: checkpoint.trackedPaths.length,
-                  },
-                });
-              }
+              emitter.emit({
+                type: 'checkpoint_created',
+                checkpointId: checkpoint.id,
+                label: checkpoint.label,
+                fileCount: checkpoint.trackedPaths.length,
+              });
             } catch (err) {
               log().warn('Checkpoint creation failed (non-blocking)', {
                 error: (err as Error).message,
@@ -1506,10 +1480,10 @@ export async function runAgent(
             log().info(`Turn ${turn + 1} diff: ${changedFiles.length} file(s) changed`, {
               files: allDiffs.map((d) => ({ path: d.filePath, change: d.changeType })),
             });
-            emitEvent({
-              type: AgentStreamEventType.turn_diff,
-              message: `${changedFiles.length} file(s) changed`,
-              data: { changedFiles, unifiedDiff },
+            emitter.emit({
+              type: 'turn_diff',
+              changedFiles,
+              unifiedDiff: unifiedDiff ?? undefined,
             });
           },
         });
@@ -1528,14 +1502,9 @@ export async function runAgent(
           turn: turn + 1,
           workflowLevel: workflow.level,
         });
-        emitEvent({
-          type: AgentStreamEventType.status,
+        emitter.emit({
+          type: 'status',
           message: `Recovery turn: ${completionDecision.violation.type}`,
-          data: {
-            violationType: completionDecision.violation.type,
-            violationMessage: completionDecision.violation.message,
-            recoveryMessage: completionDecision.recoveryMessage,
-          },
         });
         session.addMessage({
           role: 'user',
@@ -1571,14 +1540,6 @@ export async function runAgent(
         loopState,
       });
 
-      if (stream) {
-        emitEvent({
-          type: AgentStreamEventType.done,
-          message: 'Stream completed',
-          data: { toolCallCount: toolCallRecords.length, lastResponseId: turnResponseId },
-        });
-      }
-
       const result: AgentRunResult = {
         success: true,
         output: fullText,
@@ -1593,13 +1554,6 @@ export async function runAgent(
 
     // --- Exhausted maxTurns ---
     log().warn(`Max turns (${maxTurns}) exceeded`);
-
-    if (stream) {
-      emitEvent({
-        type: AgentStreamEventType.done,
-        message: `Max turns (${maxTurns}) reached`,
-      });
-    }
 
     const lastAssistantMsg = session
       .getRecentMessages(5)
@@ -1633,6 +1587,9 @@ export async function runAgent(
   const shutdownTelemetry = async () => {
     if (telemetryInitialized) {
       try {
+        if (telemetryConfig?.flushOnShutdown !== false) {
+          await getTelemetry().forceFlush();
+        }
         await getTelemetry().shutdown();
         log().debug('Telemetry shutdown complete');
       } catch (err) {
@@ -1661,12 +1618,10 @@ export async function runAgent(
         onRetry: (attempt, error, delayMs) => {
           const msg = `Retrying agent run (attempt ${attempt + 1}/${retryConfig.maxAttempts}, waiting ${delayMs}ms): ${error.message}`;
           log().warn(msg);
-          if (stream) {
-            emitEvent({
-              type: AgentStreamEventType.status,
-              message: `Reconnecting... attempt ${attempt + 1}/${retryConfig.maxAttempts}`,
-            });
-          }
+          emitter.emit({
+            type: 'status',
+            message: `Reconnecting... attempt ${attempt + 1}/${retryConfig.maxAttempts}`,
+          });
           onProgress?.(msg);
         },
       },
@@ -1686,12 +1641,6 @@ export async function runAgent(
         errorCode: classified.code,
         errorMessage: classified.message,
       });
-      if (stream) {
-        emitEvent({
-          type: AgentStreamEventType.done,
-          message: 'Stream completed with partial results',
-        });
-      }
       const partialOutput = fullText || (
         `Agent completed ${toolCallRecords.length} tool call(s), ` +
         `but failed before generating a final response: ${classified.message} ` +
@@ -1709,10 +1658,7 @@ export async function runAgent(
     }
 
 
-    if (stream) {
-      emitEvent({ type: AgentStreamEventType.error, message: classified.message });
-      emitEvent({ type: AgentStreamEventType.done, message: 'Stream ended with error' });
-    }
+    emitter.emit({ type: 'error', message: classified.message });
 
     const result: AgentRunResult = {
       success: false,
@@ -1758,19 +1704,5 @@ export function createRunOptions(
   return {
     maxTurns: DEFAULT_RUN_OPTIONS.maxTurns,
     ...overrides,
-  };
-}
-
-/**
- * Create a stream event object
- */
-export function createStreamEvent(
-  type: AgentStreamEventType,
-  data?: Partial<AgentStreamEvent>,
-): AgentStreamEvent {
-  return {
-    type,
-    timestamp: Date.now(),
-    ...data,
   };
 }

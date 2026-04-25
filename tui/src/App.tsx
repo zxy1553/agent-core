@@ -153,6 +153,12 @@ export default function App() {
     session.approve(requestId, approved);
   }, [session.approve]);
 
+  const handleInterrupt = useCallback(() => {
+    if (session.isRunning) {
+      session.interrupt();
+    }
+  }, [session.isRunning, session.interrupt]);
+
   const prompt = session.model
     ? `You [${session.model}]> `
     : 'You> ';
@@ -206,6 +212,7 @@ export default function App() {
       <InputArea
         onSubmit={handleSubmit}
         disabled={session.isRunning || session.pendingApproval != null}
+        onInterrupt={handleInterrupt}
         prompt={prompt}
       />
     </Box>

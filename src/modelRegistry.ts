@@ -13,7 +13,8 @@
  */
 
 import type { ModelCapabilities } from './modalityValidation';
-import { getModelsDevContextWindow, getModelsDevModel } from './models-dev';
+import { getModelsDevContextWindow, getModelsDevModel, getModelsDevPricing } from './models-dev';
+import type { UsagePricing } from './usage';
 import type { AgentCoreConfig } from './config';
 import { getLogger } from './logger';
 
@@ -366,6 +367,69 @@ export function getModelEntry(modelSlug: string): ModelEntry | undefined {
   // Priority 3: built-in registry
   return getBuiltinModelEntry(modelSlug);
 }
+
+/**
+ * Look up pricing for a model slug.
+ *
+ * Resolution strategy:
+ *   1. Config models (providers.*.models.*.pricing) -- future extension
+ *   2. models.dev external data (community-maintained pricing)
+ *   3. Built-in fallback pricing table
+ *   4. undefined (no pricing available)
+ *
+ * Returns UsagePricing (per million token rates) or undefined.
+ */
+export function getModelPricing(modelSlug: string): UsagePricing | undefined {
+  // Priority 1: models.dev (has real-time pricing data)
+  const devPricing = getModelsDevPricing(modelSlug);
+  if (devPricing) {
+    return {
+      input: devPricing.input,
+      output: devPricing.output,
+      cacheRead: devPricing.cacheRead,
+      cacheWrite: devPricing.cacheWrite,
+    };
+  }
+
+  // Priority 2: built-in fallback
+  const fallback = BUILTIN_MODEL_PRICING[modelSlug];
+  if (fallback) return fallback;
+
+  // Prefix match on built-in pricing (longest wins)
+  let bestMatch: UsagePricing | undefined;
+  let bestLength = 0;
+  for (const [key, pricing] of Object.entries(BUILTIN_MODEL_PRICING)) {
+    if (modelSlug.startsWith(key) && key.length > bestLength) {
+      bestMatch = pricing;
+      bestLength = key.length;
+    }
+  }
+
+  return bestMatch;
+}
+
+/**
+ * Built-in fallback pricing table (per million tokens, USD).
+ * Used when models.dev data is unavailable.
+ * Prices are approximate and may lag behind actual provider pricing.
+ */
+const BUILTIN_MODEL_PRICING: Record<string, UsagePricing> = {
+  // Claude models
+  'claude-opus-4': { input: 15.0, output: 75.0, cacheRead: 1.5, cacheWrite: 18.75 },
+  'claude-sonnet-4': { input: 3.0, output: 15.0, cacheRead: 0.3, cacheWrite: 3.75 },
+  'claude-haiku-3': { input: 0.25, output: 1.25, cacheRead: 0.03, cacheWrite: 0.3 },
+
+  // GPT models
+  'gpt-5.4-pro': { input: 2.5, output: 10.0 },
+  'gpt-5.4': { input: 5.0, output: 15.0 },
+  'gpt-4o': { input: 2.5, output: 10.0, cacheRead: 1.25 },
+  'gpt-4o-mini': { input: 0.15, output: 0.6, cacheRead: 0.075 },
+
+  // Gemini models
+  'gemini-3.1-pro': { input: 1.25, output: 10.0 },
+  'gemini-2.5-pro': { input: 1.25, output: 10.0 },
+  'gemini-2.5-flash': { input: 0.15, output: 0.6 },
+};
 
 // ---------------------------------------------------------------------------
 // Internal lookup helpers (by source)

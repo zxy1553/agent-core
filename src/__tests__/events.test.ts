@@ -8,7 +8,7 @@
  * - CoreEventEmitter type-filtered subscriptions
  * - CoreEventEmitter.once() promise-based single subscription
  * - CoreEventEnvelope (seq, timestamp, correlationId)
- * - createEventBridge() translation from AgentStreamEvent to CoreEvent
+ * - createEventBridge() hooks that translate runner lifecycle to CoreEvent
  * - Error isolation (handler throws, others still receive)
  */
 
@@ -27,8 +27,7 @@ import type {
   RunCompleteEvent,
   EventBridge,
 } from '../events';
-import { AgentStreamEventType } from '../types';
-import type { AgentStreamEvent, RunHooks, TurnContext, TurnResult, AgentRunResult } from '../types';
+import type { RunHooks, TurnContext, TurnResult, AgentRunResult } from '../types';
 
 // ---------------------------------------------------------------------------
 // CoreEvent type safety
@@ -361,161 +360,6 @@ describe('createEventBridge', () => {
     emitter.on((env) => received.push(env.event));
   });
 
-  // AC-10.4: translates AgentStreamEvent into CoreEvent
-  describe('onEvent translation', () => {
-    it('should translate text_delta to content_delta', () => {
-      bridge.onEvent({
-        type: AgentStreamEventType.text_delta,
-        content: 'hello',
-        message: 'hello',
-      });
-
-      expect(received).toHaveLength(1);
-      expect(received[0].type).toBe('content_delta');
-      if (received[0].type === 'content_delta') {
-        expect(received[0].text).toBe('hello');
-      }
-    });
-
-    it('should translate text_done to content_done', () => {
-      bridge.onEvent({
-        type: AgentStreamEventType.text_done,
-        message: 'done',
-      });
-
-      expect(received).toHaveLength(1);
-      expect(received[0].type).toBe('content_done');
-    });
-
-    it('should translate thinking to thinking_delta', () => {
-      bridge.onEvent({
-        type: AgentStreamEventType.thinking,
-        content: 'reasoning...',
-      });
-
-      expect(received).toHaveLength(1);
-      expect(received[0].type).toBe('thinking_delta');
-      if (received[0].type === 'thinking_delta') {
-        expect(received[0].text).toBe('reasoning...');
-      }
-    });
-
-    it('should translate tool_call to tool_call_start', () => {
-      bridge.onEvent({
-        type: AgentStreamEventType.tool_call,
-        message: 'Calling tool: read_file',
-        data: {
-          toolName: 'read_file',
-          args: '{"path":"/a.ts"}',
-          callId: 'call_1',
-        },
-      });
-
-      expect(received).toHaveLength(1);
-      expect(received[0].type).toBe('tool_call_start');
-      if (received[0].type === 'tool_call_start') {
-        expect(received[0].toolName).toBe('read_file');
-        expect(received[0].args).toEqual({ path: '/a.ts' });
-        expect(received[0].callId).toBe('call_1');
-      }
-    });
-
-    it('should translate tool_result to tool_call_done', () => {
-      bridge.onEvent({
-        type: AgentStreamEventType.tool_result,
-        message: 'Tool read_file returned result',
-        data: {
-          toolName: 'read_file',
-          result: 'file content',
-          displayContent: 'truncated',
-          errorType: undefined,
-        },
-      });
-
-      expect(received).toHaveLength(1);
-      expect(received[0].type).toBe('tool_call_done');
-      if (received[0].type === 'tool_call_done') {
-        expect(received[0].toolName).toBe('read_file');
-        expect(received[0].result).toBe('file content');
-        expect(received[0].displayContent).toBe('truncated');
-      }
-    });
-
-    it('should translate status to status', () => {
-      bridge.onEvent({
-        type: AgentStreamEventType.status,
-        message: 'Compacting context...',
-      });
-
-      expect(received).toHaveLength(1);
-      expect(received[0].type).toBe('status');
-      if (received[0].type === 'status') {
-        expect(received[0].message).toBe('Compacting context...');
-      }
-    });
-
-    it('should translate error to error', () => {
-      bridge.onEvent({
-        type: AgentStreamEventType.error,
-        message: 'Something failed',
-      });
-
-      expect(received).toHaveLength(1);
-      expect(received[0].type).toBe('error');
-      if (received[0].type === 'error') {
-        expect(received[0].message).toBe('Something failed');
-      }
-    });
-
-    it('should translate usage to usage', () => {
-      const turnData = { turnIndex: 0, timestamp: Date.now(), model: 'gpt-4o', usage: { inputTokens: 10, outputTokens: 5, reasoningTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 15 } };
-      const cumulativeData = { inputTokens: 10, outputTokens: 5, reasoningTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 15 };
-
-      bridge.onEvent({
-        type: AgentStreamEventType.usage,
-        message: 'Turn 1 usage',
-        data: {
-          turn: turnData,
-          cumulative: cumulativeData,
-          totalCost: 0.01,
-        },
-      });
-
-      expect(received).toHaveLength(1);
-      expect(received[0].type).toBe('usage');
-      if (received[0].type === 'usage') {
-        expect(received[0].totalCost).toBe(0.01);
-      }
-    });
-
-    it('should translate turn_diff to turn_diff', () => {
-      bridge.onEvent({
-        type: AgentStreamEventType.turn_diff,
-        message: '2 files changed',
-        data: {
-          changedFiles: ['a.ts', 'b.ts'],
-          unifiedDiff: '--- a.ts\n+++ a.ts\n@@ -1 +1 @@\n-old\n+new',
-        },
-      });
-
-      expect(received).toHaveLength(1);
-      expect(received[0].type).toBe('turn_diff');
-      if (received[0].type === 'turn_diff') {
-        expect(received[0].changedFiles).toEqual(['a.ts', 'b.ts']);
-        expect(received[0].unifiedDiff).toContain('--- a.ts');
-      }
-    });
-
-    it('should skip done events (handled by hooks)', () => {
-      bridge.onEvent({
-        type: AgentStreamEventType.done,
-        message: 'Stream completed',
-      });
-
-      expect(received).toHaveLength(0);
-    });
-  });
-
   // AC-10.5: tool approval events
   describe('hooks: tool approval', () => {
     it('should emit tool_approval_request when tool needs approval', async () => {
@@ -661,30 +505,8 @@ describe('createEventBridge', () => {
     });
   });
 
-  // Chaining with existing hooks/onEvent
+  // Chaining with existing hooks
   describe('chaining with existing handlers', () => {
-    it('should chain existing onEvent handler', () => {
-      const existingEvents: AgentStreamEvent[] = [];
-      bridge = createEventBridge(emitter, {
-        existingOnEvent: (event) => existingEvents.push(event),
-      });
-      // Re-subscribe to new bridge
-      received = [];
-      emitter.removeAllListeners();
-      emitter.on((env) => received.push(env.event));
-
-      const event: AgentStreamEvent = {
-        type: AgentStreamEventType.text_delta,
-        content: 'hello',
-      };
-
-      bridge.onEvent(event);
-
-      // Both handlers receive
-      expect(existingEvents).toHaveLength(1);
-      expect(received).toHaveLength(1);
-    });
-
     it('should chain existing hooks', async () => {
       const hookCalls: string[] = [];
       const existingHooks: RunHooks = {
@@ -718,33 +540,6 @@ describe('createEventBridge', () => {
       await bridge.hooks.onRunComplete!(runResult);
 
       expect(hookCalls).toEqual(['before', 'after', 'complete']);
-    });
-  });
-
-  // AC-10.7: all AgentStreamEventType values have a mapping (moved below scope tests)
-  describe('event type coverage', () => {
-    it('should have a mapping for all AgentStreamEventType values', () => {
-      // List all AgentStreamEventType values
-      const allTypes = Object.values(AgentStreamEventType);
-
-      // For each type, create a mock event and verify it either translates or is explicitly skipped
-      const translated: string[] = [];
-      const skipped: string[] = [];
-
-      for (const eventType of allTypes) {
-        const mockEvent: AgentStreamEvent = {
-          type: eventType,
-          message: 'test',
-          content: 'test',
-          data: {},
-        };
-
-        // The bridge.onEvent should not throw for any event type
-        expect(() => bridge.onEvent(mockEvent)).not.toThrow();
-      }
-
-      // Verify no events cause errors
-      expect(true).toBe(true);
     });
   });
 });

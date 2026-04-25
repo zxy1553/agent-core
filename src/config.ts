@@ -34,6 +34,15 @@ import { HooksSchema, HooksConfigSchema } from './hooks/types';
 
 function log() { return getLogger(); }
 
+function parseBooleanEnv(value: string): boolean | undefined {
+  const normalized = value.trim().toLowerCase();
+
+  if (['1', 'true', 'yes', 'on'].includes(normalized)) return true;
+  if (['0', 'false', 'no', 'off'].includes(normalized)) return false;
+
+  return undefined;
+}
+
 // ============================================================================
 // Schema
 // ============================================================================
@@ -219,6 +228,10 @@ export const ConfigSchema = z.object({
     attributes: z.record(z.string(), z.string()).optional(),
     /** Export interval in ms. Default: 5000. */
     exportInterval: z.number().int().positive().optional(),
+    /** Include prompt/tool previews in spans. Default: false. */
+    includeSensitiveData: z.boolean().optional(),
+    /** Flush pending spans before shutdown. Default: true. */
+    flushOnShutdown: z.boolean().optional(),
   }).optional(),
 
   // Repository Map (Feature 17)
@@ -465,6 +478,50 @@ function applyEnvOverrides(config: Record<string, unknown>): Record<string, unkn
 
   if (process.env.AGENT_CORE_MODE) {
     result.mode = process.env.AGENT_CORE_MODE;
+  }
+
+  const currentTelemetry = (): Record<string, unknown> =>
+    (result.telemetry as Record<string, unknown> | undefined) || {};
+
+  const telemetryEnabled = process.env.AGENT_CORE_TELEMETRY_ENABLED
+    ? parseBooleanEnv(process.env.AGENT_CORE_TELEMETRY_ENABLED)
+    : undefined;
+  if (telemetryEnabled !== undefined) {
+    result.telemetry = { ...currentTelemetry(), enabled: telemetryEnabled };
+  }
+
+  if (process.env.AGENT_CORE_OTLP_ENDPOINT) {
+    result.telemetry = {
+      ...currentTelemetry(),
+      otlpEndpoint: process.env.AGENT_CORE_OTLP_ENDPOINT,
+    };
+  }
+
+  if (process.env.AGENT_CORE_OTLP_PROTOCOL) {
+    result.telemetry = {
+      ...currentTelemetry(),
+      otlpProtocol: process.env.AGENT_CORE_OTLP_PROTOCOL,
+    };
+  }
+
+  const includeSensitiveData = process.env.AGENT_CORE_TELEMETRY_INCLUDE_SENSITIVE
+    ? parseBooleanEnv(process.env.AGENT_CORE_TELEMETRY_INCLUDE_SENSITIVE)
+    : undefined;
+  if (includeSensitiveData !== undefined) {
+    result.telemetry = {
+      ...currentTelemetry(),
+      includeSensitiveData,
+    };
+  }
+
+  const disableTracing = process.env.AGENT_CORE_DISABLE_TRACING
+    ? parseBooleanEnv(process.env.AGENT_CORE_DISABLE_TRACING)
+    : undefined;
+  if (disableTracing === true) {
+    result.telemetry = {
+      ...currentTelemetry(),
+      enabled: false,
+    };
   }
 
   return result;

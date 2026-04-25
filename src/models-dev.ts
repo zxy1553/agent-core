@@ -381,6 +381,27 @@ export function getModelsDevOutputLimit(modelSlug: string): number | undefined {
 }
 
 /**
+ * Look up a model's pricing from models.dev data.
+ *
+ * models.dev stores cost as USD per million tokens:
+ *   { input: number, output: number, cache_read?: number, cache_write?: number }
+ *
+ * @param modelSlug - The model identifier
+ * @returns Pricing in per-million-token rates, or undefined if not found.
+ */
+export function getModelsDevPricing(modelSlug: string): { input: number; output: number; cacheRead?: number; cacheWrite?: number } | undefined {
+  const model = getModelsDevModel(modelSlug);
+  if (!model?.cost) return undefined;
+
+  return {
+    input: model.cost.input,
+    output: model.cost.output,
+    cacheRead: model.cost.cache_read,
+    cacheWrite: model.cost.cache_write,
+  };
+}
+
+/**
  * Look up a model's full metadata from models.dev data.
  *
  * @param modelSlug - The model identifier

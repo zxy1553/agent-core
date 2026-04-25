@@ -20,6 +20,7 @@ import {
   getConfigModelEntry,
   getBuiltinModelEntry,
   findBestMatch,
+  getModelPricing,
   updateModelRegistryConfig,
   resetModelRegistryConfig,
   getAllProviderNames,
@@ -48,6 +49,7 @@ jest.mock('../logger', () => ({
 jest.mock('../models-dev', () => ({
   getModelsDevContextWindow: jest.fn().mockReturnValue(undefined),
   getModelsDevModel: jest.fn().mockReturnValue(undefined),
+  getModelsDevPricing: jest.fn().mockReturnValue(undefined),
 }));
 
 afterEach(() => {
@@ -248,5 +250,48 @@ describe('findBestMatch', () => {
   it('returns undefined when no match', () => {
     const result = findBestMatch(entries, 'totally-unknown');
     expect(result).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// getModelPricing
+// ---------------------------------------------------------------------------
+
+describe('getModelPricing', () => {
+  it('returns pricing for a known built-in model', () => {
+    const pricing = getModelPricing('claude-opus-4-6');
+    expect(pricing).toBeDefined();
+    expect(pricing!.input).toBeGreaterThan(0);
+    expect(pricing!.output).toBeGreaterThan(0);
+  });
+
+  it('returns pricing via prefix match', () => {
+    // 'claude-opus-4-6' should match 'claude-opus-4' prefix
+    const pricing = getModelPricing('claude-opus-4-6-20260401');
+    expect(pricing).toBeDefined();
+    expect(pricing!.input).toBe(15.0);
+  });
+
+  it('returns pricing for GPT models', () => {
+    const pricing = getModelPricing('gpt-5.4-pro');
+    expect(pricing).toBeDefined();
+    expect(pricing!.input).toBeGreaterThan(0);
+    expect(pricing!.output).toBeGreaterThan(0);
+  });
+
+  it('returns undefined for completely unknown model', () => {
+    const pricing = getModelPricing('totally-unknown-model-xyz');
+    expect(pricing).toBeUndefined();
+  });
+
+  it('pricing has correct structure', () => {
+    const pricing = getModelPricing('claude-opus-4-6');
+    expect(pricing).toBeDefined();
+    expect(typeof pricing!.input).toBe('number');
+    expect(typeof pricing!.output).toBe('number');
+    // Cache pricing is optional
+    if (pricing!.cacheRead !== undefined) {
+      expect(typeof pricing!.cacheRead).toBe('number');
+    }
   });
 });

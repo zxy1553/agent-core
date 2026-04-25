@@ -18,7 +18,8 @@ import {
 } from '@opentelemetry/sdk-metrics';
 import { resourceFromAttributes } from '@opentelemetry/resources';
 import { SEMRESATTRS_SERVICE_NAME } from '@opentelemetry/semantic-conventions';
-import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
+import { OTLPTraceExporter as OTLPHttpTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
+import { OTLPTraceExporter as OTLPGrpcTraceExporter } from '@opentelemetry/exporter-trace-otlp-grpc';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import { TelemetryConfig, SessionAttributes } from './config';
 import { MetricsCollector } from './metrics';
@@ -39,8 +40,10 @@ export class TelemetryManager {
    * Initialize telemetry with configuration
    */
   async initialize(config: TelemetryConfig): Promise<void> {
+    await this.resetProviders();
+
     this.config = config;
-    this.enabled = config.enabled;
+    this.enabled = config.enabled && !isTracingDisabledByEnv();
 
     if (!this.enabled) {
       return;
@@ -53,10 +56,12 @@ export class TelemetryManager {
     });
 
     // Build span processors
-    const spanProcessors = [];
+    const spanProcessors: Array<SimpleSpanProcessor | BatchSpanProcessor> = [];
     
     if (config.otlpEndpoint) {
-      const exporter = new OTLPTraceExporter({ url: config.otlpEndpoint });
+      const exporter = config.otlpProtocol === 'grpc'
+        ? new OTLPGrpcTraceExporter({ url: config.otlpEndpoint })
+        : new OTLPHttpTraceExporter({ url: config.otlpEndpoint });
       spanProcessors.push(new BatchSpanProcessor(exporter, {
         scheduledDelayMillis: config.exportInterval,
       }));
@@ -71,7 +76,9 @@ export class TelemetryManager {
       spanProcessors,
     });
 
-    this.tracerProvider.register();
+    this.contextManager = new AsyncLocalStorageContextManager();
+    this.contextManager.enable();
+    this.tracerProvider.register({ contextManager: this.contextManager });
     this.tracer = trace.getTracer('agent-core');
 
     // Initialize meter provider
@@ -86,8 +93,10 @@ export class TelemetryManager {
     config: TelemetryConfig,
     spanExporter: InMemorySpanExporter,
   ): Promise<void> {
+    await this.resetProviders();
+
     this.config = config;
-    this.enabled = config.enabled;
+    this.enabled = config.enabled && !isTracingDisabledByEnv();
 
     if (!this.enabled) {
       return;
@@ -107,7 +116,9 @@ export class TelemetryManager {
     });
 
     // Register globally so trace.setSpan works for parent-child relationships
-    this.tracerProvider.register();
+    this.contextManager = new AsyncLocalStorageContextManager();
+    this.contextManager.enable();
+    this.tracerProvider.register({ contextManager: this.contextManager });
 
     this.tracer = trace.getTracer('agent-core');
 
@@ -123,6 +134,10 @@ export class TelemetryManager {
     return this.tracer;
   }
 
+  shouldIncludeSensitiveData(): boolean {
+    return Boolean(this.enabled && this.config?.includeSensitiveData);
+  }
+
   /**
    * Start a session span (root span for a conversation)
    * Returns a span that should be ended manually
@@ -133,11 +148,14 @@ export class TelemetryManager {
     }
 
     const span = this.tracer.startSpan('session', {
-      attributes: {
+      attributes: compactAttributes({
         'session.id': sessionId,
         'gen_ai.request.model': attrs.model,
         'gen_ai.system': attrs.provider,
-      },
+        'agent.name': attrs.agentName,
+        'agent.mode': attrs.mode,
+        ...attrs.extraAttributes,
+      }),
     });
 
     this.metrics?.incrementCounter('agent.session.count');
@@ -170,49 +188,65 @@ export class TelemetryManager {
    * Start a turn span as child of session span
    */
   startTurnSpan(parentSpan: Span, turnNumber: number): Span {
+    return this.startTurnSpanWithAttributes(parentSpan, turnNumber);
+  }
+
+  startTurnSpanWithAttributes(
+    parentSpan: Span,
+    turnNumber: number,
+    attributes?: Attributes,
+  ): Span {
     if (!this.enabled || !this.tracer) {
       return createNoOpSpan('turn');
     }
 
     const ctx = trace.setSpan(context.active(), parentSpan);
     return this.tracer.startSpan('turn', {
-      attributes: {
+      attributes: compactAttributes({
         'turn.number': turnNumber,
-      },
+        ...attributes,
+      }),
     }, ctx);
   }
 
   /**
    * Start an LLM request span
    */
-  startLLMSpan(parentSpan: Span, model: string, provider: string): Span {
+  startLLMSpan(
+    parentSpan: Span,
+    model: string,
+    provider: string,
+    attributes?: Attributes,
+  ): Span {
     if (!this.enabled || !this.tracer) {
       return createNoOpSpan('llm_request');
     }
 
     const ctx = trace.setSpan(context.active(), parentSpan);
     return this.tracer.startSpan('llm_request', {
-      attributes: {
+      attributes: compactAttributes({
         'gen_ai.system': provider,
         'gen_ai.operation.name': 'chat',
         'gen_ai.request.model': model,
-      },
+        ...attributes,
+      }),
     }, ctx);
   }
 
   /**
    * Start a tool call span
    */
-  startToolSpan(parentSpan: Span, toolName: string): Span {
+  startToolSpan(parentSpan: Span, toolName: string, attributes?: Attributes): Span {
     if (!this.enabled || !this.tracer) {
       return createNoOpSpan('tool_call');
     }
 
     const ctx = trace.setSpan(context.active(), parentSpan);
     return this.tracer.startSpan('tool_call', {
-      attributes: {
+      attributes: compactAttributes({
         'tool.name': toolName,
-      },
+        ...attributes,
+      }),
     }, ctx);
   }
 
@@ -258,18 +292,18 @@ export class TelemetryManager {
     return this.metrics?.getMetrics() || {};
   }
 
+  async forceFlush(): Promise<void> {
+    if (this.tracerProvider) {
+      await this.tracerProvider.forceFlush();
+    }
+    await this.meterProvider?.forceFlush?.();
+  }
+
   /**
    * Shutdown telemetry (flush and cleanup)
    */
   async shutdown(): Promise<void> {
-    if (this.tracerProvider) {
-      await this.tracerProvider.shutdown();
-      this.tracerProvider = null;
-    }
-    if (this.meterProvider) {
-      await this.meterProvider.shutdown();
-      this.meterProvider = null;
-    }
+    await this.resetProviders();
     // Clean up global state so next initialization can register fresh
     trace.disable();
     this.tracer = null;
@@ -282,6 +316,22 @@ export class TelemetryManager {
    */
   isEnabled(): boolean {
     return this.enabled;
+  }
+
+  private async resetProviders(): Promise<void> {
+    if (this.tracerProvider) {
+      await this.tracerProvider.shutdown();
+      this.tracerProvider = null;
+    }
+    if (this.meterProvider) {
+      await this.meterProvider.shutdown();
+      this.meterProvider = null;
+    }
+    if (this.contextManager) {
+      this.contextManager.disable();
+      this.contextManager = null;
+    }
+    trace.disable();
   }
 }
 
@@ -318,6 +368,17 @@ function createNoOpSpan(name: string): Span {
     isRecording(): boolean { return false; },
     recordException(_exception: unknown, _time?: TimeInput): void {},
   } as Span;
+}
+
+function compactAttributes(attributes: Attributes): Attributes {
+  return Object.fromEntries(
+    Object.entries(attributes).filter(([, value]) => value !== undefined),
+  );
+}
+
+function isTracingDisabledByEnv(): boolean {
+  const raw = process.env.AGENT_CORE_DISABLE_TRACING?.trim().toLowerCase();
+  return raw === '1' || raw === 'true' || raw === 'yes' || raw === 'on';
 }
 
 // Singleton instance

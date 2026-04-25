@@ -24,6 +24,17 @@
   "plugins": {
     "enabled": true
   },
+  "telemetry": {
+    "enabled": true,
+    "serviceName": "agent-core",
+    "otlpEndpoint": "http://localhost:4318/v1/traces",
+    "otlpProtocol": "http",
+    "includeSensitiveData": false,
+    "flushOnShutdown": true,
+    "attributes": {
+      "deployment.environment": "development"
+    }
+  },
   "toolSelector": {
     "enabled": true,
     "maxToolsPerRequest": 100,

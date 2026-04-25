@@ -1,27 +1,35 @@
 /**
  * InputArea -- bottom text input with cursor movement and command history.
- * Disabled when agent is running or approval is pending.
+ *
+ * While the agent is running, the user can still type and prepare their
+ * next message. Submitting while running queues the message for automatic
+ * delivery once the current run completes.
  */
 
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useRef, useEffect } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { pasteImageFromClipboard } from '../lib/clipboard.js';
 
 interface InputAreaProps {
   onSubmit: (text: string) => void;
+  /** True when agent is running or approval is pending. */
   disabled: boolean;
   prompt: string;
+  /** Called when the user wants to interrupt the current run. */
+  onInterrupt?: () => void;
 }
 
 const MAX_HISTORY = 100;
 
-export default function InputArea({ onSubmit, disabled, prompt }: InputAreaProps) {
+export default function InputArea({ onSubmit, disabled, prompt, onInterrupt }: InputAreaProps) {
   const [value, setValue] = useState('');
   const [cursor, setCursor] = useState(0);
   const [history, setHistory] = useState<string[]>([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [draft, setDraft] = useState('');
   const [pasteStatus, setPasteStatus] = useState('');
+  const [queued, setQueued] = useState(false);
+  const queuedRef = useRef<string | null>(null);
 
   // Clear paste status after a delay
   const showPasteStatus = useCallback((msg: string) => {
@@ -29,9 +37,35 @@ export default function InputArea({ onSubmit, disabled, prompt }: InputAreaProps
     setTimeout(() => setPasteStatus(''), 3000);
   }, []);
 
+  // When disabled turns off and there's a queued message, send it
+  useEffect(() => {
+    if (!disabled && queuedRef.current) {
+      const msg = queuedRef.current;
+      queuedRef.current = null;
+      setQueued(false);
+      onSubmit(msg);
+    }
+  }, [disabled, onSubmit]);
+
   const submit = useCallback(() => {
     const trimmed = value.trim();
     if (!trimmed) return;
+
+    if (disabled) {
+      // Queue message for when the run completes
+      queuedRef.current = trimmed;
+      setQueued(true);
+      setHistory((prev) => {
+        const next = [trimmed, ...prev];
+        return next.length > MAX_HISTORY ? next.slice(0, MAX_HISTORY) : next;
+      });
+      setValue('');
+      setCursor(0);
+      setHistoryIndex(-1);
+      setDraft('');
+      return;
+    }
+
     onSubmit(trimmed);
     setHistory((prev) => {
       const next = [trimmed, ...prev];
@@ -41,10 +75,16 @@ export default function InputArea({ onSubmit, disabled, prompt }: InputAreaProps
     setCursor(0);
     setHistoryIndex(-1);
     setDraft('');
-  }, [value, onSubmit]);
+  }, [value, onSubmit, disabled]);
 
   useInput((input, key) => {
-    if (disabled) return;
+    // Escape -- interrupt running agent
+    if (key.escape) {
+      if (disabled && onInterrupt) {
+        onInterrupt();
+      }
+      return;
+    }
 
     // Submit
     if (key.return) {
@@ -127,7 +167,6 @@ export default function InputArea({ onSubmit, disabled, prompt }: InputAreaProps
 
     // Ignore other control keys
     if (key.ctrl || key.meta) return;
-    if (key.escape) return;
     if (key.tab) return;
 
     // Insert character at cursor position
@@ -147,6 +186,13 @@ export default function InputArea({ onSubmit, disabled, prompt }: InputAreaProps
   const cursorChar = value[cursor] ?? ' ';
   const after = value.slice(cursor + 1);
 
+  const borderColor = queued ? 'yellow' : disabled ? 'gray' : 'blue';
+  const hint = queued
+    ? ' (queued -- will send when agent finishes)'
+    : disabled
+      ? ' (Esc to interrupt)'
+      : '';
+
   return (
     <Box flexDirection="column">
       {pasteStatus ? (
@@ -154,17 +200,14 @@ export default function InputArea({ onSubmit, disabled, prompt }: InputAreaProps
           <Text dimColor italic>{pasteStatus}</Text>
         </Box>
       ) : null}
-      <Box borderStyle="single" borderColor={disabled ? 'gray' : 'blue'} paddingX={1}>
-        {disabled ? (
-          <Text dimColor>{prompt} (waiting...)</Text>
-        ) : (
-          <Text>
-            <Text bold color="blue">{prompt}</Text>
-            <Text>{before}</Text>
-            <Text backgroundColor="blue" color="white">{cursorChar}</Text>
-            <Text>{after}</Text>
-          </Text>
-        )}
+      <Box borderStyle="single" borderColor={borderColor} paddingX={1}>
+        <Text>
+          <Text bold color={queued ? 'yellow' : 'blue'}>{prompt}</Text>
+          <Text>{before}</Text>
+          <Text backgroundColor="blue" color="white">{cursorChar}</Text>
+          <Text>{after}</Text>
+          <Text dimColor>{hint}</Text>
+        </Text>
       </Box>
     </Box>
   );

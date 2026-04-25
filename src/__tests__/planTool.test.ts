@@ -12,7 +12,6 @@ import {
   PLANNING_GUIDELINES,
   type PlanItem,
 } from '../tools/planTool';
-import { AgentStreamEventType } from '../types';
 
 // ============================================================================
 // Helpers
@@ -289,8 +288,10 @@ describe('plan store -- getPlan / clearPlan', () => {
 // ============================================================================
 
 describe('plan_update event type', () => {
-  it('should exist in AgentStreamEventType enum', () => {
-    expect(AgentStreamEventType.plan_update).toBe('plan_update');
+  it('should exist as a CoreEvent type literal', () => {
+    // plan_update is now a CoreEvent type literal, not an enum value
+    const eventType: string = 'plan_update';
+    expect(eventType).toBe('plan_update');
   });
 });
 

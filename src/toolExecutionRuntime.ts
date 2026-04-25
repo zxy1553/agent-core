@@ -1,13 +1,13 @@
 import type { LLMMessage, LLMToolCall } from './llm';
 import type {
-  AgentStreamEvent,
   RunHooks,
   ToolCallRecord,
   ToolResult,
   TurnContext,
   ToolDefinition,
 } from './types';
-import { AgentStreamEventType, ToolErrorType } from './types';
+import { ToolErrorType } from './types';
+import type { CoreEventEmitter } from './events';
 import type { ConversationSession } from './session';
 import type { AgentCoreConfig } from './config';
 import type { PermissionRule } from './permissions';
@@ -46,7 +46,7 @@ export interface ToolExecutionRuntimeParams {
   state: ToolExecutionRuntimeState;
   session: ConversationSession;
   stream: boolean;
-  emitEvent: (event: AgentStreamEvent) => void;
+  emitter: CoreEventEmitter;
   toolFailureTracker: {
     recordFailure(toolName: string): string | undefined;
     recordSuccess(toolName: string): void;
@@ -305,15 +305,13 @@ async function applyRecordToSession(
   });
 
   if (params.stream) {
-    params.emitEvent({
-      type: AgentStreamEventType.tool_result,
-      message: `Tool ${record.toolName} returned result`,
-      data: {
-        toolName: record.toolName,
-        result: record.result,
-        displayContent: record.structuredResult?.displayContent,
-        errorType: record.structuredResult?.error?.type,
-      },
+    params.emitter.emit({
+      type: 'tool_call_done',
+      toolName: record.toolName,
+      result: record.result,
+      displayContent: record.structuredResult?.displayContent,
+      errorType: record.structuredResult?.error?.type,
+      duration: 0,
     });
   }
 }
@@ -322,65 +320,90 @@ export async function executeToolBatch(
   params: ToolExecutionRuntimeParams,
 ): Promise<ToolExecutionBatchResult> {
   const dedupedCalls = deduplicateToolCalls(params.calls, params.session);
+  const appliedCallIds = new Set<string>();
 
-  for (const call of dedupedCalls) {
-    await params.snapshotBeforeCall?.(call);
-  }
-
-  await params.createCheckpoint?.(dedupedCalls);
-
-  const runParallel = allSupportParallel(dedupedCalls, params.state.effectiveTools);
-  const records: ToolCallRecord[] = [];
-
-  if (runParallel) {
-    const executed = await Promise.all(
-      dedupedCalls.map((call) => executeToolCall(
-        params.state.effectiveTools,
-        call,
-        params.hooks,
-        params.turnCtx,
-        params.truncation,
-        params.modeId,
-        params.appConfig,
-        params.assembledPermissionRules,
-      )),
-    );
-
-    for (let index = 0; index < executed.length; index += 1) {
-      const record = executed[index];
-      records.push(record);
-      await applyRecordToSession(record, dedupedCalls[index], params);
-    }
-  } else {
+  try {
     for (const call of dedupedCalls) {
-      const record = await executeToolCall(
-        params.state.effectiveTools,
-        call,
-        params.hooks,
-        params.turnCtx,
-        params.truncation,
-        params.modeId,
-        params.appConfig,
-        params.assembledPermissionRules,
-      );
-      records.push(record);
-      await applyRecordToSession(record, call, params);
+      await params.snapshotBeforeCall?.(call);
     }
-  }
 
-  for (const call of dedupedCalls) {
-    await params.snapshotAfterCall?.(call);
-  }
+    await params.createCheckpoint?.(dedupedCalls);
 
-  const changedFilesDetected = params.hasChanges?.() ?? false;
-  if (changedFilesDetected) {
-    params.emitDiffEvent?.();
-  }
+    const runParallel = allSupportParallel(dedupedCalls, params.state.effectiveTools);
+    const records: ToolCallRecord[] = [];
 
-  return {
-    records,
-    effectiveTools: params.state.effectiveTools,
-    llmToolsMutated: false,
-    changedFilesDetected,
-  };
+    if (runParallel) {
+      const executed = await Promise.all(
+        dedupedCalls.map((call) => executeToolCall(
+          params.state.effectiveTools,
+          call,
+          params.hooks,
+          params.turnCtx,
+          params.truncation,
+          params.modeId,
+          params.appConfig,
+          params.assembledPermissionRules,
+        )),
+      );
+
+      for (let index = 0; index < executed.length; index += 1) {
+        const record = executed[index];
+        records.push(record);
+        await applyRecordToSession(record, dedupedCalls[index], params);
+        appliedCallIds.add(dedupedCalls[index].id);
+      }
+    } else {
+      for (const call of dedupedCalls) {
+        const record = await executeToolCall(
+          params.state.effectiveTools,
+          call,
+          params.hooks,
+          params.turnCtx,
+          params.truncation,
+          params.modeId,
+          params.appConfig,
+          params.assembledPermissionRules,
+        );
+        records.push(record);
+        await applyRecordToSession(record, call, params);
+        appliedCallIds.add(call.id);
+      }
+    }
+
+    for (const call of dedupedCalls) {
+      await params.snapshotAfterCall?.(call);
+    }
+
+    const changedFilesDetected = params.hasChanges?.() ?? false;
+    if (changedFilesDetected) {
+      params.emitDiffEvent?.();
+    }
+
+    return {
+      records,
+      effectiveTools: params.state.effectiveTools,
+      llmToolsMutated: false,
+      changedFilesDetected,
+    };
+  } catch (err) {
+    const errorMessage = err instanceof Error ? err.message : String(err);
+    const pendingCalls = dedupedCalls.filter((call) => !appliedCallIds.has(call.id));
+
+    if (pendingCalls.length > 0) {
+      log().warn('Tool batch aborted before all results were recorded', {
+        error: errorMessage,
+        pendingCallIds: pendingCalls.map((call) => call.id),
+      });
+
+      for (const call of pendingCalls) {
+        params.session.addMessage({
+          role: 'tool',
+          content: `Tool execution interrupted before result was recorded: ${errorMessage}`,
+          toolCallId: call.id,
+        });
+      }
+    }
+
+    throw err;
+  }
 }

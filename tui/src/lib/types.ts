@@ -113,6 +113,12 @@ export interface RunErrorEvent {
   partial: boolean;
 }
 
+export interface RunInterruptedEvent {
+  type: 'run_interrupted';
+  outcome: 'interrupted';
+  reason?: string;
+}
+
 export interface StatusEvent {
   type: 'status';
   message: string;
@@ -158,6 +164,7 @@ export type CoreEvent =
   | RunStartEvent
   | RunCompleteEvent
   | RunErrorEvent
+  | RunInterruptedEvent
   | StatusEvent
   | ErrorEvent
   | TurnStartEvent

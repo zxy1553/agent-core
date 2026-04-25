@@ -147,7 +147,13 @@ export function useSession(): SessionState & SessionActions {
 
       case 'run_error':
         setIsRunning(false);
-        setError(event.error.message);
+        setError(typeof event.error === 'object' && event.error?.message
+          ? event.error.message
+          : String(event.error || 'Unknown error'));
+        break;
+
+      case 'run_interrupted':
+        setIsRunning(false);
         break;
 
       case 'status':
