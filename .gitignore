@@ -36,3 +36,15 @@ coverage/
 
 # Debug scripts
 debug-*.js
+
+# Local agent/runtime state
+AGENTS.md
+.agent-core/teams/
+.cursor/hooks/state/
+.playwright-mcp/
+
+# Generated local artifacts
+pnpm-lock.yaml
+/current-webui.png
+/redesigned-*.png
+/v[0-9]-*.png
