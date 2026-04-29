@@ -593,6 +593,7 @@ describe('TelemetryManager', () => {
     it('should include sanitized previews only when includeSensitiveData is enabled', async () => {
       await telemetry.shutdown();
 
+      spanExporter = new InMemorySpanExporter();
       telemetry = new TelemetryManager();
       await telemetry.initializeForTest({
         enabled: true,

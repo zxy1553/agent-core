@@ -308,6 +308,7 @@ async function applyRecordToSession(
     params.emitter.emit({
       type: 'tool_call_done',
       toolName: record.toolName,
+      callId: call.id,
       result: record.result,
       displayContent: record.structuredResult?.displayContent,
       errorType: record.structuredResult?.error?.type,

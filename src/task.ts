@@ -56,6 +56,8 @@ export interface TaskContext {
   readonly session: ConversationSession;
   /** CoreEventEmitter for typed event distribution. */
   readonly emitter: CoreEventEmitter;
+  /** Convenience wrapper: emit a CoreEvent via the emitter. */
+  readonly emitEvent: (event: Parameters<CoreEventEmitter['emit']>[0]) => void;
 }
 
 /**
@@ -89,6 +91,8 @@ export interface SessionTask {
 export interface SpawnOptions {
   /** CoreEventEmitter for this task's events. */
   emitter?: CoreEventEmitter;
+  /** Convenience callback for emitting events (alternative to providing an emitter). */
+  emitEvent?: (event: Parameters<CoreEventEmitter['emit']>[0]) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -227,11 +231,15 @@ export class TaskManager {
     const id = `task_${Date.now()}_${++taskIdCounter}`;
     const abortController = new AbortController();
     const emitter = options?.emitter ?? new CoreEventEmitter();
+    const customEmitEvent = options?.emitEvent;
 
     const context: TaskContext = {
       taskId: id,
       session,
       emitter,
+      emitEvent: customEmitEvent
+        ? (event) => { customEmitEvent(event); emitter.emit(event); }
+        : (event) => { emitter.emit(event); },
     };
 
     const running = new MutableRunningTask(

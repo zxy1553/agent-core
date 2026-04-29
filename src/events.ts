@@ -72,6 +72,7 @@ export interface ToolCallStartEvent {
 export interface ToolCallDoneEvent {
   type: 'tool_call_done';
   toolName: string;
+  callId?: string;
   result: string;
   displayContent?: string;
   errorType?: string;

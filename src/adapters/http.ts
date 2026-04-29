@@ -948,8 +948,7 @@ export class HTTPAdapter extends BaseAdapter {
     const relPath = url.searchParams.get('path') || '.';
     const absPath = path.resolve(cwd, relPath);
 
-    // Security: must stay within workspace
-    if (!absPath.startsWith(cwd)) {
+    if (!isInsideWorkspace(cwd, absPath)) {
       sendJSON(res, 403, { error: 'Path outside workspace' });
       return;
     }
@@ -1011,8 +1010,7 @@ export class HTTPAdapter extends BaseAdapter {
 
     const absPath = path.resolve(cwd, relPath);
 
-    // Security: must stay within workspace
-    if (!absPath.startsWith(cwd)) {
+    if (!isInsideWorkspace(cwd, absPath)) {
       sendJSON(res, 403, { error: 'Path outside workspace' });
       return;
     }
@@ -1170,6 +1168,20 @@ function readBody(req: IncomingMessage): Promise<string> {
     req.on('end', () => resolve(body));
     req.on('error', reject);
   });
+}
+
+/**
+ * Check that `target` is within `base` using path.relative(),
+ * preventing sibling prefix attacks (e.g. /workspace-evil vs /workspace)
+ * and handling Windows case-insensitive paths.
+ */
+function isInsideWorkspace(base: string, target: string): boolean {
+  const resolvedBase = path.resolve(base);
+  const resolvedTarget = path.resolve(target);
+  const rel = path.relative(resolvedBase, resolvedTarget);
+  if (rel === '') return true;
+  if (rel.startsWith('..') || path.isAbsolute(rel)) return false;
+  return true;
 }
 
 /** Send a JSON response. */

@@ -61,6 +61,39 @@ describe('serializeCoreEvent', () => {
     expect(msg.content[0].content).toBe('file1.txt\nfile2.txt');
   });
 
+  it('tool_result.tool_use_id matches tool_use.id when callId is present', () => {
+    const callId = 'call_abc123';
+    const startEvents = serializeCoreEvent(makeEnvelope({
+      type: 'tool_call_start',
+      toolName: 'bash',
+      args: { command: 'ls' },
+      callId,
+    }));
+    const doneEvents = serializeCoreEvent(makeEnvelope({
+      type: 'tool_call_done',
+      toolName: 'bash',
+      callId,
+      result: 'output',
+      duration: 50,
+    }));
+    const toolUseId = (startEvents[0] as { message: { content: Array<{ id: string }> } }).message.content[0].id;
+    const toolResultId = (doneEvents[0] as { message: { content: Array<{ tool_use_id: string }> } }).message.content[0].tool_use_id;
+    expect(toolUseId).toBe(callId);
+    expect(toolResultId).toBe(callId);
+    expect(toolResultId).toBe(toolUseId);
+  });
+
+  it('tool_result.tool_use_id falls back to toolName when callId is absent', () => {
+    const events = serializeCoreEvent(makeEnvelope({
+      type: 'tool_call_done',
+      toolName: 'bash',
+      result: 'output',
+      duration: 50,
+    }));
+    const toolResultId = (events[0] as { message: { content: Array<{ tool_use_id: string }> } }).message.content[0].tool_use_id;
+    expect(toolResultId).toBe('bash');
+  });
+
   it('translates thinking_delta to debug log', () => {
     const events = serializeCoreEvent(makeEnvelope({
       type: 'thinking_delta',

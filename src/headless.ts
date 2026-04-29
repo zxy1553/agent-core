@@ -80,6 +80,14 @@ export interface HeadlessOptions {
   onStreamEvent?: (line: string) => void;
   /** Additional RunOptions overrides. */
   runOptions?: Partial<RunOptions>;
+  /** Existing session ID to resume or reuse (overrides auto-generated ID). */
+  sessionId?: string;
+  /**
+   * Existing ConversationSession to reuse across multiple runHeadless() calls.
+   * When provided, message history is preserved between calls (pipe mode).
+   * When absent, a fresh session is created per call (single-prompt mode).
+   */
+  session?: ConversationSession;
 }
 
 /** Result from headless execution. */
@@ -189,9 +197,12 @@ export async function runHeadless(
     signal,
     onStreamEvent,
     runOptions: extraRunOptions,
+    sessionId: externalSessionId,
+    session: existingSession,
   } = options;
 
-  const session = new ConversationSession({ model: model ?? agent.model });
+  const session = existingSession ?? new ConversationSession({ model: model ?? agent.model });
+  const effectiveSessionId = externalSessionId ?? session.id;
   const emitter = new CoreEventEmitter();
   const streamEvents: string[] = [];
   const isStreaming = outputFormat === 'stream-json';
@@ -279,7 +290,7 @@ export async function runHeadless(
         output: '',
         exitCode: 1,
         toolCalls: [],
-        sessionId: session.id,
+        sessionId: effectiveSessionId,
         error: errorMsg,
         streamEvents: isStreaming ? streamEvents : undefined,
       };
@@ -294,7 +305,7 @@ export async function runHeadless(
       output: '',
       exitCode: 1,
       toolCalls: [],
-      sessionId: session.id,
+      sessionId: effectiveSessionId,
       error: error.message,
       streamEvents: isStreaming ? streamEvents : undefined,
     };
@@ -315,7 +326,7 @@ export async function runHeadless(
     output: result.output ?? '',
     exitCode: result.success ? 0 : 1,
     toolCalls: result.toolCalls ?? [],
-    sessionId: result.sessionId ?? session.id,
+    sessionId: result.sessionId ?? effectiveSessionId,
     usage,
     error: result.error?.message,
     streamEvents: isStreaming ? streamEvents : undefined,

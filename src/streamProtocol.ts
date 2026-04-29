@@ -166,7 +166,7 @@ export function serializeCoreEvent(envelope: CoreEventEnvelope): StreamEvent[] {
           role: 'assistant',
           content: [{
             type: 'tool_result',
-            tool_use_id: event.toolName,
+            tool_use_id: event.callId ?? event.toolName,
             content: event.result,
             is_error: event.errorType !== undefined,
           }],

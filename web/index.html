@@ -1447,7 +1447,13 @@ function updateStats() {
 function renderPlan() {
   const el = document.getElementById('planList');
   if (!planSteps?.length) { el.innerHTML = '<div style="font-size:0.6875rem;color:var(--text-4);padding:4px 0">No plan yet</div>'; return; }
-  el.innerHTML = planSteps.map(s => { const st = s.status||'pending'; const icon = st==='done'?'+':st==='in-progress'?'>':'-'; return `<div class="plan-item ${st}"><span class="plan-icon">${icon}</span><span>${escHtml(s.title||s.description||'')}</span></div>`; }).join('');
+  el.innerHTML = planSteps.map(s => {
+    const rawStatus = s.status || 'pending';
+    const cssClass = rawStatus === 'completed' ? 'done' : rawStatus === 'in_progress' ? 'in-progress' : 'pending';
+    const icon = rawStatus === 'completed' ? '+' : rawStatus === 'in_progress' ? '>' : '-';
+    const label = s.step || s.title || s.description || '';
+    return `<div class="plan-item ${cssClass}"><span class="plan-icon">${icon}</span><span>${escHtml(label)}</span></div>`;
+  }).join('');
 }
 function renderDiffs(files, unifiedDiff) {
   const el = document.getElementById('diffList');
@@ -1517,11 +1523,11 @@ async function loadFiles(dirPath) {
   listEl.innerHTML = data.entries.map(e => {
     if (e.type === 'dir') {
       const childPath = dirPath === '.' ? e.name : dirPath + '/' + e.name;
-      return `<div class="file-item dir" onclick="loadFiles('${escHtml(childPath)}')"><span class="file-icon">&#9660;</span><span class="file-name">${escHtml(e.name)}</span></div>`;
+      return `<div class="file-item dir" onclick="loadFiles('${escJsString(childPath)}')"><span class="file-icon">&#9660;</span><span class="file-name">${escHtml(e.name)}</span></div>`;
     } else {
       const filePath = dirPath === '.' ? e.name : dirPath + '/' + e.name;
       const size = e.size != null ? formatSize(e.size) : '';
-      return `<div class="file-item" onclick="viewFile('${escHtml(filePath)}')"><span class="file-icon">&#9702;</span><span class="file-name">${escHtml(e.name)}</span><span class="file-size">${size}</span></div>`;
+      return `<div class="file-item" onclick="viewFile('${escJsString(filePath)}')"><span class="file-icon">&#9702;</span><span class="file-name">${escHtml(e.name)}</span><span class="file-size">${size}</span></div>`;
     }
   }).join('');
 }
@@ -1541,7 +1547,7 @@ function renderBreadcrumb(dirPath) {
     if (i === parts.length - 1) {
       html += `<span class="file-crumb current">${escHtml(parts[i])}</span>`;
     } else {
-      html += `<span class="file-crumb" onclick="loadFiles('${escHtml(acc)}')">${escHtml(parts[i])}</span>`;
+      html += `<span class="file-crumb" onclick="loadFiles('${escJsString(acc)}')">${escHtml(parts[i])}</span>`;
     }
   }
   el.innerHTML = html;
@@ -1605,6 +1611,7 @@ function switchTab(tabEl) {
 }
 function scrollChat() { const el = document.getElementById('chatMessages'); requestAnimationFrame(() => el.scrollTop = el.scrollHeight); }
 function escHtml(str) { if (!str) return ''; return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function escJsString(str) { if (!str) return ''; return String(str).replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/\n/g,'\\n').replace(/\r/g,'\\r'); }
 </script>
 </body>
 </html>

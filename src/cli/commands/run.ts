@@ -69,13 +69,14 @@ const runCommand: CLICommand = {
     });
 
     const isStreamJson = outputFormat === 'stream-json';
+    const sessionId = resumeSessionId ?? `run_${Date.now()}`;
 
     // For stream-json, emit system init event at start
     if (isStreamJson) {
       const { createSystemEvent, toJsonLine } = await import('../../streamProtocol');
       const toolNames = agent.tools.map(t => t.name);
       const initEvent = createSystemEvent({
-        sessionId: resumeSessionId ?? `run_${Date.now()}`,
+        sessionId,
         model: model ?? agent.model,
         tools: toolNames,
         cwd: ctx.cwd,
@@ -92,6 +93,7 @@ const runCommand: CLICommand = {
         maxTurns,
         permissionMode,
         runHeadless,
+        sessionId,
       });
     }
 
@@ -107,6 +109,7 @@ const runCommand: CLICommand = {
       model,
       maxTurns,
       signal: abortController.signal,
+      sessionId,
       onStreamEvent: isStreamJson
         ? (line: string) => { process.stdout.write(line + '\n'); }
         : undefined,
@@ -159,12 +162,16 @@ async function runStreamInput(deps: {
   maxTurns: number;
   permissionMode: string;
   runHeadless: typeof import('../../headless').runHeadless;
+  sessionId: string;
 }): Promise<CLIResult> {
   const {
-    agent, outputFormat, model, maxTurns, permissionMode, runHeadless,
+    agent, outputFormat, model, maxTurns, permissionMode, runHeadless, sessionId,
   } = deps;
 
-  const { parseInputLine, extractTextFromInput } = await import('../../streamProtocol');
+  const { parseInputLine, extractTextFromInput, createResultEvent, toJsonLine } = await import('../../streamProtocol');
+  const { ConversationSession } = await import('../../session');
+
+  const sharedSession = new ConversationSession({ model: model ?? agent.model });
 
   const rl = readline.createInterface({
     input: process.stdin,
@@ -172,6 +179,7 @@ async function runStreamInput(deps: {
   });
 
   let success = true;
+  const isStreamJson = outputFormat === 'stream-json';
 
   for await (const line of rl) {
     const trimmed = line.trim();
@@ -190,10 +198,13 @@ async function runStreamInput(deps: {
     const text = extractTextFromInput(input);
     if (!text) continue;
 
+    const startTime = Date.now();
     const result = await runHeadless(agent, text, {
       outputFormat,
       model,
       maxTurns,
+      sessionId,
+      session: sharedSession,
       onStreamEvent: (eventLine: string) => {
         process.stdout.write(eventLine + '\n');
       },
@@ -201,6 +212,20 @@ async function runStreamInput(deps: {
         ? { hooks: { onToolApproval: async () => ({ approved: true }) } }
         : undefined,
     });
+
+    if (isStreamJson) {
+      const resultEvent = createResultEvent({
+        subtype: result.success ? 'success' : 'error',
+        sessionId,
+        durationMs: Date.now() - startTime,
+        numTurns: result.toolCalls.length,
+        inputTokens: result.usage?.inputTokens,
+        outputTokens: result.usage?.outputTokens,
+        result: result.success ? result.output : undefined,
+        error: result.error,
+      });
+      process.stdout.write(toJsonLine(resultEvent) + '\n');
+    }
 
     if (!result.success) {
       success = false;

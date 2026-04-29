@@ -32,10 +32,11 @@ export interface SpawnSubAgentOptions {
   worktree?: boolean;
 }
 
-/** @deprecated Team manager integration removed in Feature 82. */
 export interface CreateSubAgentToolsOptions {
-  /** @deprecated No longer used. Team system has been removed from the runner. */
-  teamManager?: unknown;
+  /** Optional TeamManager for team-aware sub-agent spawning. */
+  teamManager?: {
+    spawnTeammate(options: { teamName: string; name: string; prompt: string; agentType?: string; model?: string }): Promise<string>;
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -84,6 +85,10 @@ export interface SubAgentManagerConfig {
   model?: string;
   /** RunOptions overrides applied to each sub-agent run. */
   runOptions?: Partial<RunOptions>;
+  /** Optional TeamManager for team-aware routing. */
+  teamManager?: {
+    spawnTeammate(options: { teamName: string; name: string; prompt: string; agentType?: string; model?: string }): Promise<string>;
+  };
 }
 
 /** Runtime info for a single sub-agent. */
@@ -191,6 +196,17 @@ export class SubAgentManager {
     // Validate message
     if (!message || message.trim().length === 0) {
       throw new Error('Empty message cannot be sent to a sub-agent.');
+    }
+
+    // Team-aware routing: delegate to TeamManager when teamName + name are given
+    if (spawnOptions.teamName && spawnOptions.name && this.config.teamManager) {
+      return this.config.teamManager.spawnTeammate({
+        teamName: spawnOptions.teamName,
+        name: spawnOptions.name,
+        prompt: message,
+        agentType: spawnOptions.agentType,
+        model: spawnOptions.model,
+      });
     }
 
     // Check depth limit
@@ -630,6 +646,8 @@ export function createSubAgentTools(
         message: { type: 'string', description: 'Initial task for the new agent. Include scope, constraints, and expected output.' },
         agent_type: { type: 'string', description: 'Optional agent type. Use an explicit type when delegating to a specialized agent.' },
         model: { type: 'string', description: 'Optional model override for the spawned agent.' },
+        team_name: { type: 'string', description: 'Optional team name for team-aware routing.' },
+        name: { type: 'string', description: 'Optional agent name within a team.' },
       },
       required: ['message'],
     },
@@ -639,9 +657,14 @@ export function createSubAgentTools(
       const message = args.message as string;
       const agentType = args.agent_type as string | undefined;
       const model = args.model as string | undefined;
+      const teamName = args.team_name as string | undefined;
+      const name = args.name as string | undefined;
 
       try {
-        const agentId = await manager.spawn({ message, agentType, model });
+        const agentId = await manager.spawn({ message, agentType, model, teamName, name });
+        if (teamName && name) {
+          return JSON.stringify({ agent_id: agentId, team_name: teamName, name });
+        }
         return JSON.stringify({ agent_id: agentId });
       } catch (err) {
         const errMsg = err instanceof Error ? err.message : String(err);

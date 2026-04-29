@@ -14,6 +14,7 @@ import {
 import type { HeadlessOptions, HeadlessResult } from '../headless';
 import { createAgent } from '../agent';
 import type { Agent } from '../agent';
+import { ConversationSession } from '../session';
 
 // ---------------------------------------------------------------------------
 // Mock runner
@@ -339,18 +340,10 @@ describe('Headless Mode (Feature 44)', () => {
       const collectedEvents: string[] = [];
 
       mockRunAgent.mockImplementation(async (_agent, _input, options) => {
-        // Simulate stream events via onEvent
-        if (options?.onEvent) {
-          options.onEvent({
-            type: 'text_delta' as any,
-            content: 'Hello',
-            timestamp: Date.now(),
-          });
-          options.onEvent({
-            type: 'done' as any,
-            timestamp: Date.now(),
-          });
-        }
+        options?.emitter?.emit({
+          type: 'content_delta',
+          text: 'Hello',
+        });
         return createMockResult();
       });
 
@@ -415,6 +408,79 @@ describe('Headless Mode (Feature 44)', () => {
         longPrompt,
         expect.any(Object),
       );
+    });
+  });
+
+  // -----------------------------------------------------------------------
+  // Session reuse (pipe mode conversation context)
+  // -----------------------------------------------------------------------
+
+  describe('session reuse across calls', () => {
+    it('should reuse provided ConversationSession and preserve message history', async () => {
+      const agent = createTestAgent();
+      const sharedSession = new ConversationSession({ model: 'test-model' });
+
+      let capturedSessions: ConversationSession[] = [];
+      mockRunAgent.mockImplementation(async (_agent, prompt, options) => {
+        const session = options?.session as ConversationSession;
+        capturedSessions.push(session);
+        session.addMessage({ role: 'user', content: [{ type: 'text', text: prompt }] });
+        session.addMessage({ role: 'assistant', content: [{ type: 'text', text: `reply to: ${prompt}` }] });
+        return createMockResult({ output: `reply to: ${prompt}` });
+      });
+
+      await runHeadless(agent, 'first message', {
+        outputFormat: 'text',
+        session: sharedSession,
+      });
+
+      await runHeadless(agent, 'second message', {
+        outputFormat: 'text',
+        session: sharedSession,
+      });
+
+      expect(capturedSessions).toHaveLength(2);
+      expect(capturedSessions[0]).toBe(capturedSessions[1]);
+      expect(capturedSessions[0]).toBe(sharedSession);
+
+      const history = sharedSession.getHistory();
+      expect(history).toHaveLength(4);
+      expect(history[0].role).toBe('user');
+      expect(history[1].role).toBe('assistant');
+      expect(history[2].role).toBe('user');
+      expect(history[3].role).toBe('assistant');
+    });
+
+    it('should create a new session per call when no session is provided', async () => {
+      const agent = createTestAgent();
+      let capturedSessions: ConversationSession[] = [];
+
+      mockRunAgent.mockImplementation(async (_agent, _prompt, options) => {
+        capturedSessions.push(options?.session as ConversationSession);
+        return createMockResult();
+      });
+
+      await runHeadless(agent, 'call 1', { outputFormat: 'text' });
+      await runHeadless(agent, 'call 2', { outputFormat: 'text' });
+
+      expect(capturedSessions).toHaveLength(2);
+      expect(capturedSessions[0]).not.toBe(capturedSessions[1]);
+    });
+
+    it('should use sessionId consistently when session and sessionId are both provided', async () => {
+      const agent = createTestAgent();
+      const sharedSession = new ConversationSession({ model: 'test-model' });
+      const customSessionId = 'pipe_session_42';
+
+      mockRunAgent.mockResolvedValue(createMockResult({ sessionId: undefined }));
+
+      const result = await runHeadless(agent, 'hello', {
+        outputFormat: 'text',
+        session: sharedSession,
+        sessionId: customSessionId,
+      });
+
+      expect(result.sessionId).toBe(customSessionId);
     });
   });
 });
