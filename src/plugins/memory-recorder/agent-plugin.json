@@ -1,0 +1,20 @@
+{
+  "name": "memory-recorder",
+  "version": "1.0.0",
+  "description": "Memory Recorder Plugin - Provides persistent cross-session memory for agent-core via hooks integration",
+  "main": "index.ts",
+  "settings": [
+    {
+      "name": "workerHost",
+      "type": "string",
+      "description": "Worker service host address",
+      "default": "127.0.0.1"
+    },
+    {
+      "name": "workerPort",
+      "type": "number",
+      "description": "Worker service port",
+      "default": 3847
+    }
+  ]
+}

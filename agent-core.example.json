@@ -1,0 +1,48 @@
+{
+  "provider": "deepseek",
+  "model": "deepseek-v4-flash",
+  "tools": {
+    "approval": "auto",
+    "exclude": [],
+    "rules": [
+      { "toolName": "execute_command", "commandPrefix": "git ", "decision": "allow" },
+      { "toolName": "execute_command", "commandPrefix": ["npm test", "npm run lint"], "decision": "allow" },
+      { "toolName": "execute_command", "commandPrefix": "rm ", "decision": "deny" },
+      { "toolName": "read_file", "decision": "allow" },
+      { "toolName": "write_file", "decision": "ask" },
+      { "toolName": "*", "decision": "ask" }
+    ]
+  },
+  "context": {
+    "contextWindow": 200000,
+    "compactThreshold": 0.9,
+    "maxOutputTokens": 16384
+  },
+  "instructions": "",
+  "projectDocMaxBytes": 32768,
+  "logLevel": "info",
+  "plugins": {
+    "enabled": true
+  },
+  "telemetry": {
+    "enabled": true,
+    "serviceName": "agent-core",
+    "otlpEndpoint": "http://localhost:4318/v1/traces",
+    "otlpProtocol": "http",
+    "includeSensitiveData": false,
+    "flushOnShutdown": true,
+    "attributes": {
+      "deployment.environment": "development"
+    }
+  },
+  "toolSelector": {
+    "enabled": true,
+    "maxToolsPerRequest": 100,
+    "alwaysIncludeCategories": ["file_core", "file_edit", "search"],
+    "excludeCategories": [],
+    "alwaysIncludeTools": ["execute_command"],
+    "maxMcpTools": 50,
+    "maxPluginTools": 30,
+    "enableMetaTool": true
+  }
+}

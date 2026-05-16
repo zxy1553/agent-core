@@ -1,0 +1,72 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Environment files
+.env
+.env.local
+.env.*
+.env.*.local
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+
+# Config files (may contain user-specific settings)
+agent-core.json
+mcp.json
+.codebuddy/settings.local.json
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+npm-debug.log*
+logs/
+
+# Coverage
+coverage/
+
+# Test cache
+.jest-cache/
+
+# Debug scripts
+debug-*.js
+
+# Local agent/runtime state
+AGENTS.md
+.agent-core/
+.agents/
+.claude/
+.codebuddy/
+.agent-core/teams/
+.cursor/hooks/state/
+.playwright-mcp/
+
+# Non-public development artifacts
+CLAUDE.md
+PRODUCT.md
+docs/
+openspec/
+src/__tests__/
+tui/
+e2e-smoke.js
+scripts/test-*.ts
+
+# Generated local artifacts
+pnpm-lock.yaml
+/current-webui.png
+/redesigned-*.png
+/v[0-9]-*.png
