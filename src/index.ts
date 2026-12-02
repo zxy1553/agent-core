@@ -385,6 +385,15 @@ export type {
   EventScope,
 } from './events';
 
+// Agent Harness
+export {
+  createHarnessRunOptions,
+} from './harness';
+export type {
+  CreateHarnessRunOptionsInput,
+  HarnessApprovalHandler,
+} from './harness';
+
 // Runtime Protocol (Feature #81)
 export {
   getEventFamily,

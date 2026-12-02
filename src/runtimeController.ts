@@ -12,7 +12,6 @@ import type {
   CoreEventEnvelope,
   CoreSubmission,
 } from './events';
-import { createEventBridge } from './events';
 import type { ConversationSession } from './session';
 import type { ApprovalController } from './approvalController';
 import type { ContextRuntime, ContextRuntimeState } from './contextRuntime';
@@ -22,6 +21,7 @@ import type {
 } from './types';
 import type { LLMContentPart } from './llm';
 import { getLogger } from './logger';
+import { createHarnessRunOptions } from './harness';
 
 // Re-export legacy controller for backward compat (Tasks 11-12 will remove)
 export { SharedRuntimeController } from './runtimeController_legacy';
@@ -301,22 +301,19 @@ export class RuntimeController {
 
     this._emitter.emit({ type: 'run_start' });
 
-    const bridge = createEventBridge(this._emitter, {
+    const runOptions = createHarnessRunOptions({
+      maxTurns: this._maxTurns,
+      stream: true,
+      session: this._session,
+      emitter: this._emitter,
+      signal: abortController.signal,
+      contextRuntime: this._contextRuntime,
+      runOptions: options,
       approvalRequestIdFactory: (request) => this._approvalController.idFactory(request),
       onToolApprovalRequested: async (request, approvalRequestId) => {
         return this._approvalController.waitForApproval(approvalRequestId, request);
       },
     });
-
-    const runOptions: RunOptions = {
-      maxTurns: this._maxTurns,
-      stream: true,
-      session: this._session,
-      hooks: bridge.hooks,
-      signal: abortController.signal,
-      emitter: this._emitter,
-      ...options,
-    };
 
     const runPromise = this._runAgent(content, runOptions)
       .then((result) => {

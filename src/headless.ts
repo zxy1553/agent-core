@@ -25,12 +25,12 @@ import type { Agent } from './agent';
 import type { AgentRunResult, RunOptions, ToolCallRecord } from './types';
 import {
   CoreEventEmitter,
-  createEventBridge,
 } from './events';
 import type { CoreEventEnvelope } from './events';
 import { ConversationSession } from './session';
 import { runAgent } from './runner';
 import { getLogger } from './logger';
+import { createHarnessRunOptions } from './harness';
 import { TaskManager, TaskKind } from './task';
 import type { SessionTask, TaskContext, TaskResult } from './task';
 import {
@@ -221,24 +221,17 @@ export async function runHeadless(
     });
   }
 
-  // Create event bridge for CoreEvent emissions
-  const bridge = createEventBridge(emitter, {
-    existingHooks: {
-      // Auto-approve all tools in headless mode
-      onToolApproval: async () => ({ approved: true }),
-    },
-  });
-
-  const runOpts: RunOptions = {
+  const runOpts: RunOptions = createHarnessRunOptions({
     maxTurns,
     stream: isStreaming,
     session,
-    hooks: bridge.hooks,
     emitter,
     signal,
     model,
-    ...extraRunOptions,
-  };
+    runOptions: extraRunOptions,
+    // Auto-approve tools in headless mode unless the caller supplies a hook.
+    defaultToolApproval: async () => ({ approved: true }),
+  });
 
   let result: AgentRunResult;
 
